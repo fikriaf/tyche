@@ -3,15 +3,16 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { extname, join, resolve } from "node:path";
-import { Address, Keypair, nativeToScVal, xdr } from "@stellar/stellar-sdk";
-import { advise, decide, fate, type View } from "./agent.ts";
+import { Address, Keypair, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
+import { LAG, advise, decide, fate, whose, type View } from "./agent.ts";
 import * as chain from "./chain.ts";
 import { config } from "./config.ts";
 import { connectBase, deployCircle, spend, startAttesters } from "./local.ts";
 import { circleRemote as remote } from "./remote.ts";
 import {
   BASE_DOMAIN, ERRORS, USDC, VALID_LEDGERS, bytes, calls, describe, evmToBytes32, expires, fromHex, invokeArgs, keyFromSeed,
-  keyHash, ownerSigned, policyVal, signCall, signTransfer, toHex, usd, readCall, type Call, type Key, type Status,
+  keyHash, ownerSigned, policyVal, signCall, signFreeze, signTransfer, terms, toHex, usd, readCall, type Call, type Key,
+  type Status,
 } from "./treasury.ts";
 
 const root = resolve(import.meta.dirname, "../..");
@@ -30,6 +31,8 @@ interface Transfer {
   /** Its number in the treasury, and the last ledger it can land in. */
   sequence: number;
   validUntil: number;
+  /** Everything it says, to tell it from one that someone else signed with the agent's key. */
+  terms: string;
   /** sending: outcome unknown. burned: left Stellar. undelivered: Circle gave up. arrived: on Base. */
   status: "sending" | "burned" | "undelivered" | "arrived" | "failed";
 }
@@ -55,6 +58,10 @@ interface Saved {
   transfers: Transfer[];
   /** By call. A withdrawal is the one call that does harm when it is repeated: it pays again. */
   withdrawals?: Record<string, Withdrawal>;
+  /** The agent key (hash) at the last check, and how many transfers and how much USDC had left by then. */
+  seen?: { agent: string; transfers: number; sent: string };
+  /** Someone else used this agent key (hash). `frozen` is the last ledger in which transfers were frozen since. */
+  alarm?: { agent: string; frozen?: number };
 }
 
 function randomSeed() {
@@ -160,16 +167,83 @@ let thought = "Waiting for a treasury";
 const onTheWay = () =>
   saved.transfers.filter((t) => t.status !== "arrived" && t.status !== "failed").reduce((sum, t) => sum + BigInt(t.amount), 0n);
 
+/** What landed under the number of `t`, which was still free when `t` was signed. */
+const landing = (t: Transfer) => chain.bridged(saved.treasury!, t.sequence, t.validUntil - VALID_LEDGERS - LAG);
+
+const STOLEN = "Someone else used the agent's key to move money out of the treasury";
+
+/**
+ * Freezes the treasury when someone else used the agent's key, because the owner's key is offline. Once each time:
+ * the owner may unfreeze. False while the agent must not send anything.
+ */
+async function guard(s: Status, ledger: number): Promise<boolean> {
+  const key = toHex(s.agent);
+  // The owner recording a return moves money from one to the other, so together they only grow by transfers.
+  const now = { agent: key, transfers: Number(s.usage.transfers), sent: String(s.usage.exposure + s.usage.returned) };
+  // What happened before this server came, or under a key that no longer works, is over.
+  if (saved.seen?.agent !== key) saved.seen = now;
+  const { seen } = saved;
+  const since = { transfers: now.transfers - seen.transfers, amount: BigInt(now.sent) - BigInt(seen.sent) };
+  if (since.transfers > 0) {
+    const tries = saved.transfers.filter((t) => t.sequence === seen.transfers);
+    let by = whose(tries, since);
+    if (by === "unknown") by = whose(tries, since, await landing(tries.at(-1)!));
+    if (by === "unknown") {
+      thought = "Waiting to learn who made the last transfer";
+      return false;
+    }
+    if (by === "theirs") {
+      console.error(`ALARM: ${since.transfers} transfer(s) from number ${seen.transfers} on, not all by this server`);
+      saved.alarm = { agent: key };
+      // Its number went to someone else, so it can never land.
+      if (since.transfers === 1) for (const t of tries) if (t.status === "sending") t.status = "failed";
+      // Whoever has read the agent's key may have read this one too.
+      delete saved.nextAgentSeed;
+    }
+    saved.seen = now;
+  }
+
+  const { alarm } = saved;
+  const changed = alarm?.agent !== key;
+  if (alarm && s.frozen) alarm.frozen = ledger;
+  // The owner unfroze. An RPC that is behind can look the same right after a freeze.
+  else if (alarm && (changed || ledger > (alarm.frozen ?? ledger) + LAG)) delete saved.alarm;
+  save();
+  if (!saved.alarm) return true;
+
+  if (saved.alarm.frozen === undefined) {
+    thought = `${STOLEN}. Freezing transfers now`;
+    try {
+      const { hash } = await chain.submit(sponsor, signFreeze(agent, saved.treasury!, ledger));
+      console.error(`agent froze transfers ${hash}`);
+      saved.alarm.frozen = (await network()).ledger;
+      save();
+    } catch (error) {
+      thought = `${STOLEN}. Freezing transfers failed and is tried again (${(error as Error).message}). Freeze them yourself now`;
+      console.error("freeze:", (error as Error).message);
+      return false;
+    }
+  }
+  thought = changed
+    ? "The agent has a new key, so the stolen one no longer works. The owner can unfreeze transfers"
+    : `${STOLEN}. Transfers are frozen now. Give the agent a new key before you unfreeze them`;
+  return false;
+}
+
 /** `ledger` must be from before `s`. */
 async function look(s: Status, ledger: number): Promise<View> {
   for (const t of saved.transfers.filter((t) => t.status === "sending")) {
     const confirmed = (await chain.server.getTransaction(t.hash)).status === "SUCCESS";
-    const next = fate(t, confirmed, s.usage.transfers, ledger);
+    let next: Transfer["status"] = fate(t, confirmed, s.usage.transfers, ledger);
     if (next === "burned" && !confirmed) {
-      // Someone else submitted it first, or this RPC has forgotten our transaction.
-      const hash = await chain.bridgedIn(saved.treasury!, t.sequence, t.validUntil - VALID_LEDGERS, t.validUntil + 1);
-      if (!hash) continue;
-      t.hash = hash;
+      // Someone else submitted it first or took its number, or this RPC has forgotten our transaction.
+      const found = await landing(t);
+      if (found.forgotten) {
+        // It is long over. Unless Circle still holds the money, the wallet's balance already has all there is.
+        next = (await remote.read([t.hash])).undelivered.length ? "undelivered" : "arrived";
+      } else if (!found.terms) continue;
+      else if (found.terms === t.terms) t.hash = found.hash!;
+      else next = "failed";
     }
     t.status = next;
   }
@@ -201,7 +275,14 @@ async function tick() {
   const { ledger } = await network();
   const s = await status();
   if (!holds(s, agent)) {
+    // The transfers from now on are for whoever has that key to check.
+    if (saved.seen) saved.seen.agent = toHex(s.agent);
     thought = "The treasury does not accept this server's agent key. The owner can give it a new one";
+    return;
+  }
+  if (!(await guard(s, ledger))) {
+    // Keeps the list of transfers right. If that fails, the alarm is still what the owner has to read.
+    await look(s, ledger).catch(() => {});
     return;
   }
   const view = await look(s, ledger);
@@ -222,7 +303,7 @@ async function tick() {
   const call = await ask(s, amount, view.fee);
   const transfer: Transfer = {
     hash: "", amount: String(amount), why, by, at: Date.now(), status: "sending",
-    sequence: Number(s.usage.transfers), validUntil: call.validUntil,
+    sequence: Number(s.usage.transfers), validUntil: call.validUntil, terms: terms(scValToNative(call.args[0])),
   };
   const { hash } = await chain.submit(sponsor, call, [], (hash) => {
     // Written before sending, so a crash cannot make the agent pay twice.

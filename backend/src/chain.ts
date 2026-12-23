@@ -4,7 +4,7 @@ import {
   Address, Asset, Keypair, Operation, TransactionBuilder, hash, humanizeEvents, rpc, scValToNative, xdr,
 } from "@stellar/stellar-sdk";
 import { config } from "./config.ts";
-import { invokeArgs, type Call } from "./treasury.ts";
+import { invokeArgs, terms, type Call } from "./treasury.ts";
 
 export const server = new rpc.Server(config.rpcUrl, { allowHttp: config.local });
 
@@ -57,13 +57,27 @@ export async function view<T>(source: Keypair, call: Call): Promise<T> {
   return scValToNative(sim.result!.retval) as T;
 }
 
-/** The transaction that carried the treasury's bridge transfer number `sequence`. */
-export async function bridgedIn(treasury: string, sequence: number, startLedger: number, endLedger: number) {
-  const { events } = await server.getEvents({
-    startLedger, endLedger,
-    filters: [{ type: "contract", contractIds: [treasury], topics: [[xdr.ScVal.scvSymbol("bridged").toXdr("base64"), "**"]] }],
-  });
-  return events.find((e) => Number(scValToNative(e.value).sequence) === sequence)?.txHash;
+/**
+ * What the treasury published about its bridge transfer number `sequence`, looked for from `startLedger` on.
+ * `forgotten` when it is not there and the RPC no longer has all of those ledgers.
+ */
+export async function bridged(
+  treasury: string, sequence: number, startLedger: number,
+): Promise<{ terms?: string; hash?: string; forgotten?: boolean }> {
+  const { oldestLedger, latestLedger } = await server.getHealth();
+  // An RPC reads at most 10,000 ledgers per question.
+  for (let from = Math.max(startLedger, oldestLedger); from <= latestLedger; from += 10_000) {
+    const { events } = await server.getEvents({
+      startLedger: from,
+      filters: [{ type: "contract", contractIds: [treasury], topics: [[xdr.ScVal.scvSymbol("bridged").toXdr("base64"), "**"]] }],
+    });
+    for (const { topic: [, domain, recipient], value, txHash } of events) {
+      const landed = scValToNative(value);
+      if (Number(landed.sequence) === sequence)
+        return { terms: terms({ ...landed, domain: scValToNative(domain), recipient: scValToNative(recipient) }), hash: txHash };
+    }
+  }
+  return { forgotten: startLedger < oldestLedger };
 }
 
 /**

@@ -8,6 +8,7 @@ import {
 
 const AUTH_CONTEXT = new TextEncoder().encode("quantum-safe-treasury-v1/auth");
 const TRANSFER_CONTEXT = new TextEncoder().encode("quantum-safe-treasury-v1/transfer");
+const FREEZE_CONTEXT = new TextEncoder().encode("quantum-safe-treasury-v1/freeze");
 /** How long a signature stays valid: about five minutes. */
 export const VALID_LEDGERS = 60;
 
@@ -161,7 +162,7 @@ const signatureVal = (key: Key, message: Uint8Array, context: Uint8Array) =>
   );
 
 /**
- * The agent's one power: a signed transfer to Base. `sequence` must be the
+ * What the agent is for: a signed transfer to Base. `sequence` must be the
  * treasury's usage.transfers. The call needs no other authorization.
  */
 export function signTransfer(
@@ -185,6 +186,18 @@ export function signTransfer(
   );
   const message = xdr.ScVal.scvVec([new Address(treasury).toScVal(), transfer]).toXdr();
   return { contract: treasury, fn: "bridge", args: [transfer, signatureVal(key, message, TRANSFER_CONTEXT)], validUntil };
+}
+
+/** Everything a transfer says, as one text, to compare what was signed with what landed. */
+export const terms = (
+  t: { sequence: bigint; domain: number; recipient: Uint8Array; amount: bigint; max_fee: bigint; reason: string },
+) => [t.sequence, t.domain, toHex(t.recipient), t.amount, t.max_fee, t.reason].join(" ");
+
+/** The agent's emergency stop. Only the owner can undo it. */
+export function signFreeze(key: Key, treasury: string, ledger: number): Call {
+  const validUntil = u32(ledger + VALID_LEDGERS);
+  const message = xdr.ScVal.scvVec([new Address(treasury).toScVal(), validUntil]).toXdr();
+  return { contract: treasury, fn: "freeze", args: [validUntil, signatureVal(key, message, FREEZE_CONTEXT)] };
 }
 
 const invocation = (call: Call) =>

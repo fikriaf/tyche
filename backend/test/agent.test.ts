@@ -6,11 +6,12 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, test } from "node:test";
 import { Address, StrKey, buildAuthorizationEntryPreimage, hash, scValToNative, xdr } from "@stellar/stellar-sdk";
-import { advise, decide, fate, type View } from "../src/agent.ts";
-import { explain } from "../src/chain.ts";
+import { advise, decide, fate, whose, type View } from "../src/agent.ts";
 import { config } from "../src/config.ts";
 import { circleRemote, feeFromQuote } from "../src/remote.ts";
-import { USDC, calls, describe, evmToBytes32, keyFromSeed, keyHash, ownerSigned, readCall, signCall, signTransfer } from "../src/treasury.ts";
+import {
+  USDC, calls, describe, evmToBytes32, keyFromSeed, keyHash, ownerSigned, readCall, signCall, signFreeze, signTransfer, terms,
+} from "../src/treasury.ts";
 
 const usdc = (n: number) => BigInt(Math.round(n * 1e6)) * 10n;
 const view = (over: Partial<View> = {}): View => ({
@@ -161,6 +162,80 @@ test("a transfer is only lost when it can never land", () => {
   assert.equal(fate(t, false, 5n, 1_100), "burned");
 });
 
+test("a transfer is ours only if we wrote it down, word for word", () => {
+  const ours = { terms: "4 6 aa 800000000 200000 low_balance", amount: "800000000" };
+  const earlier = { terms: "4 6 aa 700000000 200000 low_balance", amount: "700000000" };
+  const elsewhere = "4 6 bb 800000000 200000 low_balance";
+  const one = (amount: bigint) => ({ transfers: 1, amount });
+  // Also when someone else submitted it before us: what it says is still what we signed.
+  assert.equal(whose([earlier, ours], one(800_000_000n), { terms: ours.terms }), "ours");
+  assert.equal(whose([earlier, ours], one(700_000_000n), { terms: earlier.terms }), "ours");
+  // A thief took the number we were about to use, for the same amount but another wallet.
+  assert.equal(whose([ours], one(800_000_000n), { terms: elsewhere }), "theirs");
+  // The treasury's own count and sum are enough for these, so an RPC cannot hide or delay them.
+  assert.equal(whose([], one(800_000_000n)), "theirs", "we never signed that number");
+  assert.equal(whose([ours], one(10_000_000n)), "theirs", "another amount");
+  assert.equal(whose([ours], { transfers: 2, amount: 810_000_000n }), "theirs", "ours and one more");
+  assert.equal(whose([ours], { transfers: 2, amount: 800_000_000n }), "theirs", "two that add up to ours");
+  // No false alarm while the RPC is behind.
+  assert.equal(whose([ours], one(800_000_000n)), "unknown");
+});
+
+test("when the history is gone for good, the treasury's own count and sum decide", () => {
+  const ours = [{ terms: "4 6 aa 800000000 200000 low_balance", amount: "800000000" }];
+  assert.equal(whose(ours, { transfers: 1, amount: 800_000_000n }, { forgotten: true }), "ours", "no false alarm");
+  assert.equal(whose(ours, { transfers: 1, amount: 790_000_000n }, { forgotten: true }), "theirs", "not in silence");
+  assert.equal(whose([], { transfers: 1, amount: 800_000_000n }, { forgotten: true }), "theirs");
+});
+
+test("ledgers the RPC no longer has are an answer, not an error", async () => {
+  const treasury = StrKey.encodeContract(new Uint8Array(32).fill(9));
+  const transfer = signTransfer(keyFromSeed(new Uint8Array(32).fill(7)), treasury, {
+    amount: 10n * USDC, recipient: new Uint8Array(32).fill(1), maxFee: 1n, reason: "low_balance", sequence: 4n, ledger: 6_390_000,
+  }).args[0];
+  const said = scValToNative(transfer);
+  const val = (x: xdr.ScVal) => x.toXdr("base64");
+  const event = {
+    type: "contract", ledger: 6_390_005, ledgerClosedAt: "", contractId: treasury, id: "1", operationIndex: 0, transactionIndex: 1,
+    txHash: "cd".repeat(32), inSuccessfulContractCall: true, value: val(transfer),
+    topic: [xdr.ScVal.scvSymbol("bridged"), xdr.ScVal.scvU32(6), xdr.ScVal.scvBytes(said.recipient)].map(val),
+  };
+  // What the testnet RPC answers: seven days of ledgers, an error outside them, and 10,000 ledgers per question.
+  const [oldestLedger, latestLedger] = [6_275_840, 6_396_799];
+  const server = createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const { id, method, params } = JSON.parse(body);
+    const reply = (x: object) => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id, ...x }));
+    if (method === "getHealth") return reply({ result: { status: "healthy", oldestLedger, latestLedger, ledgerRetentionWindow: 120_960 } });
+    const from = params.startLedger;
+    if (from < oldestLedger || from > latestLedger)
+      return reply({ error: { code: -32600, message: `startLedger must be within the ledger range: ${oldestLedger} - ${latestLedger}` } });
+    const events = event.ledger >= from && event.ledger < from + 10_000 ? [event] : [];
+    reply({ result: { events, cursor: "", oldestLedger, latestLedger } });
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  after(() => server.close());
+  config.rpcUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const { bridged } = await import("../src/chain.ts");
+  assert.deepEqual(await bridged(treasury, 3, 6_200_000), { forgotten: true });
+  assert.deepEqual(await bridged(treasury, 5, 6_390_000), { forgotten: false }, "not there yet");
+  const landed = { terms: terms(said), hash: event.txHash };
+  assert.deepEqual(await bridged(treasury, 4, 6_389_990), landed);
+  assert.deepEqual(await bridged(treasury, 4, 6_200_000), landed, "far from where the search starts");
+});
+
+test("two transfers with any difference do not say the same", () => {
+  const treasury = StrKey.encodeContract(new Uint8Array(32).fill(9));
+  const key = keyFromSeed(new Uint8Array(32).fill(7));
+  const t = { amount: 10n * USDC, recipient: new Uint8Array(32).fill(1), maxFee: 1n, reason: "low_balance", sequence: 3n, ledger: 100 };
+  const says = (over: Partial<typeof t> = {}) => terms(scValToNative(signTransfer(key, treasury, { ...t, ...over }).args[0]));
+  assert.equal(says({ ledger: 200 }), says(), "signed again later, it is still the same transfer");
+  const others = [{ amount: 11n * USDC }, { recipient: new Uint8Array(32).fill(2) }, { maxFee: 2n }, { reason: "other" }, { sequence: 4n }];
+  for (const over of others) assert.notEqual(says(over), says(), Object.keys(over)[0]);
+  assert.notEqual(terms({ ...scValToNative(signTransfer(key, treasury, t).args[0]), domain: 0 }), says(), "domain");
+});
+
 test("money counts as arrived when Base itself says so", async () => {
   const nonce = "ab".repeat(32);
   const none = "00".repeat(32);
@@ -211,7 +286,8 @@ test("says who did not answer, and why", async () => {
   await assert.rejects(circleRemote.read(["a"]), error);
 });
 
-test("says in plain words why Circle refused", () => {
+test("says in plain words why Circle refused", async () => {
+  const { explain } = await import("../src/chain.ts"); // late, because an earlier test sets the RPC it talks to
   const refused = (code: number) => {
     const body = new xdr.ContractEventV0({
       topics: [xdr.ScVal.scvSymbol("error"), xdr.ScVal.scvError(xdr.ScError.sceContract(code))],
@@ -296,4 +372,9 @@ test("Node's own ML-DSA accepts the owner's and the agent's signatures", async (
   const by = scValToNative(args[1]).signature;
   assert.equal(check(signed, by, "quantum-safe-treasury-v1/transfer"), true);
   assert.equal(check(signed, by, "quantum-safe-treasury-v1/auth"), false);
+
+  const freeze = signFreeze(key, treasury, 100);
+  assert.deepEqual([freeze.contract, freeze.fn, scValToNative(freeze.args[0])], [treasury, "freeze", 160]);
+  const stop = xdr.ScVal.scvVec([new Address(treasury).toScVal(), freeze.args[0]]).toXdr();
+  assert.equal(check(stop, scValToNative(freeze.args[1]).signature, "quantum-safe-treasury-v1/freeze"), true);
 });

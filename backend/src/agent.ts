@@ -32,7 +32,7 @@ export function decide(v: View): Decision {
   const wait = (why: string): Decision => ({ send: false, why });
   const have = v.remote + v.inFlight;
   if (have >= v.floor) return wait(`Base has ${usd(have)}, above the ${usd(v.floor)} floor`);
-  if (v.frozen) return wait("The owner froze transfers");
+  if (v.frozen) return wait("Transfers are frozen");
   if (!v.approved) return wait("The Base wallet is not approved by the owner");
   if (v.fee > v.policy.max_fee) return wait(`The bridge fee ${usd(v.fee)} is over the limit`);
 
@@ -59,17 +59,36 @@ export function decide(v: View): Decision {
   };
 }
 
+/** About a minute, in ledgers: two answers can come from two servers, and one of them can be behind. */
+export const LAG = 12;
+
 /**
  * What became of a transfer. The treasury counts the ones that landed, so it
  * knows better than an RPC that has forgotten the transaction, and also when
  * someone else submitted it first. Until it expires it can still land.
+ * That its number is used does not say it was ours: see `whose`.
  */
 export function fate(
   t: { sequence: number; validUntil: number }, confirmed: boolean, landed: bigint, ledger: number,
 ): "burned" | "sending" | "failed" {
   if (confirmed || landed > BigInt(t.sequence)) return "burned";
-  // About a minute more, because the ledger and the count can come from two servers.
-  return ledger > t.validUntil + 12 ? "failed" : "sending";
+  return ledger > t.validUntil + LAG ? "failed" : "sending";
+}
+
+/**
+ * Who sent what left the treasury `since` the last check. `signed` is what this server wrote down for the next
+ * number before sending it, `landed` what the chain shows there. The number alone proves nothing: a thief with
+ * our key can take the one we were about to use.
+ */
+export function whose(
+  signed: { terms: string; amount: string }[], since: { transfers: number; amount: bigint },
+  landed: { terms?: string; forgotten?: boolean } = {},
+): "ours" | "theirs" | "unknown" {
+  // We send one at a time, and the treasury never loses its count and sum, whatever the RPC forgets.
+  if (since.transfers !== 1 || !signed.some((t) => BigInt(t.amount) === since.amount)) return "theirs";
+  if (landed.terms) return signed.some((t) => t.terms === landed.terms) ? "ours" : "theirs";
+  // An RPC that is behind shows it soon. One that has forgotten it never will, so count and sum have to do.
+  return landed.forgotten ? "ours" : "unknown";
 }
 
 /** What the model may know about earlier transfers. */

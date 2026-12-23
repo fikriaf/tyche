@@ -6,7 +6,7 @@ import { brotliCompressSync, constants } from "node:zlib";
 import { Address, Keypair, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { getEstimatedLedgerCloseTimeSeconds } from "@x402/stellar";
 import { OPEN, accountRoutes, hasSession, setupCode } from "./account.ts";
-import { LAG, advise, fate, plan, whose, type View } from "./agent.ts";
+import { LAG, advise, fate, plan, whose, type Decision, type View } from "./agent.ts";
 import * as chain from "./chain.ts";
 import { CHAINS, chainOf, type Chain } from "./chains.ts";
 import { config, type Wallet } from "./config.ts";
@@ -112,6 +112,15 @@ if (saved.purse) chain.errorNames.set(saved.purse, PURSE_ERRORS);
 
 const sponsor = Keypair.fromSecret(saved.sponsor);
 let agent: Key = keyFromSeed(fromHex(saved.agentSeed));
+
+// Until 2026-12-23 a withdrawal was written down under the call itself.
+for (const [call, w] of Object.entries(saved.withdrawals ?? {})) {
+  if (w.call) continue;
+  const [, to, amount] = readCall(call).args.map((x) => scValToNative(x));
+  delete saved.withdrawals![call];
+  saved.withdrawals![`${amount} to ${to}`] = { ...w, call };
+}
+save();
 /** The chain and the 32 bytes a transfer goes to. */
 function whereTo(t: Transfer) {
   // Until 2026-12-23 there were no terms, and every transfer went to Base.
@@ -140,6 +149,12 @@ async function status() {
     save();
   }
   return s;
+}
+let owner = { hash: Promise.resolve(""), at: 0 };
+/** Strangers can make this server look it up, so it asks Stellar at most once in five seconds. */
+function ownerNow() {
+  if (Date.now() - owner.at > 5_000) owner = { hash: status().then((s) => toHex(s.owner)), at: Date.now() };
+  return owner.hash;
 }
 const balance = (usdc: string, of = saved.treasury!) =>
   chain.view<bigint>(sponsor, { contract: usdc, fn: "balance", args: [new Address(of).toScVal()] });
@@ -256,6 +271,10 @@ let thought = "Waiting for a treasury";
 /** The same for each wallet, by chain number. */
 const thoughts = new Map<number, string>();
 
+/** Whatever hangs somewhere else must not hold up the rest. */
+const within = <T>(ms: number, work: Promise<T>) =>
+  Promise.race([work, new Promise<never>((_, fail) => setTimeout(fail, ms, new Error("It took too long")).unref())]);
+
 /** Left Stellar or may still leave it, and did not arrive yet. */
 const isOpen = (t: Transfer) => t.status !== "arrived" && t.status !== "failed";
 /** What is still on its way to this wallet. */
@@ -333,6 +352,17 @@ async function guard(s: Status, ledger: number): Promise<boolean> {
   return false;
 }
 
+let checking: Promise<{ ledger: number; s: Status; isSafe: boolean } | undefined> | undefined;
+/** Looks at the treasury and for a theft, never twice at the same time. Undefined when the agent's key is not in use. */
+const check = () => (checking ??= (async () => {
+  const { ledger } = await network();
+  const s = await status();
+  if (holds(s, agent)) return { ledger, s, isSafe: await guard(s, ledger) };
+  // The transfers from now on are for whoever has that key to check.
+  if (saved.seen) saved.seen.agent = toHex(s.agent);
+  thought = "The treasury does not accept this server's agent key. The owner can give it a new one";
+})().finally(() => (checking = undefined)));
+
 /** What `plan` needs to know about each wallet that can be read now. `ledger` must be from before `s`. */
 async function look(s: Status, ledger: number): Promise<{ wallet: Wallet; view: View }[]> {
   for (const t of saved.transfers.filter((t) => t.status === "sending")) {
@@ -360,7 +390,7 @@ async function look(s: Status, ledger: number): Promise<{ wallet: Wallet; view: 
     const wallet = config.wallets.find((w) => w.chain === c);
     const own = open.filter((t) => whereTo(t).domain === c.domain);
     try {
-      const there = await lookAt(c, own, wallet);
+      const there = await within(20_000, lookAt(c, own, wallet));
       for (const t of own)
         t.status = there.minted.includes(t.hash) ? "arrived" : there.undelivered.includes(t.hash) ? "undelivered" : "burned";
       if (!wallet) return [];
@@ -385,18 +415,13 @@ let failed = false;
 
 async function tick() {
   if (!saved.treasury) return;
+  const found = await check();
   // Not worth more than a line in the log: the money in the treasury does not depend on it.
   if (saved.payments?.some((p) => p.status === "sending") && !paying)
     await withPurse(closeAll).catch((error) => console.error("purse: %o", (error as Error).message));
-  const { ledger } = await network();
-  const s = await status();
-  if (!holds(s, agent)) {
-    // The transfers from now on are for whoever has that key to check.
-    if (saved.seen) saved.seen.agent = toHex(s.agent);
-    thought = "The treasury does not accept this server's agent key. The owner can give it a new one";
-    return;
-  }
-  if (!(await guard(s, ledger))) {
+  if (!found) return;
+  const { s, ledger } = found;
+  if (!found.isSafe) {
     // Keeps the list of transfers right. If that fails, the alarm is still what the owner has to read.
     await look(s, ledger).catch(() => {});
     return;
@@ -410,17 +435,30 @@ async function tick() {
   const plans = plan(seen.map((x) => x.view));
   for (const { view, rule } of plans) thoughts.set(seen.find((x) => x.view === view)!.wallet.chain.domain, rule.why);
   if (!plans.length) throw new Error(config.wallets.map((w) => thoughts.get(w.chain.domain)).join(". "));
-  const next = plans.find((p) => p.rule.send);
-  if (!next?.rule.send) {
+  const due = plans.flatMap(({ view, rule }) => (rule.send ? [{ view, rule }] : []));
+  if (!due.length) {
     const stuck = saved.transfers.find((t) => t.status === "undelivered");
     thought = !stuck ? plans[0].rule.why
       : `Circle did not deliver ${usd(BigInt(stuck.amount))}. The money is not lost, but someone has to finish it on ${chainOf(whereTo(stuck).domain).name} (see the README)`;
     return;
   }
-  const { view, rule } = next;
-  const { wallet } = seen.find((x) => x.view === view)!;
-  thought = rule.why;
+  let refused: unknown;
+  for (const { view, rule } of due) {
+    const { wallet } = seen.find((x) => x.view === view)!;
+    try {
+      return await refill(s, wallet, view, rule);
+    } catch (error) {
+      // Refused, so it was never sent. It can be about this one chain, and the others need their money too.
+      if (!(error instanceof chain.Rejected)) throw error;
+      thoughts.set(wallet.chain.domain, `Can't send to ${view.name}: ${error.message}`);
+      refused = error;
+    }
+  }
+  throw refused;
+}
 
+async function refill(s: Status, wallet: Wallet, view: View, rule: Decision & { send: true }) {
+  thought = rule.why;
   const past = saved.transfers.filter((t) => whereTo(t).domain === wallet.chain.domain).slice(-20)
     .map((t) => ({ amount: BigInt(t.amount), at: t.at, status: t.status }));
   const { amount, why, by } = await advise(view, rule, past, failed ? { ...config.ai, key: undefined } : config.ai);
@@ -445,6 +483,8 @@ async function tick() {
 }
 
 async function loop() {
+  // A chain, a service or a model that hangs may hold up the rest, but never the alarm.
+  const alarm = setInterval(() => saved.treasury && check().catch(() => {}), config.everyMs);
   try {
     await tick();
   } catch (error) {
@@ -452,6 +492,7 @@ async function loop() {
     // %o, because the text can come from outside and a terminal obeys control characters.
     console.error("agent: %o", (error as Error).message);
   }
+  clearInterval(alarm);
   setTimeout(loop, config.everyMs);
 }
 
@@ -531,7 +572,7 @@ const ENDED = {
 
 /** Every route needs a session, unless `OPEN` in account.ts lists it. */
 export const routes: Record<string, (body: any, req: IncomingMessage, res: ServerResponse) => Promise<unknown>> = {
-  ...accountRoutes(async (key) => Boolean(saved.treasury) && toHex((await status()).owner) === toHex(keyHash(fromHex(key)))),
+  ...accountRoutes(async (key) => Boolean(saved.treasury) && (await ownerNow()) === toHex(keyHash(fromHex(key)))),
   async "GET /api/state"() {
     const base = {
       network: config.network,
@@ -549,7 +590,7 @@ export const routes: Record<string, (body: any, req: IncomingMessage, res: Serve
     const s = await status();
     const wallets = await Promise.all(config.wallets.map(async (w, i) => {
       // Circle or one chain being down must not hide the rest.
-      const there = await remote.read(w.chain, w, [], saved.treasury!).catch(() => undefined);
+      const there = await within(4_000, remote.read(w.chain, w, [], saved.treasury!)).catch(() => undefined);
       return {
         ...base.wallets[i], balance: there?.balance ?? null, trouble: there?.trouble, onTheWay: onTheWay(w), approved: await approved(w),
         thought: thoughts.get(w.chain.domain),
@@ -559,6 +600,7 @@ export const routes: Record<string, (body: any, req: IncomingMessage, res: Serve
     const now = config.wallets.map(place);
     const old = saved.wallets.map(noted).filter((w) => !now.includes(place(w)));
     const still = await Promise.all(old.map(approved));
+    const purse = saved.purse && (await readPurse(saved.purse).catch((e) => console.error("purse: %o", (e as Error).message)));
     return {
       ...base,
       treasury: saved.treasury,
@@ -566,13 +608,14 @@ export const routes: Record<string, (body: any, req: IncomingMessage, res: Serve
       balance: await balance(s.usdc),
       wallets,
       oldWallets: old.filter((_, i) => still[i]).map((w) => ({ domain: w.chain.domain, account: w.account })),
-      purse: saved.purse && {
+      /** Null while it can't be read. */
+      purse: saved.purse && (purse ? {
         address: saved.purse,
-        ...(await readPurse(saved.purse)),
+        ...purse,
         payments: (saved.payments ?? []).slice(-20).reverse()
           .map(({ url, payTo, amount, at, status, delivered, hash }) => ({ url, payTo, amount, at, status, delivered, hash })),
         demo: shop && { payTo: shop.payTo, urls: shop.urls },
-      },
+      } : null),
       request,
     };
   },
@@ -747,7 +790,7 @@ async function isFreeze(route: string, body: any) {
   } catch {
     return false;
   }
-  return ownerSigned(entry, call, saved.treasury, (await status()).owner, config.passphrase)
+  return ownerSigned(entry, call, saved.treasury, fromHex(await ownerNow()), config.passphrase)
     && !(await chain.refusal(sponsor, call, [entry]));
 }
 

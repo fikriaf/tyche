@@ -320,6 +320,9 @@ test("the owner's key opens a session, and nothing else does", async () => {
   for (const change of forged) assert.equal((await withKey(old, owner, change)).code, 403);
   // Another server passes on our challenge to get in here.
   assert.equal((await withKey(old, owner, undefined, "evil.example")).code, 403);
+  // And under its own address, for which the signer app did sign.
+  const { challenge } = (await old.ask("GET /api/account/challenge")).body, at = "10.0.0.66:4000";
+  assert.equal((await old.ask("POST /api/account/key", signIn(owner, at, challenge), { host: at })).code, 403);
 });
 
 test("a challenge works once and for a minute", async () => {

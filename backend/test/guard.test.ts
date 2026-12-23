@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { StrKey } from "@stellar/stellar-sdk";
-import { knownHost, ownerMay } from "../src/guard.ts";
+import { isOwnHost, knownHost, ownerMay } from "../src/guard.ts";
 import { USDC, calls } from "../src/treasury.ts";
 
 const contract = (n: number) => StrKey.encodeContract(new Uint8Array(32).fill(n));
@@ -11,6 +11,13 @@ test("only this server's names and plain addresses may call the API", () => {
   for (const good of ["127.0.0.1:4000", "localhost:4000", "[::1]:4000", "192.168.1.5:4300", "treasury.test"])
     assert.ok(knownHost(good, "treasury.test"), good);
   for (const bad of [undefined, "", "evil.example:4000", "127.0.0.1.evil.example"]) assert.ok(!knownHost(bad, "127.0.0.1"), bad);
+});
+
+test("a sign-in made for another server's address opens nothing here", () => {
+  const here = { address: "::ffff:10.0.0.7", port: 4000 };
+  for (const good of ["10.0.0.7:4000", "127.0.0.1:4401", "localhost:4000", "[::1]:4000", "treasury.test"]) assert.ok(isOwnHost(good, "treasury.test", here), good);
+  for (const bad of [undefined, "", "10.0.0.66:4000", "10.0.0.7:5000", "10.0.0.7", "[fe80::1]:4000", "evil.example:4000"])
+    assert.ok(!isOwnHost(bad, "treasury.test", here), bad);
 });
 
 test("relays only owner actions and USDC withdrawals", () => {

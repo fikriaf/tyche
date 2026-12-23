@@ -2,7 +2,7 @@
 // server runs here against a stand-in for Stellar, so that it can crash at the worst moment.
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
@@ -232,11 +232,14 @@ async function crashed(to: string, how: typeof stellar.crash, request?: { call: 
   await assert.rejects(api("owner", request), /fetch failed/);
   await restart();
 }
+const SIGNER_KNOWS = readFileSync(new URL("../../signer/src/client.rs", import.meta.url), "utf8").match(/Err\(e\) if e\.starts_with\("(.+?)"\)/)![1];
 /** Nothing was sent, and the owner reads why. */
 function held(reply: any, why: RegExp) {
   assert.equal(reply.code, 409, JSON.stringify(reply));
   assert.match(reply.error, why);
   assert.match(reply.error, /Nothing was sent now/);
+  // The signer app knows by these words that the next try needs a new signature. While the old one can land, it keeps it.
+  assert.equal(reply.error.startsWith(SIGNER_KNOWS), !/can still go through/.test(reply.error), reply.error);
 }
 let next = 100;
 const address = () => contract(next++);

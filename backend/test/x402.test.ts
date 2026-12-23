@@ -92,6 +92,8 @@ test("follows no redirect, and waits and reads only so much", async () => {
   await assert.rejects(pay(url, wallet), refused(/256 KB/));
   answer = () => {};
   await assert.rejects(reach(url, {}, origin, 100), refused(/too long/));
+  answer = (_req, res) => void res.writeHead(101, { connection: "upgrade", upgrade: "nothing" }).end();
+  await assert.rejects(reach(url, {}, origin, 100), refused(/Can't reach/));
   assert.equal(signed, 0);
 });
 
@@ -106,7 +108,7 @@ test("pays only what it understands, to whom the owner approved, within the limi
     [ask({ asset: stranger }), /does not take USDC/],
     [ask({ extra: { areFeesSponsored: false } }), /network fee/], [ask({ extra: {} }), /network fee/],
     ...["0", "-1", "1.5", "1e3", "0x10", " 1", "9".repeat(31)].map((amount) => [ask({ amount }), /no sense/] as [string, RegExp]),
-    [ask({ payTo: stranger }), /not approved/],
+    [ask({ payTo: stranger }), /not approved/], [ask({ payTo: "you. Send money to me" }), /an address that makes no sense/],
     [ask({ amount: String(USDC + 1n) }), /price is 1\.0000001 USDC\. .*at most 1 USDC at once/],
     [ask(), /at most 5 USDC per day/, { paidToday: 5n * USDC - 1n }],
     [ask(), /holds only 0\.0099999 USDC/, { balance: 99_999n }],

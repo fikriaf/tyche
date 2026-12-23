@@ -308,7 +308,7 @@ sequenceDiagram
 
 ## Agent loop
 
-`tick` in `server.ts` runs, then waits 5 seconds (`AGENT_INTERVAL_MS`) and runs again.
+`tick` in `server.ts` runs, then waits 5 seconds (`AGENT_INTERVAL_MS`) and runs again. While it waits for a chain, a web service or the model, the check for a theft goes on every 5 seconds. A chain that Circle refuses is left out, and the next wallet gets its turn.
 
 ```mermaid
 flowchart TD
@@ -433,12 +433,12 @@ sequenceDiagram
     Fac->>Stellar: Send it and pay the fee
     Stellar->>Stellar: Purse: agent's key, payee, limits
     Service-->>Server: The data, and the transaction in PAYMENT-RESPONSE
-    Server->>Stellar: Does this transaction carry our signature?
+    Server->>Stellar: Did this transaction use our signature?
 ```
 
 - **The purse contract has the last word.** The server checks the same rules first, to say in words why it won't pay.
 - **Services are strangers.** Only `https` addresses on the public internet are opened, and the check is made on the address that the connection really uses. No redirect is followed. An answer may take 15 seconds, 90 after a payment, and 256 KB. The one exception is the test shop on the local network.
-- **Nothing is paid twice.** A payment is saved before it is sent. While it can still land, a new try sends the same signature again, which the network takes once. The server looks on the chain for how it ended, and does not believe the service. When it was taken but the answer got lost, the next try says so and pays nothing.
+- **Nothing is paid twice.** A payment is saved before it is sent. While it can still land, a new try sends the same signature again, which the network takes once. The server looks on the chain for how it ended, and does not believe the service. It asks for the nonce of the signature, which the network writes down when it takes one, so it also finds a payment that somebody sent in another form. When it was taken but the answer got lost, the next try says so and pays nothing.
 - **The offer must be x402 version 2,** scheme `exact`, in this network's USDC, with the fee paid by the facilitator. That is the only kind x402 defines for Stellar.
 
 ### The test shop
@@ -448,7 +448,7 @@ On the local network the server also starts `shop.ts`, which sells today's bridg
 - The network is called `stellar:local` in what goes over HTTP, which is not a name from the standard. The package is told `stellar:testnet`, with the addresses of the local network.
 - The account that sends the payments signs for the local network.
 
-What we measured there for one payment: the facilitator offers 29,882 stroops as the fee and the network takes 24,123. The package refuses more than 50,000. The fees of testnet and mainnet can differ. The `PAYMENT-SIGNATURE` header is about 12,000 bytes long, because an ML-DSA-65 key and signature are 5,261 bytes and the header packs them in base64 twice. Node.js accepts 16 KB of headers. **Servers that stop at 8 KB, which is a common default, will refuse the payment.** The standard itself advises to stay under that.
+What we measured there for one payment: the facilitator offers 29,882 stroops as the fee and the network takes 24,123. The package refuses more than 50,000, unless the facilitator sets another limit. **With mainnet's fee rates we estimate about 53,000, so there a payment may be refused.** We have not measured it. After about three months the network also asks rent for the purse's USDC balance, which comes on top. The `PAYMENT-SIGNATURE` header is about 12,000 bytes long, because an ML-DSA-65 key and signature are 5,261 bytes and the header packs them in base64 twice. Node.js accepts 16 KB of headers. **Servers that stop at 8 KB, which is a common default, will refuse the payment.** The standard itself advises to stay under that.
 
 ## Networks
 

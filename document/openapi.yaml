@@ -888,7 +888,9 @@ components:
             properties:
               domain: { $ref: "#/components/schemas/Domain" }
               account: { $ref: "#/components/schemas/ChainAddress" }
-        purse: { $ref: "#/components/schemas/Purse" }
+        purse:
+          description: Null while the purse can't be read.
+          oneOf: [{ $ref: "#/components/schemas/Purse" }, { type: "null" }]
         request:
           type: object
           description: What the signer app was last asked to sign. Missing until somebody asks.

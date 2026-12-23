@@ -16,6 +16,7 @@ export function PursePage() {
   const { busy, act, trouble } = useAct(refresh);
   const { purse } = state;
   if (purse) return <Open state={state} purse={purse} />;
+  if (purse === null) return <About>Stellar can't show the purse right now. It is still there, and this page tries again by itself.</About>;
   return (
     <Setting title="Let the agent pay for things on the web" about={
       <About>

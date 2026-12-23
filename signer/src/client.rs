@@ -200,7 +200,7 @@ impl Pairing {
                 "The earlier try did go through. Nothing was done twice.".into()
             }
             // The server says how an earlier try ended. One more payment needs a new signature.
-            Err(e) if e.starts_with("Exactly this withdrawal was sent") => e,
+            Err(e) if e.starts_with("This much was sent to this address") => e,
             Err(e) => return Err(format!("Signed, but the server did not confirm it: {e}")),
         };
         *sent = None;
@@ -265,7 +265,7 @@ mod tests {
     fn a_new_signature_waits_until_it_is_known_how_the_last_one_ended() {
         let all: Vec<(String, String)> = serde_json::from_str(include_str!("calls.json")).unwrap();
         let withdraw = &all[7].0;
-        let told = "Exactly this withdrawal was sent on Wed, 23 Dec 2026 06:36:21 GMT and went through.";
+        let told = "This much was sent to this address on Wed, 23 Dec 2026 06:36:21 GMT and went through.";
         let (pairing, got) = liar(vec![
             (500, json!({ "error": "timed out" })),
             (409, json!({ "error": told })),

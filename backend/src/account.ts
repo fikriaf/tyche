@@ -6,7 +6,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
 import { config } from "./config.ts";
-import { BadRequest } from "./guard.ts";
+import { BadRequest, isOwnHost } from "./guard.ts";
 import { signedIn } from "./treasury.ts";
 
 const MINUTE = 60_000, DAY = 24 * 60 * MINUTE;
@@ -189,7 +189,9 @@ export const accountRoutes = (isOwner: (key: string) => Promise<boolean>) => ({
     return { challenge: newChallenge() };
   },
   async "POST /api/account/key"(body: any, req: IncomingMessage, res: ServerResponse) {
-    const challenge = String(body.challenge);
+    const challenge = String(body.challenge), { localAddress: address, localPort: port } = req.socket;
+    if (!isOwnHost(req.headers.host, config.host, { address, port }))
+      throw new BadRequest("A key opens this server only at its own address, or at the one in HOST.", 403);
     if (!isOpen(challenge) || !signedIn(body, req.headers.host!) || !(await isOwner(body.key)) || used.has(challenge))
       throw new BadRequest("This key did not open the server. Its treasury has another owner key, or there is none yet.", 403);
     used.add(challenge);

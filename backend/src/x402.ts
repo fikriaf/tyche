@@ -6,6 +6,7 @@ import { lookup as resolve } from "node:dns";
 import * as http from "node:http";
 import * as https from "node:https";
 import { BlockList, isIP, type LookupFunction } from "node:net";
+import { StrKey } from "@stellar/stellar-sdk";
 import { decodePaymentRequiredHeader, decodePaymentResponseHeader, encodePaymentSignatureHeader } from "@x402/core/http";
 import { PaymentRequiredV2Schema, type PaymentRequiredV2 } from "@x402/core/schemas";
 import { exact, type PurseLimits } from "./treasury.ts";
@@ -116,7 +117,12 @@ export const reach = (address: string, headers: Record<string, string>, demo: st
       res.on("error", give);
       res.on("end", () => done({ status: res.statusCode!, headers: res.headers, body: Buffer.concat(parts).toString("utf8") }));
     };
-    (isDemo ? http.get(url, options, answered) : https.get(url, { ...options, lookup }, answered)).on("error", give);
+    (isDemo ? http.get(url, options, answered) : https.get(url, { ...options, lookup }, answered)).on("error", give)
+      // An answer that never ends, because Node hands the connection over and nobody takes it.
+      .on("upgrade", (_res, socket) => {
+        socket.destroy();
+        give(new Error("changed the protocol"));
+      });
   });
 
 // ---------- what a service asks for ----------
@@ -140,6 +146,8 @@ export function accept(
   if (!offer) throw new Refused("The service does not take USDC on this Stellar network.");
   if (offer.extra?.areFeesSponsored !== true) throw new Refused("The service does not pay the network fee, and the purse can't.");
   if (!/^\d{1,30}$/.test(offer.amount) || BigInt(offer.amount) === 0n) throw new Refused("The service asks for an amount that makes no sense.");
+  if (!StrKey.isValidEd25519PublicKey(offer.payTo) && !StrKey.isValidContract(offer.payTo))
+    throw new Refused("The service asks to be paid at an address that makes no sense.");
   const amount = BigInt(offer.amount), price = `The price is ${exact(amount)} USDC`;
   if (!purse.payees.includes(offer.payTo)) throw new Refused(`${price}, to be paid to ${offer.payTo}. The owner has not approved this payee.`);
   if (amount > purse.limits.per_payment) throw new Refused(`${price}. The purse pays at most ${exact(purse.limits.per_payment)} USDC at once.`);

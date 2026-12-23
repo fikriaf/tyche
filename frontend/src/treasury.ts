@@ -27,8 +27,8 @@ export interface State {
   balance?: string;
   /** Earlier wallets the treasury would still pay. */
   oldWallets?: Pick<Wallet, "domain" | "account">[];
-  /** What the agent may spend on the web. */
-  purse?: Purse;
+  /** What the agent may spend on the web. Null while it can't be read. */
+  purse?: Purse | null;
   /** What the signer app was asked to sign, and how that ended. */
   request?: { call: string; answer?: string };
 }

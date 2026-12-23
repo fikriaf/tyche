@@ -123,17 +123,17 @@ It holds the little USDC that the agent may spend on the web over [x402](https:/
 | `__constructor` | `treasury`, `limits` | nothing | Runs once, when the contract is created |
 | `set_limits` | `limits`: `per_payment`, `per_day` | nothing | Owner |
 | `set_payee` | `payee`, `approved` | nothing | Owner |
-| `take_back` | none | nothing | Owner. Sends everything to the treasury, and nowhere else |
+| `take_back` | none | nothing | Owner. Sends all the USDC to the treasury, and nowhere else |
 | `status` | none | `Status` | Anyone |
 | `__check_auth` | payload, `signature`, contexts | nothing | Called by the network. Accepts only the agent, for one payment |
 
-The owner funds the purse with a normal USDC `transfer` from the treasury.
+The owner funds the purse with a normal USDC `transfer` from the treasury. Any other token sent to it is stuck. The first limits come from whoever creates the purse, here the server: the owner signs only later ones.
 
 **The owner signs as the treasury, not as the purse:** the three functions call `require_auth` on the treasury. Stellar keeps the used nonces per account, so nothing that the agent signs for the purse can cancel an order by the owner, `take_back` included. It also means that the purse stores no key. On every payment it asks the treasury for the agent's key and for the freeze.
 
 `__check_auth` checks in this order: agent's key, signature, freeze, exactly one call and it is `transfer` on the USDC contract with three arguments, the purse is the sender, the receiver is a plain address, amount, payee, limit per payment, limit per day. The message is Stellar's payload hash and then the purse's address as XDR, with the context `quantum-safe-treasury-v1/purse`. A call below the transfer is a second call for `__check_auth`, so it is refused too.
 
-A payment publishes no event and extends no time to live, because x402's official facilitator refuses a payment with any other event than the transfer, and one that costs more than its fee limit. The owner's three functions extend the instance to 90 days when less than 30 are left. If the owner does nothing for longer, the purse is archived and has to be restored before the money moves again.
+A payment publishes no event and extends no time to live, because x402's official facilitator refuses a payment with any other event than the transfer, and one that costs more than its fee limit. The owner's three functions extend the instance to 90 days when less than 30 are left. If the owner does nothing for longer, the purse is archived and has to be restored before the money moves again. Its USDC balance belongs to the USDC contract, which extends it with a payment, for a higher fee, once less than about a month is left.
 
 ## Storage, events and errors
 

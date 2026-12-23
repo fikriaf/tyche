@@ -40,7 +40,7 @@ import { Unlock, useAutoLock } from "./password.tsx";
 import { PursePage } from "./purse.tsx";
 import { useSettings } from "./settings.ts";
 import { tycheTheme } from "./theme/tyche.js";
-import { api, hasApproved, holdsKey, isLive, isLocked, LOCK, SEED, setFrozen, spent, units, type Live, type State } from "./treasury.ts";
+import { api, hasApproved, holdsKey, isLive, isLocked, LOCK, SEED, setFrozen, spent, units, type State } from "./treasury.ts";
 import { Access, Profile } from "./you.tsx";
 
 const Flow = lazy(() => import("./flow.tsx")); // its drawing library is only for this page

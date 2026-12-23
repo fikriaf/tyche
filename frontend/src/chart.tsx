@@ -27,7 +27,7 @@ export function BalanceChart() {
   const start = Date.now() - RANGES[range];
   const age = Date.now() - points[0].at;
   // A longer range than the history would show the same line again.
-  const ranges = (Object.keys(RANGES) as Range[]).filter((name, i, all) => !i || age > RANGES[all[i - 1]]);
+  const ranges = (Object.keys(RANGES) as Range[]).filter((_, i, all) => !i || age > RANGES[all[i - 1]]);
   const shown = from(points, start);
   return (
     <section className="group">

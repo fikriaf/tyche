@@ -60,9 +60,15 @@ fn invocation(
     }
 }
 
+/// The account that issues USDC. It has no code: it only gives orders, and those count because it is the one
+/// that calls.
+#[contract]
+struct Issuer;
+
 struct World {
     env: Env,
     usdc: Address,
+    issuer: Address,
     treasury: Address,
     purse: Address,
     owner: Key,
@@ -77,7 +83,8 @@ impl World {
         let env = Env::default();
         env.ledger().set_timestamp(20_000 * SECONDS_PER_DAY + 100);
         env.ledger().set_sequence_number(1_000);
-        let usdc = env.register_stellar_asset_contract_v2(Address::generate(&env)).address();
+        let issuer = env.register(Issuer, ());
+        let usdc = env.register_stellar_asset_contract_v2(issuer.clone()).address();
         let (owner, agent) = (Key::new(1), Key::new(2));
         let policy = Policy {
             per_transfer: 100 * USDC,
@@ -92,13 +99,14 @@ impl World {
             (owner.hash(&env), agent.hash(&env), usdc.clone(), messenger, policy),
         );
         let purse = env.register(Purse, (treasury.clone(), LIMITS));
-        let mint = StellarAssetClient::new(&env, &usdc).mock_all_auths();
-        mint.mint(&treasury, &(1_000 * USDC));
-        mint.mint(&purse, &(100 * USDC));
-        env.set_auths(&[]);
+        let mint = StellarAssetClient::new(&env, &usdc);
+        env.as_contract(&issuer, || {
+            mint.mint(&treasury, &(1_000 * USDC));
+            mint.mint(&purse, &(100 * USDC));
+        });
         let shop = Address::generate(&env);
         let nonce = std::cell::Cell::new(0);
-        let world = World { env, usdc, treasury, purse, owner, agent, shop, nonce };
+        let world = World { env, usdc, issuer, treasury, purse, owner, agent, shop, nonce };
         world.set_payee(&world.shop, true).unwrap();
         world
     }
@@ -496,7 +504,7 @@ fn a_freeze_of_the_treasury_stops_the_purse_too() {
     w.take_back().unwrap();
     assert_eq!(w.balance(&w.purse), 0);
     w.freeze(false);
-    StellarAssetClient::new(&w.env, &w.usdc).mock_all_auths().mint(&w.purse, &USDC);
+    w.env.as_contract(&w.issuer, || StellarAssetClient::new(&w.env, &w.usdc).mint(&w.purse, &USDC));
     assert!(w.pay(1));
 }
 

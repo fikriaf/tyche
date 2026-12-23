@@ -8,26 +8,6 @@ export function drawn(width: number, height: number, draw: (g: CanvasRenderingCo
   return texture;
 }
 
-/** One plate of money. */
-export const honeycomb = () =>
-  drawn(128, 128, (g) => {
-    g.fillStyle = "#b9b9b9";
-    g.fillRect(0, 0, 128, 128);
-    g.strokeStyle = "#fff";
-    g.lineWidth = 2.5;
-    const r = 10;
-    for (let row = 0; row < 10; row++)
-      for (let col = 0; col < 9; col++) {
-        const x = (col + (row % 2) / 2) * r * Math.sqrt(3), y = row * r * 1.5;
-        g.beginPath();
-        for (let i = 0; i < 6; i++) g.lineTo(x + r * Math.sin((i * Math.PI) / 3), y + r * Math.cos((i * Math.PI) / 3));
-        g.closePath();
-        g.stroke();
-      }
-    g.lineWidth = 6;
-    g.strokeRect(0, 0, 128, 128);
-  });
-
 /** Repeats without a seam: whatever crosses an edge comes back on the other side. */
 const tile = (size: number, draw: (g: CanvasRenderingContext2D) => void) => {
   const stamp = document.createElement("canvas");

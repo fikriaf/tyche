@@ -78,7 +78,7 @@ export const developers: Record<string, Page> = {
       { id: "docker", title: "With Docker only", body: (
         <>
           <P>Docker builds everything and runs it. The first start downloads several gigabytes.</P>
-          <Code label="Terminal">{`git clone ${REPO}.git\ncd Stellar\ndocker compose up --build`}</Code>
+          <Code label="Terminal">{`git clone ${REPO}.git\ncd tyche\ndocker compose up --build`}</Code>
           <P>
             Then open <C>http://127.0.0.1:4000/dashboard</C>. If port 4000 is taken, put <C>PORT=4001</C> in front. To start
             over, run <C>docker compose down</C>.
@@ -96,7 +96,7 @@ export const developers: Record<string, Page> = {
       ) },
       { id: "local", title: "Start on a local network", body: (
         <>
-          <Code label="Terminal">{`git clone ${REPO}.git\ncd Stellar\nnpm run demo`}</Code>
+          <Code label="Terminal">{`git clone ${REPO}.git\ncd tyche\nnpm run demo`}</Code>
           <P>
             Open <C>http://127.0.0.1:4000/dashboard</C> and create the treasury, with the signer app or with a key in the
             browser. It starts with 1,000 USDC of test money. To start over, stop the server and delete{" "}
@@ -249,7 +249,7 @@ console.log(await answer.json());`}</Code>
       { id: "ready", title: "Before you start", body: (
         <>
           <P>Get the code and its packages. Node.js 24.7 runs TypeScript as it is, so there is nothing to build.</P>
-          <Code label="Terminal">{`git clone ${REPO}.git\ncd Stellar\nnpm ci`}</Code>
+          <Code label="Terminal">{`git clone ${REPO}.git\ncd tyche\nnpm ci`}</Code>
           <P>
             The scripts talk to <C>http://127.0.0.1:4000</C>. Set <C>TYCHE_URL</C> if your server is somewhere else.
           </P>

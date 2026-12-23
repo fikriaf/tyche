@@ -13,6 +13,16 @@ const usdc = (fallback: string, ...names: string[]) => {
     throw new Error(`${name}: ${(error as Error).message}`);
   }
 };
+const numberAtLeast = (name: string, fallback: number, min: number) => {
+  const value = Number(env[name] ?? fallback);
+  if (!Number.isFinite(value) || value < min) throw new Error(`${name} must be a number of at least ${min}`);
+  return value;
+};
+const integerAtLeast = (name: string, fallback: number, min: number) => {
+  const value = numberAtLeast(name, fallback, min);
+  if (!Number.isSafeInteger(value)) throw new Error(`${name} must be a whole number`);
+  return value;
+};
 
 export const network = env.STELLAR_NETWORK || "local";
 if (network !== "local" && network !== "testnet") throw new Error("STELLAR_NETWORK must be local or testnet");
@@ -47,11 +57,33 @@ if (!wallets.length) wallets.push(...CHAINS.slice(0, 2).map((chain) => read(chai
 /** The local network has private copies of these. */
 const COPIES: Record<string, string> = { Base: "http://localhost:8545", Ethereum: "http://localhost:8546" };
 
+const floor = usdc("AGENT_FLOOR", 50);
+const target = usdc("AGENT_TARGET", 100);
+if (target <= floor) throw new Error("AGENT_TARGET must be greater than AGENT_FLOOR");
+const model = env.OPENROUTER_MODEL?.trim();
+if (env.OPENROUTER_MODEL !== undefined && !model) throw new Error("OPENROUTER_MODEL must not be empty");
+
 export const config = {
   local,
   network,
   rpcUrl: local ? `${stellar}/rpc` : "https://soroban-testnet.stellar.org",
   passphrase: local ? Networks.STANDALONE : Networks.TESTNET,
+  friendbot: local ? "http://localhost:8000/friendbot" : "https://friendbot.stellar.org",
+  host: env.HOST ?? "127.0.0.1",
+  port: Number(env.PORT ?? 4000),
+  /** The wallet on Base that the agent keeps topped up. */
+  baseWallet: env.BASE_WALLET || "0x000000000000000000000000000000000000dEaD",
+  floor,
+  target,
+  everyMs: numberAtLeast("AGENT_INTERVAL_MS", 5_000, 100),
+  ai: {
+    key: env.OPENROUTER_API_KEY || undefined,
+    model: model || "deepseek/deepseek-v4.1-flash-1214",
+    timeoutMs: numberAtLeast("AI_TIMEOUT_MS", 60_000, 1_000),
+    maxRetries: integerAtLeast("AI_MAX_RETRIES", 1, 0),
+    runLimit: integerAtLeast("AI_MAX_CALLS", 8, 1),
+    maxTokens: integerAtLeast("AI_MAX_TOKENS", 4_000, 100),
+  },
   friendbot: local ? `${stellar}/friendbot` : "https://friendbot.stellar.org",
   host: env.HOST || "127.0.0.1",
   port: Number(env.PORT || 4000),

@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { extname, join, resolve } from "node:path";
 import { brotliCompressSync, constants } from "node:zlib";
 import { Address, Keypair, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
+import { LAG, advise, decide, fate, whose, type FallbackReason, type View } from "./agent.ts";
 import { getEstimatedLedgerCloseTimeSeconds } from "@x402/stellar";
 import { OPEN, accountRoutes, hasSession, setupCode } from "./account.ts";
 import { PERIODS, books, facts, isQuiet, plainly, report, type Period } from "./accountant.ts";
@@ -413,6 +414,17 @@ async function look(s: Status, ledger: number): Promise<{ wallet: Wallet; view: 
 
 /** The last try did not get through. Models cost money, so the rule decides until one does. */
 let failed = false;
+/** Last advice outcome, safe to expose on the local API. Never holds model prompts or keys. */
+let lastAdvice: {
+  at: number;
+  by: "ai" | "rule";
+  amount: string;
+  model: string;
+  latencyMs: number;
+  modelCalls: number;
+  toolCalls: number;
+  fallbackReason?: FallbackReason;
+} | null = null;
 
 async function tick() {
   if (!saved.treasury) return;
@@ -458,6 +470,17 @@ async function tick() {
   throw refused;
 }
 
+  const past = saved.transfers.slice(-20).map((t) => ({ amount: BigInt(t.amount), at: t.at, status: t.status }));
+  const advice = await advise(
+    view, rule, past,
+    failed ? { ...config.ai, key: undefined, skipReason: "cooldown" } : config.ai,
+  );
+  const { amount, why, by, fallbackReason, meta } = advice;
+  lastAdvice = {
+    at: Date.now(), by, amount: String(amount), model: meta.model,
+    latencyMs: meta.latencyMs, modelCalls: meta.modelCalls, toolCalls: meta.toolCalls,
+    ...(fallbackReason ? { fallbackReason } : {}),
+  };
 async function refill(s: Status, wallet: Wallet, view: View, rule: Decision & { send: true }) {
   thought = rule.why;
   const past = saved.transfers.filter((t) => whereTo(t).domain === wallet.chain.domain).slice(-20)
@@ -592,6 +615,14 @@ export const routes: Record<string, (body: any, req: IncomingMessage, res: Serve
       ledger: (await network()).ledger,
       sponsor: sponsor.publicKey(),
       ai: config.ai.key ? config.ai.model : null,
+      aiStatus: {
+        configured: Boolean(config.ai.key),
+        model: config.ai.model,
+        state: !config.ai.key ? "disabled"
+          : lastAdvice && lastAdvice.fallbackReason && !["no_key", "degenerate_range"].includes(lastAdvice.fallbackReason)
+            ? "degraded" : "ok",
+        last: lastAdvice,
+      },
       thought,
       // The last ones, and older ones that are still open.
       transfers: saved.transfers.filter((t, i, list) => i >= list.length - 20 || isOpen(t)).reverse()

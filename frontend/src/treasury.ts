@@ -14,6 +14,21 @@ export interface State {
   ledger: number;
   wallets: Wallet[];
   ai: string | null;
+  aiStatus?: {
+    configured: boolean;
+    model: string;
+    state: "ok" | "degraded" | "disabled";
+    last: {
+      at: number;
+      by: "ai" | "rule";
+      amount: string;
+      model: string;
+      latencyMs: number;
+      modelCalls: number;
+      toolCalls: number;
+      fallbackReason?: string;
+    } | null;
+  };
   thought: string;
   transfers: Transfer[];
   treasury?: string;

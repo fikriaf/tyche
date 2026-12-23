@@ -161,6 +161,10 @@ export const developers: Record<string, Page> = {
             [<C>AGENT_INTERVAL_MS</C>, "How often the agent looks.", <C>5000</C>],
             [<C>OPENROUTER_API_KEY</C>, "Secret. Lets an AI model pick the amount, inside the range the rule allows, and explain the books on the Overview.", "empty"],
             [<C>OPENROUTER_MODEL</C>, "Which model.", <C>deepseek/deepseek-v4.1-flash-1214</C>],
+            [<C>AI_TIMEOUT_MS</C>, "Time limit for one model attempt, in milliseconds.", <C>60000</C>],
+            [<C>AI_MAX_RETRIES</C>, "Retries per model request.", <C>1</C>],
+            [<C>AI_MAX_CALLS</C>, "Model calls allowed in one attempt.", <C>8</C>],
+            [<C>AI_MAX_TOKENS</C>, "Output token cap per model call.", <C>4000</C>],
             [<><C>HOST</C>, <C>PORT</C></>, "Where the server listens.", <><C>127.0.0.1</C>, <C>4000</C></>],
           ]} />
           <Banner status="warning" title="Keep the server on your own computer" description="Leave HOST at 127.0.0.1. Over plain http, others on the network could read your password. If you must reach it from elsewhere, put https in front." />

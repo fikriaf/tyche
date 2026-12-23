@@ -3,6 +3,8 @@
 !.env.example
 .DS_Store
 .cursor/
+.pqc-anything/
+HACKATHON.md
 node_modules/
 target/
 dist/

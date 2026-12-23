@@ -11,4 +11,4 @@
 
 Security rules, known limits and what to do in an emergency: [SECURITY.md](../SECURITY.md)
 
-Hackathon brief, deadline and judging: [HACKATHON.md](../HACKATHON.md)
+Hackathon brief, deadline and judging: [Stellar Hacks: Full Orbit on DoraHacks](https://dorahacks.io/hackathon/stellar-hacks-full-orbit/detail)

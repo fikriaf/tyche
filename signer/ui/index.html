@@ -7,8 +7,12 @@
     <script type="module" src="main.js"></script>
   </head>
   <body>
+    <header><img src="icon.svg" alt="" width="32" height="32" /> Tyche</header>
     <main>
+      <p id="note" role="status"></p>
+
       <section id="start" hidden>
+        <img class="vault" src="vault.jpg" alt="" />
         <h1>Create your owner key</h1>
         <p>The key controls your treasury. It stays in this computer's keychain and never goes to a web page.</p>
         <button id="create" class="main">Create a key</button>
@@ -21,8 +25,9 @@
 
       <section id="paper" hidden>
         <h1>Write down your recovery code</h1>
-        <p>It is the only way back to your treasury if you lose this computer. Anyone who has it controls the money.</p>
-        <p id="shown" class="code"></p>
+        <p>It is the only way back to your treasury if you lose this computer.</p>
+        <p id="shown" class="card code"></p>
+        <p class="banner">Anyone who has this code controls the money.</p>
         <button id="saved" class="main">I wrote it down</button>
       </section>
 
@@ -38,25 +43,28 @@
       </section>
 
       <section id="idle" hidden>
+        <img class="vault" src="vault.jpg" alt="" />
         <h1>Nothing to sign</h1>
         <p>Choose something on the treasury page and it will show up here.</p>
         <dl>
           <dt>Treasury</dt><dd id="treasury"></dd>
           <dt>Server</dt><dd id="at"></dd>
         </dl>
-        <button class="show">Show recovery code</button>
-        <button id="disconnect">Disconnect</button>
+        <div class="buttons">
+          <button class="show">Show recovery code</button>
+          <button id="disconnect">Disconnect</button>
+        </div>
       </section>
 
       <section id="ask" hidden>
-        <h1>Sign this?</h1>
-        <p id="text" class="text"></p>
-        <p>The web page asked for this. If you did not, reject it.</p>
-        <button id="approve" class="main">Sign it</button>
-        <button id="reject">Reject</button>
+        <h1 id="question">Sign this?</h1>
+        <p id="text" class="card text"></p>
+        <p class="banner">The web page asked for this. If you did not, reject it.</p>
+        <div class="buttons">
+          <button id="approve" class="main">Sign it</button>
+          <button id="reject">Reject</button>
+        </div>
       </section>
-
-      <p id="note" role="status"></p>
     </main>
   </body>
 </html>

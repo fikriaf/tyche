@@ -1,6 +1,60 @@
 # Architecture
 
-## Components
+A treasury on Stellar holds USDC. An agent keeps one wallet on Base filled from it, inside limits that the contract enforces. The owner's post-quantum key decides everything else.
+
+| To learn | Read |
+|---|---|
+| What the parts are and who talks to whom | [Overview](#overview), [Code map](#code-map) |
+| How money leaves, and who has to sign | [The contract](#the-contract) |
+| What happens, step by step | [Setup](#setup), [Owner actions](#owner-actions), [Agent loop](#agent-loop), [Withdrawals](#withdrawals) |
+| What each part may do, and what happens when one fails | [Trust boundaries](#trust-boundaries) |
+| Why it is built this way | [Decisions](#decisions) |
+
+## Overview
+
+```mermaid
+flowchart LR
+    subgraph computer["Owner's computer"]
+        page["Dashboard<br/>in the browser"]
+        app["Signer app<br/>owner's key"]
+        subgraph process["Server: one Node.js process"]
+            api["JSON API and<br/>built web pages"]
+            loop["Agent loop<br/>agent's key"]
+            file[(".local/#lt;network#gt;.json")]
+        end
+    end
+    subgraph stellar["Stellar"]
+        treasury["Treasury contract"]
+        usdc["USDC contract"]
+        circle["Circle's bridge contract"]
+    end
+    subgraph base["Base"]
+        mint["Circle's contracts"]
+        wallet["Base wallet"]
+    end
+    iris["Circle's API"]
+    model["AI model<br/>(OpenRouter, optional)"]
+
+    page -->|"reads state, leaves requests"| api
+    app -->|"reads requests, sends signatures"| api
+    api --- file
+    loop --- file
+    api -->|"what the owner signed"| treasury
+    api -->|"withdrawal the owner signed"| usdc
+    loop -->|"bridge, freeze"| treasury
+    treasury -->|"approve"| usdc
+    treasury -->|"burn"| circle
+    circle -.->|"message"| iris
+    iris -.->|"signs and delivers"| mint
+    mint -->|"mint"| wallet
+    loop -->|"fee, arrivals"| iris
+    loop -->|"balance"| wallet
+    loop -->|"how much?"| model
+```
+
+The server sends its transactions to Stellar one at a time. The fee payer, an ordinary account without rights in the treasury, pays for every treasury call.
+
+### Components
 
 | Part | Folder | Responsibility | Stack |
 |---|---|---|---|
@@ -10,9 +64,7 @@
 | Signer app | `signer/` | Holds the owner's key. Shows what a request does and signs it | Rust, Tauri |
 | Proofs | `smart-contract/verify/` | Proves the contract's rules | Kani, Lean |
 
-`backend/src/treasury.ts` builds and signs every treasury call. The backend and the frontend both use it. The signer app has its own version in Rust.
-
-## Main flow
+### Main flow
 
 The owner decides once, then the agent works inside that decision.
 
@@ -42,6 +94,300 @@ sequenceDiagram
 ```
 
 A withdrawal takes the first half of this path: the owner signs a USDC `transfer` and the server passes it on.
+
+## Code map
+
+The main files and what they import. Helpers, and some imports of `treasury.ts`, are left out.
+
+```mermaid
+flowchart TD
+    subgraph fe["frontend/src"]
+        landing["landing.ts"] --> machine["machine.ts<br/>3D vault"]
+        dashboard["dashboard.tsx"] --> pages["pages.tsx, overview.tsx,<br/>flow.tsx, options.tsx, you.tsx"]
+        pages --> fetreasury["treasury.ts<br/>API client, owner's key"]
+        pages --> vault["vault.tsx"] --> machine
+        docs["docs.tsx"] --> guide["docs/guide.tsx"] --> refill["docs/refill.tsx"]
+    end
+    subgraph be["backend/src"]
+        server["server.ts<br/>API, agent loop, saved state"]
+        server --> agent["agent.ts<br/>AI model, theft check"]
+        agent --> rule["rule.ts<br/>fixed rule"]
+        server --> chain["chain.ts<br/>Stellar RPC"]
+        server --> remote["remote.ts<br/>Base and Circle's API"]
+        server --> history["history.ts<br/>money in and out"]
+        server --> guard["guard.ts<br/>what to refuse"]
+        server --> local["local.ts<br/>local network only"]
+        server --> rates["rates.ts<br/>exchange rates"]
+        history --> chain
+        local --> chain
+        shared["treasury.ts<br/>calls, signatures, texts"]
+        rule --> shared
+        chain --> shared
+        server --> shared
+    end
+    subgraph si["signer/src"]
+        main["main.rs<br/>commands, keychain"] --> client["client.rs<br/>server, pairing"]
+        client --> signing["signing.rs<br/>texts, signatures"]
+    end
+    fetreasury --> shared
+    refill --> rule
+    signing -.->|"same calls and texts,<br/>tested with calls.json"| shared
+```
+
+- `backend/src/treasury.ts` builds and signs every treasury call. The server, the dashboard and the scripts in `examples/` use the same file.
+- The signer app has its own version in Rust. `signer/src/calls.json` holds calls with their texts, and the tests of both sides check that they match.
+- `rule.ts` needs only `treasury.ts`, so the documentation at `/docs` runs the real rule in the browser.
+
+## The contract
+
+[smart-contract.md](smart-contract.md) lists every function, error and storage key. This is how they work together.
+
+### Two keys, two ways in
+
+```mermaid
+flowchart TD
+    ownerkey(["Owner's signature"]) --> auth["__check_auth<br/>hash of the key = Owner?<br/>signature valid?"]
+    auth --> admin["set_policy, set_destination, set_frozen,<br/>record_return, set_agent, set_owner"]
+    auth --> transfer["transfer on the USDC contract"]
+    agentkey(["Agent's signature"]) --> own["Checked inside the function<br/>hash of the key = Agent?<br/>signature valid?"]
+    own --> bridge["bridge"]
+    own --> freeze["freeze"]
+    admin --> state[("Limits, wallets, freeze,<br/>usage, keys")]
+    transfer --> any["Any Stellar address"]
+    bridge --> approved["Approved wallet<br/>on another chain"]
+    bridge --> state
+    freeze --> state
+```
+
+The treasury is a Stellar account whose rule for signatures is `__check_auth`. The agent's key fails there, so it can't authorize a `transfer` or an owner function. Each kind of signature also has its own context string, so one can't be used as another.
+
+### What `bridge` checks
+
+The order matters: the first check that fails names the error, and a refused call changes nothing.
+
+```mermaid
+flowchart TD
+    start(["bridge(transfer, signature)"]) --> key{"Agent's key?"}
+    key -->|no| e101["101 UnknownSigner"]
+    key -->|yes| sig{"Signature valid?"}
+    sig -->|no| abort["The network aborts the call"]
+    sig -->|yes| seq{"Next number, not expired,<br/>valid for 720 ledgers at most?"}
+    seq -->|no| e102["102 StaleTransfer"]
+    seq -->|yes| frozen{"Not frozen?"}
+    frozen -->|no| e103["103 Frozen"]
+    frozen -->|yes| amount{"Above zero and<br/>a multiple of 10?"}
+    amount -->|no| e104["104 InvalidAmount"]
+    amount -->|yes| fee{"Fee within max_fee and<br/>a tenth of the amount?"}
+    fee -->|no| e106["106 FeeTooHigh"]
+    fee -->|yes| dest{"Wallet approved?"}
+    dest -->|no| e105["105 DestinationNotApproved"]
+    dest -->|yes| one{"Within per_transfer?"}
+    one -->|no| e107["107 OverTransferLimit"]
+    one -->|yes| day{"Within per_day?"}
+    day -->|no| e108["108 OverDailyLimit"]
+    day -->|yes| out{"Within max_exposure?"}
+    out -->|no| e109["109 OverExposureLimit"]
+    out -->|yes| save["Save usage"] --> allow["Allow Circle this amount,<br/>until this ledger ends"] --> burn["Circle burns the USDC"] --> done(["Event: bridged"])
+```
+
+### How money outside is counted
+
+The contract can't see Base. It counts what left, and relies on the owner to say what is no longer there.
+
+| Counter | `bridge` | `record_return` | New UTC day |
+|---|---|---|---|
+| `sent_today` | + amount | | Back to 0 |
+| `exposure` | + amount | − what is new in the total | |
+| `returned` | | Set to the total | |
+| `transfers` | + 1 | | |
+
+So `exposure + returned` is always the sum of all transfers. The [proofs](../smart-contract/verify/README.md) show this for any sequence of calls, and the server uses it to [notice a theft](#when-someone-else-uses-the-agents-key).
+
+## Setup
+
+The server deploys the treasury, because the constructor needs the hashes of both keys. The signer app starts this when it connects to a server without a treasury. The dashboard can too, and then keeps the owner's key in the browser.
+
+```mermaid
+sequenceDiagram
+    participant Client as Signer app or dashboard
+    participant Server
+    participant Stellar
+    participant Base as Local copy of Base
+    Client->>Client: Create the owner's key
+    Client->>Server: POST /api/setup with the public key
+    Server->>Stellar: Get test XLM for the fee payer
+    opt Local network
+        Server->>Stellar: Create test USDC
+        Server->>Stellar: Deploy Circle's own contracts
+        Server->>Base: Connect Circle's contracts there to these
+    end
+    Server->>Stellar: Deploy the treasury with both key hashes and the first limits
+    opt Local network
+        Server->>Stellar: Mint 1,000 test USDC to the treasury
+    end
+    Server->>Server: Save the treasury's address
+    Server-->>Client: Address
+```
+
+A server has one treasury. A second `/api/setup` gets a 409.
+
+## Owner actions
+
+Approving a wallet, changing limits, freezing, recording a return, replacing the agent's key and withdrawing all take the same path. The key decides where the signature is made.
+
+```mermaid
+sequenceDiagram
+    actor Owner
+    participant Page as Dashboard
+    participant App as Signer app
+    participant Server
+    participant Stellar
+    Owner->>Page: Chooses an action
+    alt The key is in the signer app
+        Page->>Server: POST /api/request with the call
+        loop Every 2 seconds
+            App->>Server: GET /api/state
+        end
+        App->>App: Builds the text from the bytes to sign
+        App->>Owner: Shows the text
+        Owner->>App: Approve
+        App->>App: Signs with ML-DSA-65
+        App->>Server: POST /api/owner with call and signature
+    else The key is in the browser (demos)
+        Page->>Page: Signs with ML-DSA-65
+        Page->>Server: POST /api/owner with call and signature
+    end
+    Server->>Server: Is the call on the list? Did the owner sign exactly this?
+    Server->>Stellar: Simulate with the signature
+    Server->>Stellar: Send, signed by the fee payer
+    Stellar->>Stellar: __check_auth, then the call
+    Server-->>Page: Done, or the contract's reason
+```
+
+- **The signer app does not trust the server.** It signs only for the treasury it was connected to, and refuses any call that it can't describe completely. On testnet it asks Stellar itself for the current ledger, so the server can't stretch how long a signature lives.
+- **A signature lives for 60 ledgers,** about five minutes.
+- **A new agent key takes two steps.** `/api/agent-key` prepares it, and the server switches to it once the contract holds its hash.
+
+## Agent loop
+
+`tick` in `server.ts` runs, then waits 5 seconds (`AGENT_INTERVAL_MS`) and runs again.
+
+```mermaid
+flowchart TD
+    start(["tick"]) --> has{"Treasury exists?"}
+    has -->|no| stop(["Wait for the next tick"])
+    has -->|yes| read["Read the ledger and the treasury's status"]
+    read --> mine{"Contract holds<br/>this server's agent key?"}
+    mine -->|no| stop
+    mine -->|yes| theft{"guard: did someone else<br/>use the key?"}
+    theft -->|"yes, or not clear yet"| stop
+    theft -->|no| look["look: settle open transfers,<br/>read balances and the bridge fee"]
+    look --> open{"A transfer with<br/>unknown outcome?"}
+    open -->|yes| stop
+    open -->|no| decide{"decide: below the floor,<br/>and room to send?"}
+    decide -->|no| stop
+    decide -->|"yes: a range"| advise["advise: the model picks a number<br/>in the range, or the rule does"]
+    advise --> sign["Sign the transfer<br/>with the next number"]
+    sign --> save["Save it as sending"]
+    save --> send["Send it to Stellar"]
+    send --> stop
+```
+
+A transfer is saved before it is sent. After a crash the server finds it in the file and waits for its outcome, so it can't pay twice.
+
+### How the amount is chosen
+
+`decide` in `rule.ts` is a pure function and sets the range:
+
+- **Trigger:** the Base wallet plus what is on its way is below the floor (50 USDC by default).
+- **Most:** what fills it up to the target (100 USDC by default) plus the fee, but never more than the limits per transfer, per day and outside, or the balance.
+- **Least:** what brings it back to the floor plus the fee.
+- **Too small to send:** under 1 USDC or ten times the fee, whichever is higher.
+
+The model in `agent.ts` gets three tools: read the treasury, read past transfers and propose an amount. A proposal outside the range is refused. The rule's highest amount is used instead when there is no API key, when the range has only one amount, when the model fails or takes over a minute, and after a transfer that failed, until one goes through.
+
+### What becomes of a transfer
+
+```mermaid
+stateDiagram-v2
+    [*] --> sending: saved, then sent
+    sending --> burned: landed on Stellar
+    sending --> failed: expired, or its number went to another transfer
+    burned --> arrived: Circle minted it on Base
+    burned --> undelivered: Circle gave up delivering
+    undelivered --> arrived: someone delivered it on Base
+    arrived --> [*]
+    failed --> [*]
+```
+
+`sending`, `burned` and `undelivered` all count as on the way, so the agent does not send the same money again. When the RPC no longer knows a transfer that landed, it goes straight from `sending` to `arrived` or `undelivered`.
+
+### When someone else uses the agent's key
+
+The owner's key is offline, so the server stops a thief by itself. On every tick `guard` compares the contract's count and sum (`exposure + returned`) with the last tick.
+
+```mermaid
+flowchart TD
+    tick(["Every tick"]) --> grew{"More transfers<br/>than last time?"}
+    grew -->|no| fine(["Go on"])
+    grew -->|yes| match{"Exactly one, with an amount<br/>this server signed?"}
+    match -->|no| alarm["Alarm"]
+    match -->|yes| event{"Its bridged event says<br/>the same as ours?"}
+    event -->|yes| fine
+    event -->|"the RPC has forgotten it"| fine
+    event -->|"not visible yet"| wait(["Send nothing, look again"])
+    event -->|no| alarm
+    alarm --> freeze["Sign freeze with the agent's key,<br/>and try until it works"]
+    freeze --> hold(["Send nothing until<br/>the owner unfreezes"])
+```
+
+The freeze limits the damage, but does not undo it: a thief can take the rest of the day's limit before it lands. [SECURITY.md](../SECURITY.md#in-an-emergency) says what the owner does next.
+
+## Withdrawals
+
+A withdrawal is the one owner action that does harm when it is repeated, because it pays again. So the server saves each one before it sends it, and checks how the last try of the same withdrawal ended before it sends another.
+
+```mermaid
+flowchart TD
+    ask(["POST /api/owner<br/>with a USDC transfer"]) --> before{"Same address and amount<br/>tried before?"}
+    before -->|no| send["Save it, then send<br/>the new signature"]
+    before -->|yes| ended{"How did the last try end?"}
+    ended -->|"it can still land"| old["Send the old signature again.<br/>It can't pay twice"]
+    ended -->|"expired without landing"| send
+    ended -->|"landed, or nobody<br/>can tell any more"| told{"Was the owner told before<br/>signing this one?"}
+    told -->|yes| send
+    told -->|no| refuse["409: says how it ended.<br/>Nothing is sent"]
+```
+
+To find out how a try ended, the server looks for the signature itself in the treasury's USDC transactions, because someone else may have sent it. While Stellar's server can't tell yet, nothing is sent and the owner is asked to try again in a minute. If an old signature turns out to have landed, the owner gets the same 409.
+
+## Networks
+
+The code is the same on both. Only the addresses and the bridge's delivery differ.
+
+| | `local` (default) | `testnet` |
+|---|---|---|
+| Stellar | Private network in Docker | Stellar testnet |
+| USDC | Test USDC, issued by the server | Circle's testnet USDC |
+| Circle's Stellar contracts | Circle's own wasm, deployed by the server | Deployed by Circle |
+| Base | Private copy (fork) of Base Sepolia, run by Anvil | Base Sepolia |
+| Who signs and delivers bridge messages | `local.ts`, with keys of its own | Circle |
+| `BASE_WALLET` | Optional | Required |
+
+Mainnet is refused in `config.ts`.
+
+## Where state lives
+
+| State | Place | If it is lost |
+|---|---|---|
+| Money, limits, approved wallets, usage, key hashes | The contract | Expired entries are archived and can be restored |
+| Owner's key | System keychain, or the browser's `localStorage` (encrypted if the owner set a password) | Only the recovery code or the backup file brings it back |
+| Which treasury the signer app is connected to | `treasury.json` in the app's config folder | Connect again |
+| Agent's key, fee payer, transfers, withdrawals, theft alarm, money history | `.local/<network>.json` on the server | The agent stops. A new server doesn't know the treasury: see [SECURITY.md](../SECURITY.md#in-an-emergency) |
+| The request that waits for the signer app | The server's memory | Choose the action again |
+| Name, picture, currency, alerts | `localStorage` | Set them again |
+
+The dashboard reads `/api/state` every 2 seconds and keeps no treasury state of its own.
 
 ## Trust boundaries
 

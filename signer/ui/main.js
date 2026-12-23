@@ -1,6 +1,14 @@
 const { invoke } = window.__TAURI__.core;
 const $ = (id) => document.getElementById(id);
-const say = (text) => ($("note").textContent = text);
+function say(text, isBad = false) {
+  $("note").textContent = text;
+  $("note").classList.toggle("bad", isBad);
+}
+/** Groups of four, which are easier to compare and to write down. The spaces are not part of the value. */
+function groups(id, value) {
+  const parts = value.match(/.{1,4}/g).map((part) => Object.assign(document.createElement("span"), { textContent: part }));
+  $(id).replaceChildren(...parts);
+}
 
 let screen = "";
 function show(name) {
@@ -16,7 +24,7 @@ async function run(button, note, action) {
   try {
     say((await action()) ?? "");
   } catch (error) {
-    say(String(error));
+    say(String(error), true);
   }
   button.disabled = false;
   await refresh();
@@ -27,6 +35,7 @@ function ask(request) {
   if (request.call === asked?.call) return;
   asked = request;
   const { Ok, Err } = request.text;
+  $("question").textContent = Ok ? "Sign this?" : "This app can't sign this";
   $("text").textContent = Ok ?? Err;
   $("approve").hidden = Ok === undefined;
   say("");
@@ -45,7 +54,7 @@ async function refresh() {
     const { has_key, server, treasury } = await invoke("view");
     if (!has_key) return show("start");
     if (!treasury) return show("join");
-    $("treasury").textContent = treasury;
+    groups("treasury", treasury);
     $("at").textContent = server;
     if (!asked) show("idle");
     const request = await invoke("request");
@@ -54,12 +63,12 @@ async function refresh() {
     asked = null;
     show("idle");
   } catch (error) {
-    say(String(error));
+    say(String(error), true);
   }
 }
 
 function paper(code) {
-  $("shown").textContent = code.match(/.{4}/g).join(" ");
+  groups("shown", code);
   say("");
   show("paper");
 }

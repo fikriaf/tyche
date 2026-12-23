@@ -12,7 +12,7 @@ import { Icon } from "@astryxdesign/core/Icon";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { Copy, type LucideIcon } from "lucide-react";
 
-export const REPO = "https://github.com/rade-nugroho/Stellar";
+export const REPO = "https://github.com/rade-nugroho/tyche";
 /** The server this page came from, so every example works as it is. */
 export const HERE = location.origin;
 

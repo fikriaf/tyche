@@ -65,11 +65,11 @@ Treasury code there and here (SHA-256 of the wasm): `7b9031b04061364159cc3fcc392
 Docker builds the contract and the dashboard, and runs the app next to its own private Stellar network and a private copy of Base Sepolia. The first start downloads several gigabytes. The copy reads from `sepolia.base.org` while it runs, so stay online.
 
 ```bash
-git clone https://github.com/rade-nugroho/Stellar.git
+git clone https://github.com/rade-nugroho/tyche.git
 ```
 
 ```bash
-cd Stellar
+cd tyche
 ```
 
 ```bash

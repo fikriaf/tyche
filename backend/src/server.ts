@@ -193,6 +193,9 @@ async function look(s: Status, ledger: number): Promise<View> {
   };
 }
 
+/** The last try did not get through. Models cost money, so the rule decides until one does. */
+let failed = false;
+
 async function tick() {
   if (!saved.treasury) return;
   const { ledger } = await network();
@@ -214,7 +217,8 @@ async function tick() {
   if (!rule.send) return;
 
   const past = saved.transfers.slice(-20).map((t) => ({ amount: BigInt(t.amount), at: t.at, status: t.status }));
-  const { amount, why, by } = await advise(view, rule, past, config.ai);
+  const { amount, why, by } = await advise(view, rule, past, failed ? { ...config.ai, key: undefined } : config.ai);
+  failed = true;
   const call = await ask(s, amount, view.fee);
   const transfer: Transfer = {
     hash: "", amount: String(amount), why, by, at: Date.now(), status: "sending",
@@ -226,9 +230,11 @@ async function tick() {
     saved.transfers.push(transfer);
     save();
   });
+  failed = false;
   transfer.status = "burned";
   save();
-  thought = `Sent ${usd(amount)}: ${why}`;
+  // The page shows this as its own words, so the model's reason stays in the list, under its name.
+  thought = `Sent ${usd(amount)}: ${rule.why}`;
   console.log(`agent sent ${usd(amount)} (${by}) ${hash}`);
 }
 
@@ -237,7 +243,8 @@ async function loop() {
     await tick();
   } catch (error) {
     thought = `Could not act: ${(error as Error).message}`;
-    console.error("agent:", (error as Error).message);
+    // %o, because the text can come from outside and a terminal obeys control characters.
+    console.error("agent: %o", (error as Error).message);
   }
   setTimeout(loop, config.everyMs);
 }

@@ -4,7 +4,7 @@ import "@astryxdesign/core/astryx.css";
 import "./theme/tyche.css";
 import "./theme/layers.css";
 import "./dashboard.css";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { AppShell } from "@astryxdesign/core/AppShell";
 import { Badge } from "@astryxdesign/core/Badge";
@@ -13,26 +13,40 @@ import { Button } from "@astryxdesign/core/Button";
 import { HStack } from "@astryxdesign/core/HStack";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Icon } from "@astryxdesign/core/Icon";
+import { IconButton } from "@astryxdesign/core/IconButton";
 import { LayerProvider } from "@astryxdesign/core/Layer";
-import { Link } from "@astryxdesign/core/Link";
 import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from "@astryxdesign/core/SideNav";
 import { Skeleton } from "@astryxdesign/core/Skeleton";
 import { Text } from "@astryxdesign/core/Text";
 import { TopNav, TopNavHeading } from "@astryxdesign/core/TopNav";
 import { VStack } from "@astryxdesign/core/VStack";
 import { Theme } from "@astryxdesign/core/theme";
-import { ArrowLeftRight, KeyRound, LayoutDashboard, SlidersHorizontal } from "lucide-react";
-import { blockedBy, Overview } from "./overview.tsx";
-import { Funds, OwnerKey, Rules, Setup } from "./pages.tsx";
-import { CopyButton, Treasury, useAct, useSettled, useTreasury } from "./parts.tsx";
+import {
+  ArrowLeftRight, BookOpen, ChevronRight, ExternalLink, LayoutDashboard, Settings, SlidersHorizontal, UserRound, UsersRound, Waypoints,
+} from "lucide-react";
+import { useAlerts } from "./alerts.ts";
+import { Chat } from "./chat.tsx";
+import { blockedBy } from "./news.ts";
+import { SettingsPage } from "./options.tsx";
+import { Overview } from "./overview.tsx";
+import { Funds, Rules, Setup } from "./pages.tsx";
+import { CopyButton, explorer, Face, networkName, Treasury, useAct, useSettled, useTreasury } from "./parts.tsx";
+import { Unlock, useAutoLock } from "./password.tsx";
+import { useSettings } from "./settings.ts";
 import { tycheTheme } from "./theme/tyche.js";
-import { api, holdsKey, isLive, setFrozen, spent, units, type Live, type State } from "./treasury.ts";
+import { api, holdsKey, isLive, isLocked, LOCK, SEED, setFrozen, spent, units, type Live, type State } from "./treasury.ts";
+import { Access, Profile } from "./you.tsx";
+
+const Flow = lazy(() => import("./flow.tsx")); // its drawing library is only for this page
 
 const PAGES = {
   overview: { title: "Overview", icon: LayoutDashboard },
+  flow: { title: "Money flow", icon: Waypoints },
   funds: { title: "Move funds", icon: ArrowLeftRight },
   rules: { title: "Rules", icon: SlidersHorizontal },
-  key: { title: "Owner key", icon: KeyRound },
+  access: { title: "Access", icon: UsersRound },
+  settings: { title: "Settings", icon: Settings },
+  profile: { title: "Profile", icon: UserRound },
 };
 type Name = keyof typeof PAGES;
 
@@ -42,6 +56,7 @@ const readRoute = () => {
   const [name] = location.hash.slice(1).split("/");
   // Anything else is a link inside the page, such as the skip link.
   if (!name) route = "overview";
+  else if (name === "key") route = "profile"; // its address before the profile page
   else if (name in PAGES) route = location.hash.slice(1);
   return route;
 };
@@ -87,6 +102,8 @@ function App() {
   const [name, tab = ""] = here.split("/") as [Name, string?];
   const live = state && isLive(state);
   const gone = useSettled(live ? spent(state) : 0n);
+  useAlerts(state, gone);
+  useAutoLock(refresh);
   const title = live ? PAGES[name].title : "Dashboard";
   useEffect(() => void (document.title = `${title} | Tyche Treasury`), [title]);
   const first = useRef(true);
@@ -111,12 +128,19 @@ function App() {
       </AppShell>
     );
   return (
-    <Treasury value={{ state, mine: holdsKey(state), gone, refresh }}>
-      <AppShell height="auto" contentPadding={0} sideNav={<Menu here={name} state={state} />}>
+    <Treasury value={{ state, mine: holdsKey(state), locked: isLocked(state), gone, refresh }}>
+      <AppShell height="auto" contentPadding={0} sideNav={<Menu here={name} />}>
         <div className="page">
           <Header title={title} offline={banner} />
-          {name === "funds" ? <Funds tab={tab} /> : name === "rules" ? <Rules /> : name === "key" ? <OwnerKey /> : <Overview />}
+          {name === "flow" ? <Suspense fallback={<Loading />}><Flow /></Suspense>
+            : name === "funds" ? <Funds tab={tab} />
+            : name === "rules" ? <Rules />
+            : name === "access" ? <Access />
+            : name === "settings" ? <SettingsPage />
+            : name === "profile" ? <Profile />
+            : <Overview />}
         </div>
+        <Chat />
       </AppShell>
     </Treasury>
   );
@@ -124,35 +148,59 @@ function App() {
 
 const Logo = () => <img src="/icon.svg" alt="" width="32" height="32" />;
 
-const Menu = ({ here, state }: { here: Name; state: Live }) => (
-  <SideNav
-    header={<SideNavHeading heading="Tyche" headingHref="/" icon={<Logo />} />}
-    footer={
-      <section className="account" aria-label="Your treasury">
-        <div>
-          <Text type="supporting" color="secondary" display="block">Treasury address</Text>
-          <Text>{state.treasury.slice(0, 6)}…{state.treasury.slice(-6)}</Text>
-        </div>
-        <CopyButton value={state.treasury} isIcon />
-        <HStack gap={2} justify="between" wrap="wrap" className="network">
-          <Text type="supporting" color="secondary">{state.network === "local" ? "Local network, test money" : "Stellar testnet"}</Text>
-          {state.network === "testnet" && (
-            <Link type="supporting" href={`https://stellar.expert/explorer/testnet/contract/${state.treasury}`} isExternalLink hasUnderline>Explorer</Link>
-          )}
-        </HStack>
-      </section>
-    }
-  >
-    <SideNavSection title="Dashboard" isHeaderHidden>
-      {Object.entries(PAGES).map(([name, { title, icon }]) => (
-        <SideNavItem key={name} label={title} icon={icon} href={`#${name}`} isSelected={here === name} size="lg" />
-      ))}
-    </SideNavSection>
-  </SideNav>
-);
+function Menu({ here }: { here: Name }) {
+  const { state, mine, locked } = useTreasury();
+  const { name } = useSettings();
+  const role = mine ? "Owner" : locked ? "Owner, locked" : "Viewer";
+  return (
+    <SideNav
+      header={<SideNavHeading heading="Tyche" headingHref="/" icon={<Logo />} />}
+      footer={
+        <section className="account" aria-label="You and your treasury">
+          <a className="you" href="#profile" aria-current={here === "profile" ? "page" : undefined}>
+            <Face size={36} />
+            <span>
+              <Text weight="semibold" display="block" maxLines={1}>{name || "Your profile"}</Text>
+              <Text type="supporting" color="secondary" display="block">{role}</Text>
+            </span>
+            <Icon icon={ChevronRight} color="secondary" />
+          </a>
+          <div>
+            <Text display="block">{state.treasury.slice(0, 5)}…{state.treasury.slice(-5)}</Text>
+            <Text type="supporting" color="secondary" display="block">{networkName(state)}</Text>
+          </div>
+          <HStack gap={0}>
+            <CopyButton value={state.treasury} isIcon />
+            {state.network === "testnet" && (
+              <IconButton
+                label="View the treasury on Stellar Expert"
+                tooltip="View on Stellar Expert"
+                icon={<Icon icon={ExternalLink} />}
+                variant="ghost"
+                size="sm"
+                href={explorer(state)}
+                target="_blank"
+                rel="noreferrer"
+              />
+            )}
+          </HStack>
+        </section>
+      }
+    >
+      <SideNavSection title="Dashboard" isHeaderHidden>
+        {Object.entries(PAGES).filter(([name]) => name !== "profile").map(([name, { title, icon }]) => (
+          <SideNavItem key={name} label={title} icon={icon} href={`#${name}`} isSelected={here === name} size="lg" />
+        ))}
+      </SideNavSection>
+      <SideNavSection title="Help" isHeaderHidden className="help">
+        <SideNavItem label="Documentation" icon={BookOpen} href="/docs" size="lg" />
+      </SideNavSection>
+    </SideNav>
+  );
+}
 
 function Header({ title, offline }: { title: string; offline: ReactNode }) {
-  const { state, mine, refresh } = useTreasury();
+  const { state, mine, locked, refresh } = useTreasury();
   const { busy, act, trouble } = useAct(refresh);
   const { frozen } = state.status;
   const [words, look] = offline ? (["Not connected", "error"] as const)
@@ -194,12 +242,12 @@ function Header({ title, offline }: { title: string; offline: ReactNode }) {
         />
       )}
       {trouble}
-      {!mine && (
+      {locked ? <Unlock refresh={refresh} /> : !mine && (
         <Banner
           status="info"
           title="You can watch this treasury but not control it"
           description="This browser does not hold the owner key."
-          endContent={title !== PAGES.key.title && <Button label="Use a key backup" href="#key" size="sm" />}
+          endContent={title !== PAGES.profile.title && <Button label="Use a key backup" href="#profile" size="sm" />}
         />
       )}
     </VStack>
@@ -216,9 +264,12 @@ const Loading = () => (
   </div>
 );
 
+// Another tab changed or removed the key. This one would go on signing with the old one.
+addEventListener("storage", ({ key }) => (key === SEED || key === LOCK || key === null) && location.reload());
+
 createRoot(document.getElementById("root")!).render(
   <Theme theme={tycheTheme} mode="dark">
-    <LayerProvider>
+    <LayerProvider toast={{ inset: { bottom: 88 } }}>
       <App />
     </LayerProvider>
   </Theme>,

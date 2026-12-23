@@ -26,6 +26,9 @@ Works on a local Stellar network. **It is not on testnet yet**, and no transfer 
 | Treasury contract: ML-DSA signatures, limits, freeze, key changes | Working | `npm run check:contract` |
 | Agent tops up the wallet, stops at every limit | Working on the local network | `npm run demo`, then `node scripts/e2e-local.ts` |
 | Dashboard with owner controls | Working on the local network | `npm run demo` |
+| Money flow map, balance chart, other currencies, password for the owner key | Partial: tested against a fake server. The code that reads the history was also run against testnet | `npm run check` |
+| Chat with the agent | Partial: it answers five kinds of questions from the numbers on screen, with fixed rules and no AI. It cannot sign or send | `npm run check` |
+| Email alerts, several users per treasury | Not built | |
 | Bridge on the local network | Mocked: Circle has no contracts there, so [a stand-in](smart-contract/mock-messenger/src/lib.rs) burns the USDC and plays the part of Base. The USDC is test money | |
 | Bridge through Circle on testnet | Partial: the contract passes a test against a copy of Circle's real testnet code and state. The live route is written but has never been run | [Test against Circle's code](#test) |
 | AI model picks the amount | Partial: tested with fake replies only. Without a working key, a fixed rule picks the amount | |
@@ -150,7 +153,9 @@ Known limits:
 - **Test tools have known flaws.** The simulator that runs the contract tests pulls in [curve25519-dalek](https://rustsec.org/advisories/RUSTSEC-2026-0620.html) and [crypto-bigint](https://rustsec.org/advisories/RUSTSEC-2026-0387.html) versions with open advisories. The deployed contract does not contain them.
 - **npm packages wait two weeks.** `.npmrc` refuses releases younger than 14 days and never runs install scripts. The Stellar SDK pins an axios with a [known crash bug](https://github.com/advisories/GHSA-6746-99mh-37fc), so `package.json` overrides it with a fixed one.
 - **The dashboard sends owner actions through the app's server,** which also pays the fees. A server that is down cannot pass on a freeze. One that is taken over can also change the page and steal the owner key. The signature works from any Stellar account, but the app offers no second route yet.
-- **The app is for one person on one machine.** The owner key sits in the browser's storage, and whoever opens a new instance first creates its treasury.
+- **The app is for one person on one machine.** The owner key sits in the browser's storage, and whoever opens a new instance first creates its treasury. A password can encrypt the key there. It does not help against a page that was tampered with, because that page sees the password too.
+- **Money history starts about a week back at most.** Stellar's servers forget older events, so the app saves what it has read.
+- **The server asks [Frankfurter](https://frankfurter.dev) for exchange rates** from the European Central Bank, and sends nothing about the user. They only show what USDC is worth: no limit or transfer uses them.
 
 ## Repository
 
@@ -158,7 +163,7 @@ Known limits:
 |---|---|
 | [`smart-contract/`](smart-contract) | Treasury contract, its tests and the local bridge stand-in |
 | [`backend/`](backend) | Agent, API and shared signing code |
-| [`frontend/`](frontend) | Landing page and dashboard |
+| [`frontend/`](frontend) | Landing page, dashboard and the documentation at `/docs`, with the API reference |
 | [`scripts/`](scripts) | Demo, end-to-end run, copy of Circle's testnet contracts |
 | [`document/`](document/README.md) | Development documentation, still an outline |
 
@@ -166,7 +171,7 @@ Known limits:
 
 - [solana-winternitz-vault](https://github.com/blueshift-gg/solana-winternitz-vault) (MIT) showed the way for quantum-safe vaults: store only a hash of the public key and keep no upgrade authority. No code was copied. It uses one-time signatures. An agent signs again and again, so this project uses ML-DSA.
 - The landing page's look is inspired by [animejs.com](https://animejs.com/), with its own code, text and graphics. The 3D machine on both pages uses [Three.js](https://threejs.org) (MIT) and [anime.js](https://github.com/juliangarnier/anime) (MIT).
-- The dashboard is built with [React](https://react.dev) (MIT) and Meta's [Astryx](https://github.com/meta/astryx) components (MIT), which are in beta, in a theme of its own. Its icons are from [Lucide](https://lucide.dev) (ISC).
+- The dashboard is built with [React](https://react.dev) (MIT) and Meta's [Astryx](https://github.com/meta/astryx) components (MIT), which are in beta, in a theme of its own. Its icons are from [Lucide](https://lucide.dev) (ISC), the money map uses [React Flow](https://github.com/xyflow/xyflow) (MIT), the chart uses [D3](https://d3js.org) (ISC) and the QR code comes from [uqr](https://github.com/unjs/uqr) (MIT).
 
 ## License
 

@@ -1,5 +1,6 @@
 // Small pieces that more than one page uses.
 import { createContext, use, useEffect, useRef, useState, type ReactNode } from "react";
+import { Avatar, type AvatarSize } from "@astryxdesign/core/Avatar";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Heading } from "@astryxdesign/core/Heading";
@@ -11,18 +12,54 @@ import { TextInput, type TextInputProps } from "@astryxdesign/core/TextInput";
 import { useToast } from "@astryxdesign/core/Toast";
 import { VStack } from "@astryxdesign/core/VStack";
 import { Copy } from "lucide-react";
-import { usd } from "../../backend/src/agent.ts";
-import { plain, type Live } from "./treasury.ts";
+import { encode } from "uqr";
+import { useCurrency } from "./money.ts";
+import { draw } from "./photo.ts";
+import { useSettings } from "./settings.ts";
+import { isAddress, type Live } from "./treasury.ts";
 
 /** What every page of a running treasury can read. */
 export const Treasury = createContext<{
   state: Live;
   mine: boolean;
+  /** The owner key is here, but it needs its password first. */
+  locked: boolean;
   /** Money that left the Base wallet and is not recorded yet. */
   gone: bigint;
   refresh: () => Promise<void>;
 }>(null!);
 export const useTreasury = () => use(Treasury);
+
+/** The profile photo, or the first letters of the name. */
+export function Face({ size }: { size: AvatarSize }) {
+  const { mine, locked } = useTreasury();
+  const { name, photo } = useSettings();
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [broken, setBroken] = useState("");
+  useEffect(() => {
+    if (canvas.current) draw(photo, canvas.current).catch(() => setBroken(photo));
+  }, [photo]);
+  return photo && broken !== photo
+    ? <canvas ref={canvas} className="face" style={{ width: size, height: size }} aria-hidden="true" />
+    : <Avatar name={name || (mine || locked ? "Owner" : "Viewer")} alt="" size={size} tooltip={false} />;
+}
+
+/** The same amount in the person's own currency. */
+export function Local({ value }: { value: bigint }) {
+  const text = useCurrency().show(value);
+  return text && <Text color="secondary" hasTabularNumbers>About {text}</Text>;
+}
+
+export function useWidth<T extends HTMLElement>() {
+  const ref = useRef<T>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const watcher = new ResizeObserver(([entry]) => setWidth(Math.round(entry.contentRect.width)));
+    watcher.observe(ref.current!);
+    return () => watcher.disconnect();
+  }, []);
+  return [ref, width] as const;
+}
 
 /**
  * An amount once it has stayed the same for a while, and zero until then. The
@@ -37,10 +74,6 @@ export function useSettled(value: bigint, ms = 6_000) {
   }, [value, ms]);
   return settled === value ? value : 0n;
 }
-
-/** Cents, unless that would hide part of the amount. */
-export const exact = (value: bigint) => (value % 100_000n ? `${plain(value)} USDC` : usd(value));
-export const amount = (value: bigint) => usd(value).replace(" USDC", "");
 
 /**
  * Runs one action at a time. Good news is a toast. Bad news stays beside the
@@ -85,39 +118,86 @@ export const Address = ({ value }: { value: string }) => (
   </Text>
 );
 
+export const networkName = ({ network }: Live) => (network === "local" ? "Local network, test money" : "Stellar testnet");
+export const explorer = ({ treasury }: Live) => `https://stellar.expert/explorer/testnet/contract/${treasury}`;
+
 /** Copies an address. In the menu it is only an icon. */
-export function CopyButton({ value, isIcon }: { value: string; isIcon?: boolean }) {
+export function CopyButton({ value, isIcon, what = "address" }: { value: string; isIcon?: boolean; what?: string }) {
   const toast = useToast();
   const copy = () => navigator.clipboard.writeText(value).then(
     () => toast({ body: "Address copied." }),
-    () => toast({ type: "error", body: "The browser did not allow copying. Select the address in Move funds instead." }),
+    () => toast({ type: "error", body: "The browser did not allow copying. Select the address in Settings instead." }),
   );
   return isIcon
-    ? <IconButton label="Copy address" tooltip="Copy address" icon={<Icon icon={Copy} />} variant="ghost" size="sm" onClick={copy} />
+    ? <IconButton label={`Copy ${what}`} tooltip={`Copy ${what}`} icon={<Icon icon={Copy} />} variant="ghost" size="sm" onClick={copy} />
     : <Button label="Copy address" variant="primary" onClick={copy} />;
+}
+
+function QrCode({ value, label }: { value: string; label: string }) {
+  // Scanners need the empty edge of four squares.
+  const { data, size } = encode(value, { ecc: "M", border: 4 });
+  const squares = data.flatMap((row, y) => row.map((isDark, x) => (isDark ? `M${x} ${y}h1v1h-1z` : ""))).join("");
+  return (
+    <svg className="qr" viewBox={`0 0 ${size} ${size}`} role="img" aria-label={label} shapeRendering="crispEdges">
+      <path d={squares} />
+    </svg>
+  );
 }
 
 /** How to put USDC into the treasury. */
 export function AddUsdc() {
   const { state } = useTreasury();
+  // Money sent to a broken address is gone, so show none instead. Every address carries its own check.
+  if (!isAddress(state.treasury))
+    return <Banner status="error" title="The server sent a broken treasury address" description="Don't send anything. Reload the page, and check the server if this stays." />;
   return (
-    <VStack gap={3}>
-      <Text as="p">
-        Send USDC on Stellar to your treasury address. This page updates by itself when it arrives.
+    <VStack gap={5}>
+      <Text as="p" display="block">
+        Send USDC on the Stellar network to this address, or scan the code with your Stellar wallet.
       </Text>
-      <Address value={state.treasury} />
-      <HStack gap={2} wrap="wrap">
-        <CopyButton value={state.treasury} />
-        {state.network === "testnet" && (
-          <Button label="Get free test USDC" href="https://faucet.circle.com" target="_blank" rel="noreferrer" />
-        )}
-      </HStack>
+      <div className="deposit">
+        <QrCode value={state.treasury} label="QR code of your treasury address" />
+        <VStack gap={3} hAlign="start">
+          <Text type="supporting" color="secondary">Treasury address</Text>
+          <Address value={state.treasury} />
+          <HStack gap={2} wrap="wrap">
+            <CopyButton value={state.treasury} />
+            {state.network === "testnet" && (
+              <Button label="Get free test USDC" href="https://faucet.circle.com" target="_blank" rel="noreferrer" />
+            )}
+          </HStack>
+        </VStack>
+      </div>
+      <Text type="supporting" color="secondary" display="block">
+        Send only USDC. This app can't show or return anything else.
+      </Text>
     </VStack>
   );
 }
 
 export const AmountInput = (props: Omit<TextInputProps, "type" | "inputMode" | "autoComplete">) => (
   <TextInput {...props} inputMode="decimal" autoComplete="off" width="100%" />
+);
+
+/** A box of related rows. */
+export const Group = ({ title, about, children }: { title: string; about?: ReactNode; children: ReactNode }) => (
+  <section className="group">
+    <VStack gap={1}>
+      <Heading level={2}>{title}</Heading>
+      {about}
+    </VStack>
+    <div className="rows">{children}</div>
+  </section>
+);
+export const Row = ({ label, note, end, children }: { label: string; note?: ReactNode; end?: ReactNode; children?: ReactNode }) => (
+  <div className="row">
+    <VStack gap={0.5}>
+      <Text weight="medium">{label}</Text>
+      {note && <Text type="supporting" color="secondary">{note}</Text>}
+    </VStack>
+    {children && <div>{children}</div>}
+    {end && <div className="end">{end}</div>}
+  </div>
 );
 
 /** One thing the owner can change: what it means on the left, the controls on the right. */

@@ -4,6 +4,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { extname, join, resolve } from "node:path";
 import { Address, Keypair, Operation, Asset, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import { advise, decide, usd, type View } from "./agent.ts";
+import { readHistory, type History } from "./history.ts";
+import { readRates } from "./rates.ts";
 import * as chain from "./chain.ts";
 import { config } from "./config.ts";
 import { knownHost, ownerMay, pathOf, signedFor } from "./guard.ts";
@@ -34,6 +36,7 @@ interface Saved {
   agentSeed: string;
   treasury?: string;
   transfers: Transfer[];
+  money?: History;
 }
 
 const file = join(root, `.local/${config.network}.json`);
@@ -219,6 +222,8 @@ const needTreasury = () => {
   if (!saved.treasury) throw new BadRequest("create a treasury first", 409);
 };
 
+let reading: Promise<History> | undefined;
+
 const routes: Record<string, (body: any) => Promise<unknown>> = {
   async "GET /api/state"() {
     const base = {
@@ -246,6 +251,24 @@ const routes: Record<string, (body: any) => Promise<unknown>> = {
       approved: await approved(),
     };
   },
+  async "GET /api/money"() {
+    if (!saved.treasury) return { since: Date.now(), balance: 0n, list: [] };
+    const { usdc } = await status();
+    // Two readers at once would both add the same events.
+    reading ??= readHistory(saved.money, usdc, saved.treasury).finally(() => (reading = undefined));
+    const money = await reading;
+    if (money !== saved.money) {
+      saved.money = money;
+      save();
+    }
+    const refills = new Set(saved.transfers.map((t) => t.hash));
+    return {
+      since: money.since,
+      balance: await balance(usdc),
+      list: money.list.map((m) => ({ ...m, refill: refills.has(m.hash) })),
+    };
+  },
+  "GET /api/rates": () => readRates(),
   "POST /api/setup": (body) => setup(String(body.owner)),
   /** Relays a call the owner signed in the browser. The signature is the permission. */
   async "POST /api/owner"(body) {

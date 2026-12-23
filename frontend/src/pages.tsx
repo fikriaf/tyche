@@ -1,23 +1,28 @@
 // The pages where the owner changes something, and the first page of a new treasury.
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
+import { Card } from "@astryxdesign/core/Card";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
-import { FileInput } from "@astryxdesign/core/FileInput";
 import { HStack } from "@astryxdesign/core/HStack";
 import { Heading } from "@astryxdesign/core/Heading";
+import { Icon } from "@astryxdesign/core/Icon";
 import { Layout, LayoutContent, LayoutFooter } from "@astryxdesign/core/Layout";
+import { Link } from "@astryxdesign/core/Link";
+import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { Tab, TabList } from "@astryxdesign/core/TabList";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
+import { ArrowDownToLine, ArrowUpFromLine, ReceiptText } from "lucide-react";
 import { usd } from "../../backend/src/agent.ts";
-import { About, AddUsdc, Address, AmountInput, exact, Setting, useAct, useTreasury } from "./parts.tsx";
+import { About, AddUsdc, Address, AmountInput, Local, Setting, useAct, useTreasury } from "./parts.tsx";
 import {
-  createTreasury, downloadBackup, plain, recordSpent, restoreBackup, setApproved, setFrozen, setLimits, toUnits, units,
+  createTreasury, exact, hasPassword, plain, recordSpent, setApproved, setFrozen, setLimits, toUnits, units,
   withdrawal, type State,
 } from "./treasury.ts";
+import { Unlock } from "./password.tsx";
 import { Vault } from "./vault.tsx";
 
 const invalid = (message?: string) => (message ? { type: "error" as const, message } : undefined);
@@ -50,6 +55,7 @@ export function Setup({ state, refresh }: { state: State; refresh: () => Promise
   return (
     <div className="setup">
       <VStack gap={5} hAlign="start">
+        {hasPassword() && <Unlock refresh={refresh} />}
         <Heading level={1} type="display-3" id="title" tabIndex={-1}>Create your treasury</Heading>
         <Text as="p" display="block">
           A vault on Stellar that holds your USDC. Only your owner key can withdraw. An agent keeps your wallet on Base
@@ -71,27 +77,85 @@ export function Setup({ state, refresh }: { state: State; refresh: () => Promise
 
 // ---------- move funds ----------
 
-const TABS = { add: ["Add", Add], withdraw: ["Withdraw", Withdraw], record: ["Record spending", Record_] } as const;
+const TABS = {
+  add: ["Add", ArrowDownToLine, Add],
+  withdraw: ["Withdraw", ArrowUpFromLine, Withdraw],
+  record: ["Record spending", ReceiptText, Spending],
+} as const;
 
 export function Funds({ tab }: { tab: string }) {
   const here = tab in TABS ? (tab as keyof typeof TABS) : "add";
-  const Body = TABS[here][1];
+  const Body = TABS[here][2];
   return (
-    <VStack gap={5}>
+    <VStack gap={6}>
       <TabList value={here} onChange={(value) => (location.hash = `funds/${value}`)} hasDivider aria-label="Move funds">
-        {Object.entries(TABS).map(([value, [label]]) => <Tab key={value} value={value} label={label} />)}
+        {Object.entries(TABS).map(([value, [label, icon]]) => (
+          <Tab key={value} value={value} label={label} icon={<Icon icon={icon} />} />
+        ))}
       </TabList>
-      <div className="narrow-form"><Body key={here} /></div>
+      <div className="funds"><Body key={here} /></div>
     </VStack>
   );
 }
 
-function Add() {
-  return (
-    <VStack gap={3}>
-      <Heading level={2}>Add USDC</Heading>
-      <AddUsdc />
+/** What the numbers are now and what they become. The last one is the result. */
+const Sums = ({ title, rows, worth, children }: {
+  title: string;
+  rows: [label: string, value: string][];
+  /** Shows the result in the person's own currency too. */
+  worth?: bigint;
+  children?: ReactNode;
+}) => (
+  <Card padding={5} className="sums">
+    <VStack gap={4}>
+      <Heading level={2}>{title}</Heading>
+      <dl>
+        {rows.map(([label, value]) => (
+          <div key={label}>
+            <dt><Text color="secondary">{label}</Text></dt>
+            <dd>
+              <Text hasTabularNumbers>{value}</Text>
+              {worth !== undefined && value === rows.at(-1)![1] && label === rows.at(-1)![0] && <Local value={worth} />}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {children}
     </VStack>
+  </Card>
+);
+/** The amount someone is typing, once it is one. */
+const typed = (value: string) => read(value)[0];
+
+function Add() {
+  const { state } = useTreasury();
+  const holds = units(state.balance);
+  // Refills lower the balance in between, so only the steps up are money that came in.
+  const last = useRef(holds);
+  const [arrived, setArrived] = useState(0n);
+  useEffect(() => {
+    const step = holds - last.current;
+    last.current = holds;
+    if (step > 0n) setArrived((sum) => sum + step);
+  }, [holds]);
+  return (
+    <>
+      <Card padding={6}>
+        <VStack gap={3}>
+          <Heading level={2}>Add USDC</Heading>
+          <AddUsdc />
+        </VStack>
+      </Card>
+      <Sums title="Your treasury" worth={holds} rows={[["Arrived just now", exact(arrived)], ["Balance", exact(holds)]]}>
+        <HStack gap={2} align="center" role="status">
+          <span aria-hidden="true"><StatusDot variant={arrived ? "success" : "warning"} label="" isPulsing={!arrived} /></span>
+          <Text>{arrived ? `${exact(arrived)} arrived.` : "Waiting for your USDC. This updates by itself."}</Text>
+        </HStack>
+        {state.approved
+          ? <About>Your agent uses it to keep your Base wallet topped up.</About>
+          : <About>The agent can't use it until you approve your Base wallet in <Link href="#overview" hasUnderline>Overview</Link>.</About>}
+      </Sums>
+    </>
   );
 }
 
@@ -102,8 +166,8 @@ function Withdraw() {
   const [amount, setAmount] = useState("");
   const [to, setTo] = useState("");
   const [wrong, setWrong] = useState<{ amount?: string; to?: string }>({});
-  const [order, setOrder] = useState<{ sum: string; to: string; send: () => Promise<void> }>();
-  const holds = units(state.balance);
+  const [order, setOrder] = useState<{ sum: bigint; to: string; send: () => Promise<void> }>();
+  const holds = units(state.balance), out = typed(amount);
 
   function check() {
     let [sum, problem] = read(amount);
@@ -114,68 +178,89 @@ function Withdraw() {
       send = withdrawal(state, place, sum);
     } catch {}
     setWrong({ amount: problem, to: send ? undefined : "This is not a Stellar address. Check it for missing or wrong characters." });
-    if (send && !problem) setOrder({ sum: exact(sum), to: place, send });
+    if (send && !problem) setOrder({ sum, to: place, send });
   }
   async function confirm() {
     const { sum, send } = order!;
     setOrder(undefined);
-    if (await act(send, `Withdrew ${sum}.`)) {
+    if (await act(send, `Withdrew ${exact(sum)}.`)) {
       setAmount("");
       setTo("");
     }
   }
-  const everything = holds > 0n && read(amount)[0] === holds;
+  /** A share of the balance in whole cents. */
+  const share = (percent: bigint) => plain(((holds * percent) / 100n / 100_000n) * 100_000n);
   return (
-    <Form onSubmit={check}>
-      <Heading level={2}>Withdraw to a Stellar address</Heading>
-      <About>Your agent's limits do not apply here.</About>
-      <VStack gap={2} hAlign="start">
-        <AmountInput
-          label="Amount, in USDC"
-          description={`The treasury holds ${exact(holds)}.`}
-          value={amount}
-          onChange={setAmount}
-          isDisabled={!mine}
-          status={invalid(wrong.amount)}
-        />
-        {mine && holds > 0n && <Button label="Use the full balance" size="sm" onClick={() => setAmount(plain(holds))} />}
-      </VStack>
-      {everything && state.approved && !state.status.frozen && (
-        <Banner
-          status="warning"
-          title="Freeze transfers first"
-          description="A refill can go out before your withdrawal and make it fail."
-          endContent={
-            <Button
-              label="Freeze transfers"
-              size="sm"
+    <>
+      <Card padding={6}>
+        <Form onSubmit={check}>
+          <VStack gap={2}>
+            <Heading level={2}>Withdraw to a Stellar address</Heading>
+            <About>Your agent's limits do not apply here.</About>
+          </VStack>
+          <VStack gap={2} hAlign="start">
+            <AmountInput
+              label="Amount, in USDC"
+              size="lg"
+              value={amount}
+              onChange={setAmount}
               isDisabled={!mine}
-              isLoading={freeze.busy}
-              onClick={() => freeze.act(() => setFrozen(state, true), "Transfers frozen.")}
+              status={invalid(wrong.amount)}
             />
-          }
-        />
-      )}
-      {freeze.trouble}
-      <TextInput
-        label="To Stellar address"
-        description="56 characters, starting with G or C."
-        value={to}
-        onChange={setTo}
-        isDisabled={!mine}
-        status={invalid(wrong.to)}
-        autoComplete="off"
-        autoCapitalize="characters"
-        hasSpellCheck={false}
-        width="100%"
-      />
-      <Button label="Withdraw" type="submit" variant="primary" isDisabled={!mine} isLoading={busy} />
-      {trouble}
+            {mine && holds > 0n && (
+              <HStack gap={2} wrap="wrap">
+                <Button label="25%" size="sm" onClick={() => setAmount(share(25n))} />
+                <Button label="50%" size="sm" onClick={() => setAmount(share(50n))} />
+                <Button label="Full balance" size="sm" onClick={() => setAmount(plain(holds))} />
+              </HStack>
+            )}
+          </VStack>
+          {holds > 0n && out === holds && state.approved && !state.status.frozen && (
+            <Banner
+              status="warning"
+              title="Freeze transfers first"
+              description="A refill can go out before your withdrawal and make it fail."
+              endContent={
+                <Button
+                  label="Freeze transfers"
+                  size="sm"
+                  isDisabled={!mine}
+                  isLoading={freeze.busy}
+                  onClick={() => freeze.act(() => setFrozen(state, true), "Transfers frozen.")}
+                />
+              }
+            />
+          )}
+          {freeze.trouble}
+          <TextInput
+            label="To Stellar address"
+            description="56 characters, starting with G or C."
+            size="lg"
+            value={to}
+            onChange={setTo}
+            isDisabled={!mine}
+            status={invalid(wrong.to)}
+            autoComplete="off"
+            autoCapitalize="characters"
+            hasSpellCheck={false}
+            width="100%"
+          />
+          <Button label="Withdraw" type="submit" variant="primary" size="lg" isDisabled={!mine} isLoading={busy} />
+          {trouble}
+        </Form>
+      </Card>
+      <Sums title="After this" worth={out > holds ? undefined : holds - out} rows={[
+        ["In the treasury now", exact(holds)],
+        ["You withdraw", out ? `−${exact(out)}` : exact(0n)],
+        ["Left in the treasury", out > holds ? "Not enough" : exact(holds - out)],
+      ]}>
+        <About>Withdrawals go out right away and can't be undone.</About>
+      </Sums>
       <Dialog isOpen={Boolean(order)} onOpenChange={() => setOrder(undefined)} width={520}>
         {order && (
           <Layout
             height="auto"
-            header={<DialogHeader title={`Withdraw ${order.sum}?`} hasDivider={false} />}
+            header={<DialogHeader title={`Withdraw ${exact(order.sum)}?`} hasDivider={false} />}
             content={
               <LayoutContent>
                 <VStack gap={3}>
@@ -183,6 +268,7 @@ function Withdraw() {
                   <Address value={order.to} />
                   <Text as="p" display="block">
                     You can't undo a withdrawal. Check that every character of the address is right.
+                    {holds >= order.sum && ` It leaves ${exact(holds - order.sum)} in the treasury.`}
                   </Text>
                 </VStack>
               </LayoutContent>
@@ -198,16 +284,17 @@ function Withdraw() {
           />
         )}
       </Dialog>
-    </Form>
+    </>
   );
 }
 
-function Record_() {
+function Spending() {
   const { state, mine, gone, refresh } = useTreasury();
   const { busy, act, trouble } = useAct(refresh);
   const [amount, setAmount] = useState("");
   const [wrong, setWrong] = useState<string>();
-  const exposure = units(state.status.usage.exposure);
+  const { policy, usage } = state.status;
+  const exposure = units(usage.exposure), back = typed(amount);
 
   async function save() {
     let [sum, problem] = read(amount);
@@ -216,32 +303,47 @@ function Record_() {
     if (!problem && (await act(() => recordSpent(state, sum), `Recorded ${exact(sum)}.`))) setAmount("");
   }
   return (
-    <Form onSubmit={save}>
-      <Heading level={2}>Record money you spent on Base</Heading>
-      <About>
-        Your treasury can't see what happens on Base. It counts money as outside until you record that you spent it or
-        sent it back. That makes room for more refills.
-      </About>
-      <VStack gap={2} hAlign="start">
-        <AmountInput
-          label="Spent or sent back, in USDC"
-          description={exposure ? `${exact(exposure)} is counted as outside.` : "Nothing is counted as outside, so there is nothing to record."}
-          value={amount}
-          onChange={setAmount}
-          isDisabled={!mine || !exposure}
-          status={invalid(wrong)}
-        />
-        {mine && gone > 0n && (
-          <HStack gap={3} align="center" wrap="wrap">
-            <Text>It looks like {exact(gone)} has left your Base wallet.</Text>
-            <Button label="Use this amount" size="sm" onClick={() => setAmount(plain(gone))} />
-          </HStack>
-        )}
-      </VStack>
-      <Button label="Record" type="submit" variant="primary" isDisabled={!mine || !exposure} isLoading={busy} />
-      <Text type="supporting" color="secondary">Recorded so far: {exact(units(state.status.usage.returned))}.</Text>
-      {trouble}
-    </Form>
+    <>
+      <Card padding={6}>
+        <Form onSubmit={save}>
+          <VStack gap={2}>
+            <Heading level={2}>Record money you spent on Base</Heading>
+            <About>
+              Your treasury can't see what happens on Base. It counts money as outside until you record that you spent it
+              or sent it back. That makes room for more refills.
+            </About>
+          </VStack>
+          <VStack gap={2} hAlign="start">
+            <AmountInput
+              label="Spent or sent back, in USDC"
+              description={exposure ? undefined : "Nothing is counted as outside, so there is nothing to record."}
+              size="lg"
+              value={amount}
+              onChange={setAmount}
+              isDisabled={!mine || !exposure}
+              status={invalid(wrong)}
+            />
+            {mine && gone > 0n && (
+              <HStack gap={3} align="center" wrap="wrap">
+                <Text>It looks like {exact(gone)} has left your Base wallet.</Text>
+                <Button label="Use this amount" size="sm" onClick={() => setAmount(plain(gone))} />
+              </HStack>
+            )}
+          </VStack>
+          <Button label="Record" type="submit" variant="primary" size="lg" isDisabled={!mine || !exposure} isLoading={busy} />
+          {trouble}
+        </Form>
+      </Card>
+      <Sums title="After this" worth={back > exposure ? undefined : exposure - back} rows={[
+        ["Counted as outside now", exact(exposure)],
+        ["You record", back ? `−${exact(back)}` : exact(0n)],
+        ["Still outside", back > exposure ? "More than is outside" : exact(exposure - back)],
+      ]}>
+        <About>
+          Refills stop when {usd(units(policy.max_exposure))} is outside. You have recorded {exact(units(usage.returned))} so far.
+        </About>
+      </Sums>
+    </>
   );
 }
 
@@ -318,36 +420,5 @@ export function Rules() {
         {wallet.trouble}
       </Setting>
     </div>
-  );
-}
-
-// ---------- owner key ----------
-
-export function OwnerKey() {
-  const { state, mine, refresh } = useTreasury();
-  const { busy, act, trouble } = useAct(refresh);
-  return mine ? (
-    <Setting title="Key backup" about={
-      <About>
-        Your owner key is stored in this browser only, so clearing this site's data deletes it. Whoever holds the backup
-        file controls the money, and nobody can recover it for you.
-      </About>
-    }>
-      <Badge variant="success" label="The key is in this browser" />
-      <Button label="Download key backup" onClick={downloadBackup} />
-    </Setting>
-  ) : (
-    <Setting title="Use a key backup" about={<About>Choose the backup file of this treasury to control it from this browser.</About>}>
-      <FileInput
-        label="Backup file"
-        description="It is named treasury-owner-key.json."
-        accept="application/json"
-        value={null}
-        isLoading={busy}
-        width="100%"
-        onChange={(file) => file instanceof File && void act(() => restoreBackup(file, state), "Key loaded. This browser can sign now.")}
-      />
-      {trouble}
-    </Setting>
   );
 }

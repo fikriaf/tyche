@@ -1,5 +1,7 @@
 // What the dashboard knows and can do, without any screen: the server's state,
 // the owner key in this browser, and the calls that key signs.
+import { Address } from "@stellar/stellar-sdk";
+import { usd } from "../../backend/src/agent.ts";
 import {
   calls, evmToBytes32, fromHex, invokeArgs, keyFromSeed, keyHash, signCall, toHex, type Call, type Key, type Policy,
 } from "../../backend/src/treasury.ts";
@@ -18,6 +20,7 @@ export interface State {
   treasury?: string;
   status?: {
     owner: string;
+    agent: string;
     usdc: string;
     frozen: boolean;
     policy: Record<keyof Policy, string>;
@@ -34,24 +37,77 @@ export const isLive = (state: State): state is Live => Boolean(state.treasury &&
 
 // ---------- the owner key stays in this browser ----------
 
-const SEED = "owner-seed";
+export const SEED = "owner-seed";
 let owner: Key | null = null;
 let ownerHash = "";
-function useSeed(hex: string) {
+let ownerSeed = "";
+function openSeed(hex: string) {
   const seed = fromHex(hex);
   if (seed.length !== 32) throw new Error("This is not a key backup from this app.");
   owner = keyFromSeed(seed);
   ownerHash = toHex(keyHash(owner.publicKey));
-  localStorage.setItem(SEED, hex);
+  ownerSeed = hex;
 }
-const stored = localStorage.getItem(SEED);
-if (stored) useSeed(stored);
+/** Keeps the key without a password, in place of whatever was here. */
+function useSeed(hex: string) {
+  openSeed(hex);
+  localStorage.setItem(SEED, hex);
+  localStorage.removeItem(LOCK);
+}
+function forget() {
+  owner = null;
+  ownerHash = ownerSeed = "";
+}
 
-/** Whether this browser holds the key that controls the treasury. */
+/** Whether this browser can sign for the treasury right now. */
 export const holdsKey = (state: Live) => owner !== null && ownerHash === state.status.owner;
 
+// With a password the browser keeps only an encrypted key, so moving money takes both.
+
+export const LOCK = "owner-locked";
+type Lock = { salt: string; iv: string; data: string; owner: string };
+const readLock = (): Lock | null => JSON.parse(localStorage.getItem(LOCK) ?? "null");
+export const hasPassword = () => localStorage.getItem(LOCK) !== null;
+/** The key is here but still needs the password. */
+export const isLocked = (state: Live) => !owner && readLock()?.owner === state.status.owner;
+
+async function cipher(password: string, salt: Uint8Array<ArrayBuffer>) {
+  if (!crypto.subtle) throw new Error("This browser only allows a password on a secure address (https or localhost).");
+  const typed = await crypto.subtle.importKey("raw", new TextEncoder().encode(password.normalize("NFKC")), "PBKDF2", false, ["deriveKey"]);
+  // Slow on purpose: every guess costs this much too. OWASP's number for SHA-256.
+  return crypto.subtle.deriveKey(
+    { name: "PBKDF2", hash: "SHA-256", salt, iterations: 600_000 }, typed, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"],
+  );
+}
+async function decrypt(password: string) {
+  const { salt, iv, data } = readLock()!;
+  const key = await cipher(password, new Uint8Array(fromHex(salt)));
+  try {
+    const seed = await crypto.subtle.decrypt({ name: "AES-GCM", iv: new Uint8Array(fromHex(iv)) }, key, new Uint8Array(fromHex(data)));
+    return new TextDecoder().decode(seed);
+  } catch {
+    throw new Error("That is not the password.");
+  }
+}
+export async function setPassword(password: string) {
+  const seed = ownerSeed;
+  if (!seed) throw new Error("This browser does not hold the owner key.");
+  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+  const data = await crypto.subtle?.encrypt({ name: "AES-GCM", iv }, await cipher(password, salt), new TextEncoder().encode(seed));
+  localStorage.setItem(LOCK, JSON.stringify({ salt: toHex(salt), iv: toHex(iv), data: toHex(new Uint8Array(data)), owner: ownerHash }));
+  // The open copy goes only after the locked one has proved that it opens.
+  if ((await decrypt(password)) !== seed) throw new Error("The password was not saved. Try again.");
+  localStorage.removeItem(SEED);
+}
+export const unlock = async (password: string) => openSeed(await decrypt(password));
+export const lock = forget;
+export const removePassword = async (password: string) => useSeed(await decrypt(password));
+
+const stored = localStorage.getItem(SEED);
+if (stored) openSeed(stored);
+
 export function downloadBackup() {
-  const seed = localStorage.getItem(SEED);
+  const seed = ownerSeed;
   if (!seed) return;
   const link = document.createElement("a");
   link.href = URL.createObjectURL(new Blob([JSON.stringify({ ownerSeed: seed })], { type: "application/json" }));
@@ -60,7 +116,8 @@ export function downloadBackup() {
   URL.revokeObjectURL(link.href);
 }
 
-export async function restoreBackup(file: File, state: Live) {
+/** The key in a backup file, if it is the one that controls this treasury. */
+async function readBackup(file: File, state: Live) {
   let seed: string, hash: string;
   try {
     seed = JSON.parse(await file.text()).ownerSeed;
@@ -68,9 +125,17 @@ export async function restoreBackup(file: File, state: Live) {
   } catch {
     throw new Error("This is not a key backup from this app.");
   }
-  // Loading it would overwrite the key that is here, maybe the only copy.
   if (hash !== state.status.owner) throw new Error("This key belongs to another treasury. Nothing changed.");
-  useSeed(seed);
+  return seed;
+}
+/** Loading another key would overwrite the one that is here, maybe the only copy. */
+export const restoreBackup = async (file: File, state: Live) => useSeed(await readBackup(file, state));
+/** Forgets the key, but only after the file shows that it can come back. */
+export async function removeKey(file: File, state: Live) {
+  await readBackup(file, state);
+  localStorage.removeItem(SEED);
+  localStorage.removeItem(LOCK);
+  forget();
 }
 
 // ---------- server ----------
@@ -102,6 +167,7 @@ const REASONS: Record<string, string> = {
 
 export async function createTreasury() {
   try {
+    if (!owner && hasPassword()) throw new Error("This browser holds a key with a password. Unlock it first.");
     if (!owner) useSeed(toHex(crypto.getRandomValues(new Uint8Array(32))));
     downloadBackup();
     await api("setup", { owner: toHex(owner!.publicKey) });
@@ -137,6 +203,14 @@ export function spent({ status, remote, transfers }: Pick<Live, "status" | "remo
 }
 /** The contract keeps a running total, so sending this twice changes nothing the second time. */
 export const recordSpent = (state: Live, amount: bigint) => recordReturn(state, units(state.status.usage.returned) + amount);
+/** Whether an address is whole: its last characters check the ones before. */
+export const isAddress = (value: string) => {
+  try {
+    return Boolean(new Address(value));
+  } catch {
+    return false;
+  }
+};
 /** Throws when `to` is not a Stellar address. */
 export const withdrawal = (state: Live, to: string, amount: bigint) => {
   const call = calls.withdraw(state.treasury, state.status.usdc, to, amount);
@@ -157,3 +231,6 @@ export const plain = (value: bigint | string) => {
   const digits = String(value).padStart(8, "0");
   return `${digits.slice(0, -7)}.${digits.slice(-7)}`.replace(/\.?0+$/, "");
 };
+/** Cents, unless that would hide part of the amount. */
+export const exact = (value: bigint) => (value % 100_000n ? `${plain(value)} USDC` : usd(value));
+export const amount = (value: bigint) => usd(value).replace(" USDC", "");

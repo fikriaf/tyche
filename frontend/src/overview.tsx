@@ -15,8 +15,12 @@ import { Text } from "@astryxdesign/core/Text";
 import { Timestamp } from "@astryxdesign/core/Timestamp";
 import { VStack } from "@astryxdesign/core/VStack";
 import { usd } from "../../backend/src/agent.ts";
-import { About, AddUsdc, Address, amount, exact, useAct, useTreasury } from "./parts.tsx";
-import { api, onItsWay, recordSpent, setApproved, units, type Live, type Transfer } from "./treasury.ts";
+import { BalanceChart } from "./chart.tsx";
+import { ConvertButton } from "./convert.tsx";
+import { agentNews, blockedBy, friendly, OUTSIDE } from "./news.ts";
+import { About, AddUsdc, Address, Local, useAct, useTreasury } from "./parts.tsx";
+import { useSettings } from "./settings.ts";
+import { amount, api, exact, onItsWay, recordSpent, setApproved, units, type Live, type Transfer } from "./treasury.ts";
 import { Vault } from "./vault.tsx";
 
 export function Overview() {
@@ -29,6 +33,7 @@ export function Overview() {
       <Balances hasActions={next !== "fund"} />
       {/* Less than 1 USDC is mostly bridge fees, and matters only when it stops the refills. */}
       {mine && gone >= (blockedBy(state) === OUTSIDE ? 1n : 10_000_000n) && <Spent />}
+      <BalanceChart />
       <div className="pair">
         <Agent />
         <Limits />
@@ -108,6 +113,7 @@ function Spent() {
 
 function Balances({ hasActions }: { hasActions: boolean }) {
   const { state } = useTreasury();
+  const { vault } = useSettings();
   const safe = units(state.balance), remote = units(state.remote), known = state.remote !== null;
   const coming = onItsWay(state);
   const note = !known ? "Can't read the Base balance right now."
@@ -118,22 +124,24 @@ function Balances({ hasActions }: { hasActions: boolean }) {
     : blockedBy(state) ? "Refills are stopped for now."
     : "Your agent keeps it topped up.";
   return (
-    <section className="money" aria-label="Balances">
+    <section className={vault ? "money" : "money plain"} aria-label="Balances">
       <VStack gap={1}>
         <Heading level={4} accessibilityLevel={2} color="secondary" weight="normal">Treasury on Stellar</Heading>
         <Balance value={amount(safe)} />
+        <HStack gap={2} align="center" wrap="wrap"><Local value={safe} /><ConvertButton value={safe} /></HStack>
         <About>Only your owner key can withdraw it.</About>
         {hasActions && (
-          <HStack gap={2} wrap="wrap" className="actions">
+          <div className="actions">
             <Button label="Add USDC" href="#funds/add" />
             <Button label="Withdraw" href="#funds/withdraw" />
-          </HStack>
+          </div>
         )}
       </VStack>
-      <Vault state={state} />
-      <VStack gap={1}>
+      {vault && <Vault state={state} />}
+      <VStack gap={1} className="base">
         <Heading level={4} accessibilityLevel={2} color="secondary" weight="normal">Your wallet on Base</Heading>
         <Balance value={known ? amount(remote) : null} />
+        {known && <Local value={remote} />}
         <About>{note}</About>
       </VStack>
       {known && safe + coming + remote > 0n && (
@@ -152,45 +160,12 @@ const Balance = ({ value }: { value: string | null }) => (
   </Text>
 );
 
-/** The server says "exposure" and "floor". This page says "outside at once" and just the amount. */
-const friendly = (why: string) => why
-  .replace("the exposure limit", OUTSIDE)
-  .replace(/the ([\d.,]+ USDC) floor/, "$1");
-const OUTSIDE = "the limit for money outside at once";
-/** What keeps the agent from a refill that Base needs, in the words of friendly(). */
-export const blockedBy = ({ thought, status, approved }: Live) =>
-  status.frozen || !approved ? undefined : friendly(thought).match(/^Base needs money but (.+) leaves only/)?.[1];
-
 function Agent() {
   const { state, gone, refresh } = useTreasury();
   const { busy, act, trouble } = useAct(refresh);
-  const { thought, approved, transfers, ai, status: { frozen } } = state;
-  const floor = units(state.floor), remote = units(state.remote), coming = onItsWay(state), empty = !units(state.balance);
-  const left = remote + coming - floor;
-  const blocked = blockedBy(state);
-  // The agent looks every few seconds, so its last words can be older than the owner's last action.
-  const stale = /^(Waiting for a treasury|The owner froze|The Base wallet is not approved|Transfers are frozen)/.test(thought);
-  const says = frozen ? "Stopped while transfers are frozen."
-    : !approved ? "Waiting for an approved wallet."
-    : coming ? `Sending ${usd(coming)} to Base.`
-    : empty ? "Your treasury is empty. Add USDC and the agent can start."
-    : stale ? "Checking the Base wallet."
-    : blocked === "the treasury balance" ? "Your treasury is almost empty. Add USDC for the next refill."
-    : blocked ? `Refills are stopped by ${blocked}.`
-    : /above the .+ floor$/.test(thought) ? "Your Base wallet has enough for now."
-    : friendly(thought);
-  const next = frozen ? "After you unfreeze transfers"
-    : !approved ? "After you approve your Base wallet"
-    : empty || blocked === "the treasury balance" ? "After you add USDC"
-    : blocked === "today's limit" ? "After midnight UTC, or when you raise the daily limit"
-    : blocked === OUTSIDE ? "After you record spent money, or raise the limit"
-    : blocked === "the per-transfer limit" ? "After you raise the limit per transfer"
-    : state.remote === null ? `When Base drops below ${usd(floor)}`
-    : left < 0n ? "As soon as the agent can"
-    : left > 0n ? `After another ${usd(left)} is spent`
-    : "The next time you spend";
-  const last = transfers.find((t) => t.status !== "failed");
-  const canSpend = remote >= 400_000_000n;
+  const { says, next, last, blocked } = agentNews(state);
+  const floor = units(state.floor), { ai, approved } = state;
+  const canSpend = units(state.remote) >= 400_000_000n;
   return (
     <Card padding={5}>
       <VStack gap={4} hAlign="start">
@@ -290,9 +265,11 @@ const Status = ({ of: { status } }: { of: Transfer }) => {
     </HStack>
   );
 };
-const When = ({ at }: { at: number }) => <Timestamp value={new Date(at).toISOString()} type="body" isLive />;
+export const When = ({ at }: { at: number }) => (
+  <Timestamp value={new Date(at).toISOString()} format={useSettings().exactTimes ? "date_time" : "auto"} type="body" isLive />
+);
 const why = (t: Transfer) => `${t.by === "ai" ? "AI model" : "Fixed rule"}: ${friendly(t.why)}`;
-const Tx = ({ hash }: { hash: string }) => {
+export const Tx = ({ hash }: { hash: string }) => {
   const short = `${hash.slice(0, 6)}…${hash.slice(-6)}`;
   return useTreasury().state.network === "testnet"
     ? <Link href={`https://stellar.expert/explorer/testnet/tx/${hash}`} isExternalLink hasUnderline>{short}</Link>

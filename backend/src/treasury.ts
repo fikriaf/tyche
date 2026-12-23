@@ -1,16 +1,31 @@
 // Shared by the backend (agent key) and the browser (owner key): builds treasury
 // calls and signs them with ML-DSA-65. Must match smart-contract/treasury.
+import { keccak_256 } from "@noble/hashes/sha3.js";
 import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
-import { Address, authorizeInvocation, hash, nativeToScVal, xdr } from "@stellar/stellar-sdk";
+import {
+  Address, authorizeInvocation, buildAuthorizationEntryPreimage, hash, nativeToScVal, scValToNative, xdr,
+} from "@stellar/stellar-sdk";
 
 const AUTH_CONTEXT = new TextEncoder().encode("quantum-safe-treasury-v1/auth");
 const TRANSFER_CONTEXT = new TextEncoder().encode("quantum-safe-treasury-v1/transfer");
+const FREEZE_CONTEXT = new TextEncoder().encode("quantum-safe-treasury-v1/freeze");
 /** How long a signature stays valid: about five minutes. */
-const VALID_LEDGERS = 60;
+export const VALID_LEDGERS = 60;
 
 /** One USDC in Stellar's 7-decimal units. */
 export const USDC = 10_000_000n;
 export const BASE_DOMAIN = 6;
+
+/** Rounded down to cents, for reading. */
+export const usd = (x: bigint) => {
+  const cents = (x < 0n ? -x : x) / (USDC / 100n);
+  return `${x < 0n ? "-" : ""}${(cents / 100n).toLocaleString("en-US")}.${String(cents % 100n).padStart(2, "0")} USDC`;
+};
+/** Every digit, for forms and signatures. */
+export const exact = (units: bigint | string) => {
+  const digits = String(units).padStart(8, "0");
+  return `${digits.slice(0, -7)}.${digits.slice(-7)}`.replace(/\.?0+$/, "");
+};
 
 export interface Key {
   publicKey: Uint8Array;
@@ -40,7 +55,7 @@ export interface Call {
   args: xdr.ScVal[];
 }
 
-/** Names for the contract's error codes, in order from 1. */
+/** Names for the contract's error codes, in order from 101. */
 export const ERRORS = [
   "UnknownSigner",
   "StaleTransfer",
@@ -86,6 +101,8 @@ export const calls = {
     args: [u32(BASE_DOMAIN), bytes(recipient), bool(approved)],
   }),
   setFrozen: (treasury: string, frozen: boolean): Call => ({ contract: treasury, fn: "set_frozen", args: [bool(frozen)] }),
+  /** `agent` is the hash of the new agent's public key. */
+  setAgent: (treasury: string, agent: Uint8Array): Call => ({ contract: treasury, fn: "set_agent", args: [bytes(agent)] }),
   /** `total` is the lifetime total, so signing it again counts once. */
   recordReturn: (treasury: string, total: bigint): Call => ({
     contract: treasury,
@@ -100,12 +117,43 @@ export const calls = {
   }),
 };
 
+/** What signing `call` does, read back from the call itself. */
+export function describe({ fn, args }: Call): string {
+  const [a, b, c] = args.map((x) => scValToNative(x));
+  switch (fn) {
+    case "set_policy":
+      return `Set the limits to ${exact(a.per_transfer)} USDC per transfer, ${exact(a.per_day)} USDC per day and ${
+        exact(a.max_exposure)} USDC outside at once, with a bridge fee of up to ${exact(a.max_fee)} USDC.`;
+    case "set_destination": {
+      if (a !== BASE_DOMAIN) throw new Error("This wallet is not on Base.");
+      const wallet = checksummed(toHex(b.slice(12)));
+      return c ? `Let the agent send money to ${wallet} on Base.` : `Stop the agent from sending money to ${wallet} on Base.`;
+    }
+    case "set_frozen":
+      return a ? "Freeze transfers." : "Unfreeze transfers. If someone may have the agent's key, change that key first.";
+    case "set_agent":
+      return `Give the agent a new key, ${toHex(a)}. Its old key stops working.`;
+    case "record_return":
+      return `Save ${exact(a)} USDC as the total that came back, was spent or went to fees. You can raise it later, but not lower it.`;
+    case "transfer":
+      return `Send ${exact(c)} USDC from the treasury to ${b}. This can't be undone.`;
+    default:
+      throw new Error(`This app does not sign ${fn}.`);
+  }
+}
+
 export const invokeArgs = (call: Call) =>
   new xdr.InvokeContractArgs({
     contractAddress: new Address(call.contract).toScAddress(),
     functionName: call.fn,
     args: call.args,
   });
+
+/** The other way round, for calls that arrive as text. Throws on anything else. */
+export function readCall(base64: string): Call {
+  const { contractAddress, functionName, args } = xdr.InvokeContractArgs.fromXdr(base64, "base64");
+  return { contract: Address.fromScAddress(contractAddress).toString(), fn: String(functionName), args: [...args] };
+}
 
 const signatureVal = (key: Key, message: Uint8Array, context: Uint8Array) =>
   nativeToScVal(
@@ -114,18 +162,19 @@ const signatureVal = (key: Key, message: Uint8Array, context: Uint8Array) =>
   );
 
 /**
- * The agent's one power: a signed transfer to Base. `sequence` must be the
+ * What the agent is for: a signed transfer to Base. `sequence` must be the
  * treasury's usage.transfers. The call needs no other authorization.
  */
 export function signTransfer(
   key: Key,
   treasury: string,
   t: { amount: bigint; recipient: Uint8Array; maxFee: bigint; reason: string; sequence: bigint; ledger: number },
-): Call {
+): Call & { validUntil: number } {
+  const validUntil = t.ledger + VALID_LEDGERS;
   const transfer = nativeToScVal(
     {
       amount: t.amount, domain: BASE_DOMAIN, recipient: t.recipient, max_fee: t.maxFee, reason: t.reason,
-      sequence: t.sequence, valid_until: t.ledger + VALID_LEDGERS,
+      sequence: t.sequence, valid_until: validUntil,
     },
     {
       type: {
@@ -136,8 +185,35 @@ export function signTransfer(
     },
   );
   const message = xdr.ScVal.scvVec([new Address(treasury).toScVal(), transfer]).toXdr();
-  return { contract: treasury, fn: "bridge", args: [transfer, signatureVal(key, message, TRANSFER_CONTEXT)] };
+  return { contract: treasury, fn: "bridge", args: [transfer, signatureVal(key, message, TRANSFER_CONTEXT)], validUntil };
 }
+
+/** Everything a transfer says, as one text, to compare what was signed with what landed. */
+export const terms = (
+  t: { sequence: bigint; domain: number; recipient: Uint8Array; amount: bigint; max_fee: bigint; reason: string },
+) => [t.sequence, t.domain, toHex(t.recipient), t.amount, t.max_fee, t.reason].join(" ");
+
+/** The agent's emergency stop. Only the owner can undo it. */
+export function signFreeze(key: Key, treasury: string, ledger: number): Call {
+  const validUntil = u32(ledger + VALID_LEDGERS);
+  const message = xdr.ScVal.scvVec([new Address(treasury).toScVal(), validUntil]).toXdr();
+  return { contract: treasury, fn: "freeze", args: [validUntil, signatureVal(key, message, FREEZE_CONTEXT)] };
+}
+
+const invocation = (call: Call) =>
+  new xdr.SorobanAuthorizedInvocation({
+    function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(invokeArgs(call)),
+    subInvocations: [],
+  });
+
+/** Payload hash, then the treasury's address: see __check_auth. */
+const authMessage = (payload: Uint8Array, treasury: string) => {
+  const address = new Address(treasury).toScVal().toXdr();
+  const message = new Uint8Array(payload.length + address.length);
+  message.set(payload);
+  message.set(address, payload.length);
+  return message;
+};
 
 /** Signs `call` as the treasury account. Only the owner key is accepted. */
 export function signCall(
@@ -150,19 +226,33 @@ export function signCall(
     publicKey: treasury,
     networkPassphrase: network.passphrase,
     validUntilLedgerSeq: network.ledger + VALID_LEDGERS,
-    invocation: new xdr.SorobanAuthorizedInvocation({
-      function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(invokeArgs(call)),
-      subInvocations: [],
+    invocation: invocation(call),
+    signer: async (_preimage, payload) => ({
+      signatureScVal: signatureVal(key, authMessage(payload, treasury), AUTH_CONTEXT),
     }),
-    signer: async (_preimage, payload) => {
-      // Payload hash, then the treasury's address: see __check_auth.
-      const address = new Address(treasury).toScVal().toXdr();
-      const message = new Uint8Array(payload.length + address.length);
-      message.set(payload);
-      message.set(address, payload.length);
-      return { signatureScVal: signatureVal(key, message, AUTH_CONTEXT) };
-    },
   });
+}
+
+/** The last ledger that takes the signature. */
+export const expires = ({ credentials }: xdr.SorobanAuthorizationEntry) =>
+  credentials.type === "sorobanCredentialsAddressV2" ? credentials.addressV2.signatureExpirationLedger : 0;
+
+/** Whether `entry` is a signature by the owner (a key hash) over exactly `call`, as made by `signCall`. */
+export function ownerSigned(
+  entry: xdr.SorobanAuthorizationEntry, call: Call, treasury: string, owner: Uint8Array, passphrase: string,
+): boolean {
+  try {
+    if (entry.credentials.type !== "sorobanCredentialsAddressV2") return false;
+    const { address, signature, signatureExpirationLedger } = entry.credentials.addressV2;
+    const by = scValToNative(signature);
+    const payload = hash(buildAuthorizationEntryPreimage(entry, signatureExpirationLedger, passphrase).toXdr());
+    return Address.fromScAddress(address).toString() === treasury &&
+      entry.rootInvocation.toXdr("hex") === invocation(call).toXdr("hex") &&
+      toHex(keyHash(by.public_key)) === toHex(owner) &&
+      ml_dsa65.verify(by.signature, authMessage(payload, treasury), by.public_key, { context: AUTH_CONTEXT });
+  } catch {
+    return false; // malformed
+  }
 }
 
 export const toHex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
@@ -170,8 +260,16 @@ export const fromHex = (h: string) => {
   if (!/^([0-9a-f]{2})*$/i.test(h)) throw new Error("not hex");
   return Uint8Array.from(h.match(/../g) ?? [], (x) => parseInt(x, 16));
 };
+/** EIP-55: upper and lower case letters in an EVM address are a checksum. */
+const checksummed = (hex: string) => {
+  const sum = toHex(keccak_256(new TextEncoder().encode(hex)));
+  return `0x${[...hex].map((c, i) => (parseInt(sum[i], 16) > 7 ? c.toUpperCase() : c)).join("")}`;
+};
 /** A 20-byte EVM address as the 32 bytes CCTP expects. */
 export const evmToBytes32 = (address: string) => {
   if (!/^0x[0-9a-f]{40}$/i.test(address)) throw new Error(`invalid EVM address: ${address}`);
-  return fromHex(address.slice(2).padStart(64, "0"));
+  const hex = address.slice(2).toLowerCase();
+  const mixed = address.slice(2) !== hex && address.slice(2) !== hex.toUpperCase();
+  if (mixed && address !== checksummed(hex)) throw new Error(`mistyped EVM address: ${address}`);
+  return fromHex(hex.padStart(64, "0"));
 };

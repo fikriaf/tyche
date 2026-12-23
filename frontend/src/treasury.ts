@@ -1,9 +1,8 @@
 // What the dashboard knows and can do, without any screen: the server's state,
 // the owner key in this browser, and the calls that key signs.
 import { Address } from "@stellar/stellar-sdk";
-import { usd } from "../../backend/src/agent.ts";
 import {
-  calls, evmToBytes32, fromHex, invokeArgs, keyFromSeed, keyHash, signCall, toHex, type Call, type Key, type Policy,
+  calls, evmToBytes32, fromHex, invokeArgs, keyFromSeed, keyHash, signCall, toHex, usd, type Call, type Key, type Policy,
 } from "../../backend/src/treasury.ts";
 
 /** Amounts arrive as strings because JSON has no big integers. */
@@ -29,6 +28,10 @@ export interface State {
   balance?: string;
   remote?: string | null;
   approved?: boolean;
+  /** Earlier Base wallets the treasury would still pay. */
+  oldWallets?: string[];
+  /** What the signer app was asked to sign, and how that ended. */
+  request?: { call: string; answer?: string };
 }
 export type Transfer = { hash: string; amount: string; why: string; by: string; at: number; status: string };
 /** The state once a treasury exists. */
@@ -147,7 +150,7 @@ export async function api<T = unknown>(path: string, body?: unknown): Promise<T>
     body: JSON.stringify(body),
   });
   const data = await res.json();
-  if (!res.ok) throw Object.assign(new Error(REASONS[data.error] ?? data.error), { refused: res.status < 500 });
+  if (!res.ok) throw Object.assign(new Error(REASONS[data.error] ?? data.error), { status: res.status });
   return data;
 }
 
@@ -163,6 +166,8 @@ const REASONS: Record<string, string> = {
   OverExposureLimit: "Too much money would be outside.",
   InvalidPolicy: "Limits cannot be negative.",
   InvalidSignature: "The ML-DSA signature is not valid.",
+  KeysMustDiffer: "The agent and the owner need different keys.",
+  "nonce already exists for address": "The earlier try did go through. Nothing was done twice.",
 };
 
 export async function createTreasury() {
@@ -176,24 +181,36 @@ export async function createTreasury() {
   }
 }
 
-/** Signs the call here and lets the server pay the fee. */
-async function send(state: Live, call: Call) {
+/** The call went to the owner's signer app instead. Nothing has happened yet. */
+export const ASKED = "asked";
+/** Signs the call here and lets the server pay the fee. Without the owner key here, the signer app is asked to. */
+async function send(state: Live, call: Call): Promise<typeof ASKED | void> {
+  if (isLocked(state)) throw new Error("Your key is locked. Unlock it first.");
+  const body = { call: invokeArgs(call).toXdr("base64") };
+  if (!holdsKey(state)) {
+    await api("request", body);
+    return ASKED;
+  }
   const auth = await signCall(owner!, state.treasury, call, state);
-  await api("owner", { call: invokeArgs(call).toXdr("base64"), auth: auth.toXdr("base64") }).catch((error) => {
-    throw new Error(error.refused
-      ? `Refused. ${error.message}`
-      : `Not confirmed. It may still go through for about five minutes, so check the numbers before you try again. (${error.message})`);
+  await api("owner", { ...body, auth: auth.toXdr("base64") }).catch(({ message, status }) => {
+    // 409 is about an earlier try of the same withdrawal, and says so itself.
+    const said = status === 409 ? message : status < 500 ? `Refused. ${message}`
+      : `Not confirmed. It may still go through for about five minutes, so check the numbers before you try again. (${message})`;
+    throw Object.assign(new Error(said), { isSettled: status < 500 });
   });
 }
-export const setApproved = (state: Live, approved: boolean) =>
-  send(state, calls.setDestination(state.treasury, evmToBytes32(state.baseWallet), approved));
+export const setApproved = (state: Live, approved: boolean, wallet = state.baseWallet) =>
+  send(state, calls.setDestination(state.treasury, evmToBytes32(wallet), approved));
+/** The server makes the key. It works only once the owner has signed for it. */
+export const renewAgent = async (state: Live) =>
+  send(state, calls.setAgent(state.treasury, fromHex((await api<{ agent: string }>("agent-key", {})).agent)));
 export const setFrozen = (state: Live, frozen: boolean) => send(state, calls.setFrozen(state.treasury, frozen));
 export const setLimits = (state: Live, limits: Omit<Policy, "max_fee">) =>
   send(state, calls.setPolicy(state.treasury, { ...limits, max_fee: BigInt(state.status.policy.max_fee) }));
 const recordReturn = (state: Live, total: bigint) => send(state, calls.recordReturn(state.treasury, total));
 /** Refills that left Stellar, or may have, and are not on Base yet. */
 export const onItsWay = ({ transfers }: Pick<State, "transfers">) => transfers
-  .filter((t) => t.status === "sending" || t.status === "burned")
+  .filter((t) => ["sending", "burned", "undelivered"].includes(t.status))
   .reduce((sum, t) => sum + units(t.amount), 0n);
 /** Money that counts as outside but is no longer in the Base wallet: spent, or paid in bridge fees. */
 export function spent({ status, remote, transfers }: Pick<Live, "status" | "remote" | "transfers">) {
@@ -201,8 +218,22 @@ export function spent({ status, remote, transfers }: Pick<Live, "status" | "remo
   const gone = units(status.usage.exposure) - units(remote) - onItsWay({ transfers });
   return gone > 0n ? gone : 0n;
 }
-/** The contract keeps a running total, so sending this twice changes nothing the second time. */
-export const recordSpent = (state: Live, amount: bigint) => recordReturn(state, units(state.status.usage.returned) + amount);
+let unclear: { amount: bigint; total: bigint } | undefined;
+/**
+ * The contract keeps a running total, so sending the same total twice changes nothing the second time. A try that
+ * seemed to fail may have landed and raised the total, so trying again must not add to the new one.
+ */
+export async function recordSpent(state: Live, amount: bigint) {
+  const total = unclear?.amount === amount ? unclear.total : units(state.status.usage.returned) + amount;
+  try {
+    const result = await recordReturn(state, total);
+    unclear = undefined;
+    return result;
+  } catch (error) {
+    unclear = (error as { isSettled?: boolean }).isSettled ? undefined : { amount, total };
+    throw error;
+  }
+}
 /** Whether an address is whole: its last characters check the ones before. */
 export const isAddress = (value: string) => {
   try {

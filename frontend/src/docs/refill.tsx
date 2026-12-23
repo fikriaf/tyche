@@ -2,8 +2,8 @@
 import { useState } from "react";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import { decide, usd } from "../../../backend/src/agent.ts";
-import { USDC } from "../../../backend/src/treasury.ts";
+import { decide } from "../../../backend/src/rule.ts";
+import { USDC, usd } from "../../../backend/src/treasury.ts";
 
 const ASK = [
   ["remote", "On Base now"],
@@ -41,7 +41,7 @@ export default function Refill() {
       </div>
       <output>
         <Text display="block" weight="semibold">
-          {!answer ? "Fill in all four amounts." : answer.send ? `The agent sends ${usd(answer.amount)}` : answer.blocked ? "The agent is stopped" : "The agent waits"}
+          {!answer ? "Fill in all four amounts." : answer.send ? `The agent sends ${usd(answer.amount)}` : answer.why.startsWith("Base needs money") ? "The agent is stopped" : "The agent waits"}
         </Text>
         {answer && <Text color="secondary" display="block">{answer.why.replace("exposure limit", "limit for money outside")}.</Text>}
       </output>

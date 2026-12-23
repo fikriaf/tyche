@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Treasury Signer</title>
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="main.js"></script>
+  </head>
+  <body>
+    <main>
+      <section id="start" hidden>
+        <h1>Create your owner key</h1>
+        <p>The key controls your treasury. It stays in this computer's keychain and never goes to a web page.</p>
+        <button id="create" class="main">Create a key</button>
+        <form id="restore">
+          <label for="code">Already have one? Paste its recovery code or the text of its backup file.</label>
+          <textarea id="code" rows="3" required spellcheck="false" autocomplete="off"></textarea>
+          <button>Use this key</button>
+        </form>
+      </section>
+
+      <section id="paper" hidden>
+        <h1>Write down your recovery code</h1>
+        <p>It is the only way back to your treasury if you lose this computer. Anyone who has it controls the money.</p>
+        <p id="shown" class="code"></p>
+        <button id="saved" class="main">I wrote it down</button>
+      </section>
+
+      <section id="join" hidden>
+        <h1>Connect to your treasury</h1>
+        <p>If the server has no treasury yet, this creates one that only your key controls.</p>
+        <form id="connect">
+          <label for="server">Server address</label>
+          <input id="server" value="http://127.0.0.1:4000" required spellcheck="false" autocomplete="off" />
+          <button class="main">Connect</button>
+        </form>
+        <button class="show">Show recovery code</button>
+      </section>
+
+      <section id="idle" hidden>
+        <h1>Nothing to sign</h1>
+        <p>Choose something on the treasury page and it will show up here.</p>
+        <dl>
+          <dt>Treasury</dt><dd id="treasury"></dd>
+          <dt>Server</dt><dd id="at"></dd>
+        </dl>
+        <button class="show">Show recovery code</button>
+        <button id="disconnect">Disconnect</button>
+      </section>
+
+      <section id="ask" hidden>
+        <h1>Sign this?</h1>
+        <p id="text" class="text"></p>
+        <p>The web page asked for this. If you did not, reject it.</p>
+        <button id="approve" class="main">Sign it</button>
+        <button id="reject">Reject</button>
+      </section>
+
+      <p id="note" role="status"></p>
+    </main>
+  </body>
+</html>

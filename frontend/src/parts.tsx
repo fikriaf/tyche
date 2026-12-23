@@ -16,12 +16,14 @@ import { encode } from "uqr";
 import { useCurrency } from "./money.ts";
 import { draw } from "./photo.ts";
 import { useSettings } from "./settings.ts";
-import { isAddress, type Live } from "./treasury.ts";
+import { ASKED, isAddress, renewAgent, type Live } from "./treasury.ts";
 
 /** What every page of a running treasury can read. */
 export const Treasury = createContext<{
   state: Live;
   mine: boolean;
+  /** The owner's buttons work: the key signs here, or the signer app is asked to. */
+  canAct: boolean;
   /** The owner key is here, but it needs its password first. */
   locked: boolean;
   /** Money that left the Base wallet and is not recorded yet. */
@@ -93,9 +95,10 @@ export function useAct(refresh: () => Promise<void>) {
     setBusy(true);
     setProblem("");
     try {
-      await work();
+      const result = await work();
       await refresh();
-      if (done) toast({ body: done });
+      if (result === ASKED) toast({ body: "Now approve it in your signer app." });
+      else if (done) toast({ body: done });
       return true;
     } catch (error) {
       const { message } = error as Error;
@@ -109,6 +112,18 @@ export function useAct(refresh: () => Promise<void>) {
     }
   }
   return { busy, act, trouble: problem ? <Banner status="error" title={problem} /> : null };
+}
+
+/** Shuts out whoever has the agent's old key. */
+export function RenewAgent() {
+  const { state, canAct, refresh } = useTreasury();
+  const { busy, act, trouble } = useAct(refresh);
+  return (
+    <VStack gap={2} hAlign="start">
+      <Button label="Change the agent's key" size="sm" isDisabled={!canAct} isLoading={busy} onClick={() => act(() => renewAgent(state), "The agent has a new key.")} />
+      {trouble}
+    </VStack>
+  );
 }
 
 /** An address in groups of four, which are easier to compare. Copying still gives the plain address. */

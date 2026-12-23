@@ -15,7 +15,7 @@ export const developers: Record<string, Page> = {
       { id: "pieces", title: "How the pieces fit", body: (
         <>
           <Way label="From the owner key to the Base wallet" stops={[
-            { icon: KeyRound, name: "Owner key", text: "In the browser or your script. Signs what the owner wants.", side: "safe" },
+            { icon: KeyRound, name: "Owner key", text: "In the signer app or your script. Signs what the owner wants.", side: "safe" },
             { icon: Server, name: "Server", text: "Runs the agent and the API. Pays network fees.", side: "safe" },
             { icon: Landmark, name: "Treasury contract", text: "Holds the USDC and checks every signature and limit.", side: "safe" },
             { icon: ArrowLeftRight, name: "Circle's bridge", text: "Burns USDC on Stellar, mints it on Base.", side: "out" },
@@ -46,9 +46,11 @@ export const developers: Record<string, Page> = {
       { id: "works", title: "What works today", body: (
         <>
           <Facts head={["Part", "State"]} rows={[
-            ["Contract, agent and API", "Work on a local Stellar network, with a stand-in for Circle's bridge."],
-            ["Circle's bridge on testnet", "Written, and the contract passes tests against a copy of Circle's testnet code. No live transfer has been made yet."],
-            ["AI that picks the amount", "Optional. Without a model key, a fixed rule picks it."],
+            ["Contract, agent and API", "Work on a local network that runs Circle's own contracts."],
+            ["Circle's bridge on testnet", "The contract has sent 10 USDC to Base through the live bridge. The agent hasn't done that by itself there yet."],
+            ["Signer app", "Works on macOS. Nobody has tried the Windows build yet."],
+            ["Automatic freeze", "Works on a local network, 2 to 6 seconds after a theft with the agent's key."],
+            ["AI that picks the amount", "Optional. Without a model key, or when the model fails, a fixed rule picks it."],
             ["Accounts, email, several owners", "Not built."],
             ["Mainnet", "Not supported. The contract has had no professional audit."],
           ]} />
@@ -59,8 +61,8 @@ export const developers: Record<string, Page> = {
       ) },
       { id: "careful", title: "Know before you build", body: (
         <ul className="points">
-          <li>Someone who takes over the server can change the dashboard's page and steal an owner key from it. A script that signs on your own computer doesn't have that problem.</li>
-          <li>An owner signature is good for about five minutes, even if sending it failed. Anyone who has it can still send it.</li>
+          <li>Someone who takes over the server can change the dashboard's page and steal an owner key that is in the browser. The signer app and a script on your own computer don't have that problem.</li>
+          <li>An owner signature is good for about five minutes, even if sending it failed. Anyone who has it can still send it, but only once.</li>
           <li>A refill can leave right before a withdrawal of the full balance and make it fail. Freeze first, then withdraw.</li>
           <li>The contract can't see Base. The limit for money outside is only right if the owner records spending honestly.</li>
         </ul>
@@ -71,12 +73,22 @@ export const developers: Record<string, Page> = {
   run: {
     group: "Developers",
     title: "Run it yourself",
-    about: "One command starts a local Stellar network, the contract, the agent and the app.",
+    about: "One command starts a local Stellar network, a private copy of Base, the agent and the app.",
     parts: [
-      { id: "need", title: "What you need", body: (
+      { id: "docker", title: "With Docker only", body: (
+        <>
+          <P>Docker builds everything and runs it. The first start downloads several gigabytes.</P>
+          <Code label="Terminal">{`git clone ${REPO}.git\ncd Stellar\ndocker compose up --build`}</Code>
+          <P>
+            Then open <C>http://127.0.0.1:4000/dashboard</C>. If port 4000 is taken, put <C>PORT=4001</C> in front. To start
+            over, run <C>docker compose down</C>.
+          </P>
+        </>
+      ) },
+      { id: "need", title: "What you need without that", body: (
         <Facts head={["Tool", "Version"]} rows={[
           ["Computer", "macOS or Linux"],
-          ["Docker", "Any, and running. The first start downloads about 3.4 GB."],
+          ["Docker", "Any, and running. It holds the local Stellar network and the copy of Base."],
           ["Node.js", "24.7 or newer"],
           ["Rust", "1.91 or newer"],
           ["Stellar CLI", "30"],
@@ -86,8 +98,22 @@ export const developers: Record<string, Page> = {
         <>
           <Code label="Terminal">{`git clone ${REPO}.git\ncd Stellar\nnpm run demo`}</Code>
           <P>
-            Open <C>http://127.0.0.1:4000/dashboard</C> and press Create treasury. The new treasury starts with 1,000 USDC
-            of test money. To start over, stop the server and delete <C>.local/local.json</C>.
+            Open <C>http://127.0.0.1:4000/dashboard</C> and create the treasury, with the signer app or with a key in the
+            browser. It starts with 1,000 USDC of test money. To start over, stop the server and delete{" "}
+            <C>.local/local.json</C>.
+          </P>
+        </>
+      ) },
+      { id: "signer", title: "Build the signer app", body: (
+        <>
+          <P>
+            The desktop app that holds the owner key. You need Rust, Node.js and, on a Mac, Xcode's command line tools. The
+            first build takes about four minutes.
+          </P>
+          <Code label="Terminal">{`cd signer && npx --yes @tauri-apps/cli@2 build --bundles app\nopen "target/release/bundle/macos/Treasury Signer.app"`}</Code>
+          <P>
+            On Windows, use <C>--bundles nsis</C> to make an installer. Neither Apple nor Microsoft has signed the app, so
+            build it on the computer that will use it.
           </P>
         </>
       ) },
@@ -105,15 +131,15 @@ export const developers: Record<string, Page> = {
       ) },
       { id: "settings", title: "Settings", body: (
         <>
-          <P>All of them are optional and belong in <C>.env.local</C>, which git ignores.</P>
+          <P>They belong in <C>.env.local</C>, which git ignores. On a local network all of them are optional.</P>
           <Facts head={["Name", "What it does", "Default"]} rows={[
             [<C>STELLAR_NETWORK</C>, <><C>local</C> or <C>testnet</C>.</>, <C>local</C>],
-            [<C>BASE_WALLET</C>, "The wallet on Base that the agent tops up. The owner still has to approve it.", "an address nobody owns"],
+            [<C>BASE_WALLET</C>, "The wallet on Base that the agent tops up. Testnet needs one, and the owner still has to approve it.", "an address nobody owns"],
             [<C>AGENT_FLOOR</C>, "The agent acts below this many USDC.", <C>50</C>],
             [<C>AGENT_TARGET</C>, "The agent fills the wallet up to this many USDC.", <C>100</C>],
             [<C>AGENT_INTERVAL_MS</C>, "How often the agent looks.", <C>5000</C>],
             [<C>OPENROUTER_API_KEY</C>, "Secret. Lets an AI model pick the amount, inside the range the rule allows.", "empty"],
-            [<C>OPENROUTER_MODEL</C>, "Which model.", <C>anthropic/claude-haiku-5.5</C>],
+            [<C>OPENROUTER_MODEL</C>, "Which model.", <C>deepseek/deepseek-v4.1-flash-1214</C>],
             [<><C>HOST</C>, <C>PORT</C></>, "Where the server listens.", <><C>127.0.0.1</C>, <C>4000</C></>],
           ]} />
           <Banner status="warning" title="Keep the server on your own computer" description="It has no login, and whoever opens a new one first creates its treasury. Leave HOST at 127.0.0.1." />
@@ -121,19 +147,22 @@ export const developers: Record<string, Page> = {
       ) },
       { id: "test", title: "Run the tests", body: (
         <>
-          <Code label="Terminal" lang="bash">{`npm run check            # types, server and page tests\nnpm run check:contract   # the contract, with real signatures`}</Code>
+          <Code label="Terminal" lang="bash">{`npm run check            # types, server and page tests\nnpm run check:contract   # the contract, with real signatures\n(cd signer && cargo test)  # the signer app`}</Code>
           <P>
             To test everything together, start the demo without creating a treasury and run{" "}
-            <C>node scripts/e2e-local.ts</C> in a second terminal.
+            <C>node scripts/e2e-local.ts</C> in a second terminal. <C>node scripts/e2e-testnet.ts --new</C> tests a new
+            treasury on testnet in about two minutes.
           </P>
         </>
       ) },
       { id: "folders", title: "Where things are", body: (
         <Facts head={["Folder", "What is in it"]} rows={[
-          [<C>smart-contract/</C>, "The treasury contract in Rust and its tests."],
+          [<C>smart-contract/</C>, "The treasury contract in Rust, its tests and Circle's contracts to test against."],
           [<C>backend/</C>, "The agent, the API and the signing code."],
           [<C>frontend/</C>, "The landing page, the dashboard and these pages."],
+          [<C>signer/</C>, "The desktop app that holds the owner key."],
           [<C>examples/</C>, "The scripts from Example scripts."],
+          [<C>scripts/</C>, "The demo and the tests of the whole product."],
         ]} />
       ) },
     ],
@@ -176,6 +205,7 @@ console.log(await answer.json());`}</Code>
             [<C>calls.setDestination(treasury, evmToBytes32("0x…"), true)</C>, <>Approves a wallet on Base. <C>false</C> removes it.</>],
             [<C>calls.setPolicy(treasury, policy)</C>, "Replaces all four limits at once, so send the ones you want to keep too."],
             [<C>calls.recordReturn(treasury, total)</C>, <>Records spent money. <C>total</C> counts from the start, so signing the same total twice changes nothing.</>],
+            [<C>calls.setAgent(treasury, hash)</C>, <>Gives the agent another key. The server makes one and tells you its hash: see <A href="#api/agent-key">Change the agent's key</A>.</>],
             [<C>calls.withdraw(treasury, usdc, to, amount)</C>, <>Sends USDC to a Stellar address. <C>usdc</C> is <C>status.usdc</C> from <C>/api/state</C>.</>],
           ]} />
         </>
@@ -184,7 +214,7 @@ console.log(await answer.json());`}</Code>
         <>
           <P>You need a Stellar SDK and a library for ML-DSA-65 (FIPS 204) that accepts a context string.</P>
           <ol className="steps">
-            <li>Build the contract call and a <C>SorobanAuthorizationEntry</C> for it. The credentials name the treasury, a random nonce and the last ledger it is good for. Our helper uses the current ledger plus 60, about five minutes.</li>
+            <li>Build the contract call and a <C>SorobanAuthorizationEntry</C> for it. The credentials, of the kind <C>sorobanCredentialsAddressV2</C>, name the treasury, a random nonce and the last ledger it is good for. Our helper uses the current ledger plus 60, about five minutes. For a withdrawal the server takes 120 at most.</li>
             <li>Take the SHA-256 hash of the entry's authorization preimage, as for any Stellar account.</li>
             <li>Add the treasury's address after the hash, as an XDR <C>ScVal</C>.</li>
             <li>Sign those bytes with ML-DSA-65 and the context <C>quantum-safe-treasury-v1/auth</C>.</li>
@@ -197,10 +227,16 @@ console.log(await answer.json());`}</Code>
         </>
       ) },
       { id: "failed", title: "When sending fails", body: (
-        <P>
-          An answer with status 422 means the contract refused, and nothing changed. After a timeout or status 500 the
-          call may still go through until its signature expires. Read <C>/api/state</C> before you sign it again.
-        </P>
+        <>
+          <P>
+            An answer with status 422 means the contract refused, and nothing changed. After a timeout or status 500 the
+            call may still go through until its signature expires. Read <C>/api/state</C> before you sign it again.
+          </P>
+          <P>
+            Withdrawals are the one call that does harm twice. If exactly the same one went through before, the server
+            answers 409 once, says so and sends nothing. Sign it again only if you want to pay again.
+          </P>
+        </>
       ) },
     ],
   },
@@ -235,7 +271,7 @@ console.log(await answer.json());`}</Code>
       ) },
       { id: "owner", title: "Act as the owner", body: (
         <>
-          <P>Every owner action as one command. This one signs with your key backup, so read it before you run it.</P>
+          <P>Freezing, limits, recorded spending and withdrawals as one command each. This one signs with your key backup, so read it before you run it. It can't use a key that is in the signer app.</P>
           <Code label="Terminal">{`node examples/owner.ts treasury-owner-key.json freeze
 node examples/owner.ts treasury-owner-key.json limits 100 250 400
 node examples/owner.ts treasury-owner-key.json withdraw 25.5 G…`}</Code>

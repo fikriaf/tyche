@@ -1190,13 +1190,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mock-messenger"
-version = "0.1.0"
-dependencies = [
- "soroban-sdk",
-]
-
-[[package]]
 name = "module-lattice"
 version = "0.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2036,7 +2029,6 @@ name = "treasury"
 version = "0.1.0"
 dependencies = [
  "ml-dsa",
- "mock-messenger",
  "sha2",
  "soroban-sdk",
 ]

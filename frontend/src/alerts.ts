@@ -1,6 +1,6 @@
 // Browser notifications for what happens while the owner looks at something else.
 import { useEffect, useRef } from "react";
-import { usd } from "../../backend/src/agent.ts";
+import { usd } from "../../backend/src/treasury.ts";
 import { blockedBy } from "./news.ts";
 import { useSettings } from "./settings.ts";
 import { exact, isLive, spent, units, type State } from "./treasury.ts";

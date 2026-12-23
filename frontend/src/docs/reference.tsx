@@ -7,12 +7,12 @@ export const reference: Record<string, Page> = {
   api: {
     group: "Reference",
     title: "API reference",
-    about: "Five routes, all JSON. Three read, two change something. The dashboard uses the same ones.",
+    about: "Seven routes, all JSON. Three read, four change something or ask for it. The dashboard uses the same ones.",
     parts: [
       { id: "basics", title: "Basics", body: (
         <Facts head={["Topic", "How it works"]} rows={[
           ["Address", <>Where your server runs. For this page that is <C>{HERE}</C>.</>],
-          ["Access", "No API key. Whoever reaches the server can read. Every change needs a signature from the owner key."],
+          ["Access", "No API key. Whoever reaches the server can read. Changing a treasury needs a signature from its owner key."],
           ["Amounts", <>Strings of digits in units of 0.0000001 USDC, so <C>"10000000"</C> is 1 USDC. Read them as big integers.</>],
           ["Times", "Milliseconds since 1970, in UTC."],
           ["Changes", <>Send <C>content-type: application/json</C>, or the server answers 415.</>],
@@ -41,7 +41,10 @@ export const reference: Record<string, Page> = {
             ["treasury", "string", "The treasury's address, starting with C."],
             ["balance", amount, "USDC in the treasury."],
             ["remote", `${amount} or null`, "USDC in the Base wallet. Null when Base can't be read right now."],
+            ["onTheWay", amount, "USDC that left Stellar, or may have, and is not on Base yet."],
             ["approved", "boolean", "Whether the owner approved the Base wallet."],
+            ["oldWallets", "list of strings", "Earlier Base wallets that the treasury would still pay."],
+            ["request", "object", <>What the signer app was last asked to sign: <C>call</C>, and <C>answer</C> once there is one. Missing until somebody asks.</>],
             ["status.owner, status.agent", "string", "SHA-256 hashes of the two public keys, in hex."],
             ["status.usdc, status.messenger", "string", "The USDC contract and Circle's bridge contract."],
             ["status.frozen", "boolean", "Whether refills are frozen."],
@@ -51,10 +54,11 @@ export const reference: Record<string, Page> = {
           <Fields title="Each refill in transfers" rows={[
             ["hash", "string", "The Stellar transaction."],
             ["amount", amount, "What left the treasury, fee included."],
-            ["status", "string", <><C>sending</C>, <C>burned</C> (it left Stellar), <C>arrived</C> or <C>failed</C>.</>],
+            ["status", "string", <><C>sending</C>, <C>burned</C> (it left Stellar), <C>undelivered</C> (Circle did not pass it on), <C>arrived</C> or <C>failed</C>.</>],
             ["at", "number", "When the agent sent it."],
             ["why", "string", "The agent's reason."],
-            ["by", "string", <><C>rule</C> or <C>ai</C>.</>],
+            ["by", "string", <><C>rule</C> or <C>ai</C>. A model writes its own reason, so don't take that text for a fact.</>],
+            ["sequence, validUntil, terms", "number, number, string", "Its number in the treasury, the last ledger it can land in, and everything it says as one text."],
           ]} />
         </>
       ) },
@@ -132,7 +136,31 @@ console.log(await answer.json());`}</Code>
             ["auth", "string", "The signature: SorobanAuthorizationEntry as XDR in base64."],
           ]} />
           <Fields title="Get" rows={[["hash", "string", "The Stellar transaction. It is final when you get this."]]} />
-          <P><A href="#sign">Sign as the owner</A> has a complete example.</P>
+          <P>
+            When exactly the same withdrawal went through before, or nobody can tell any more, the answer is 409 once and
+            says how it ended. Nothing is sent then. <A href="#sign">Sign as the owner</A> has a complete example.
+          </P>
+        </>
+      ) },
+      { id: "request", title: "Ask the signer app", body: (
+        <>
+          <Endpoint method="POST" path="/api/request" />
+          <P>
+            Leaves a call for the owner's signer app, which shows it in plain words and signs only after a yes. Anyone may
+            ask. A new request replaces the last one. The answer appears as <C>request.answer</C> in the state.
+          </P>
+          <Fields title="Send" rows={[["call", "string", "The contract call: InvokeContractArgs as XDR in base64."]]} />
+          <P>You get an empty object. A call that the app doesn't sign gets status 400.</P>
+        </>
+      ) },
+      { id: "agent-key", title: "Change the agent's key", body: (
+        <>
+          <Endpoint method="POST" path="/api/agent-key" />
+          <P>
+            Prepares a new key for the agent and returns its hash. Send an empty object. Nothing changes until the owner
+            signs <C>set_agent</C> with that hash. The old key stops working in that moment.
+          </P>
+          <Fields title="Get" rows={[["agent", "string", "SHA-256 hash of the new public key, in hex."]]} />
         </>
       ) },
       { id: "other", title: "Routes that are not listed", body: (
@@ -152,6 +180,7 @@ console.log(await answer.json());`}</Code>
         <>
           <Facts head={["Function", "Who", "What it does"]} rows={[
             [<C>bridge(transfer, signature)</C>, "Agent", "Sends USDC to an approved wallet through Circle, inside every limit."],
+            [<C>freeze(valid_until, signature)</C>, "Agent", "Stops refills when someone else uses the agent's key. Only the owner can undo it."],
             [<C>set_policy(policy)</C>, "Owner", "Replaces the limits."],
             [<C>set_destination(domain, recipient, approved)</C>, "Owner", "Approves a wallet on another chain, or removes it."],
             [<C>set_frozen(frozen)</C>, "Owner", "Stops or allows refills. The owner can still withdraw."],
@@ -165,7 +194,7 @@ console.log(await answer.json());`}</Code>
             To withdraw, the owner signs a normal <C>transfer</C> on the USDC contract with the treasury as the sender.
             There is no upgrade function: nobody can change the code later, including us.
           </P>
-          <P>The dashboard has no buttons for <C>set_agent</C> and <C>set_owner</C> yet, but the server passes them on.</P>
+          <P>Neither the dashboard nor the signer app offers <C>set_owner</C> yet. The server passes it on when a script signs it.</P>
         </>
       ) },
       { id: "types", title: "Data", body: (
@@ -210,9 +239,9 @@ pub struct Signature {
           </P>
           <ol className="steps">
             <li>The public key is the agent's, and the signature matches.</li>
-            <li>The sequence number is the next one, and the signature has not expired. Each signature works once.</li>
+            <li>The sequence number is the next one, and the signature runs out within the next 720 ledgers, about an hour. Each signature works once.</li>
             <li>Transfers are not frozen.</li>
-            <li>The amount is above zero, and the fee is within the limit and below the amount.</li>
+            <li>The amount is above zero, and the fee is within the limit and at most a tenth of the amount.</li>
             <li>The owner approved this wallet.</li>
             <li>The amount fits the limits per transfer, per day and outside at once.</li>
           </ol>
@@ -224,6 +253,7 @@ pub struct Signature {
           <Facts head={["Context", "Signed by", "For"]} rows={[
             [<C>quantum-safe-treasury-v1/auth</C>, "Owner", "Any owner function and withdrawals."],
             [<C>quantum-safe-treasury-v1/transfer</C>, "Agent", "A refill."],
+            [<C>quantum-safe-treasury-v1/freeze</C>, "Agent", "The treasury's address and the last ledger, to freeze refills."],
             [<C>quantum-safe-treasury-v1/new-owner</C>, "The new owner key", "The treasury's address, as proof for set_owner."],
           ]} />
         </>
@@ -232,7 +262,7 @@ pub struct Signature {
         <>
           <P>The first topic is the event's name. More topics are in the second column.</P>
           <Facts head={["Event", "Topics", "Data"]} rows={[
-            [<C>bridged</C>, <><C>domain</C>, <C>recipient</C></>, <><C>amount</C>, <C>max_fee</C>, <C>reason</C></>],
+            [<C>bridged</C>, <><C>domain</C>, <C>recipient</C></>, <><C>amount</C>, <C>max_fee</C>, <C>reason</C>, <C>sequence</C></>],
             [<C>policy_set</C>, "", <C>policy</C>],
             [<C>destination_set</C>, <><C>domain</C>, <C>recipient</C></>, <C>approved</C>],
             [<C>frozen_set</C>, "", <C>frozen</C>],
@@ -261,9 +291,9 @@ pub struct Signature {
         <Facts head={["Status", "What it means"]} rows={[
           ["400", "The request is not right: bad JSON, bad XDR, or a call the server doesn't pass on."],
           ["404", "There is no such route."],
-          ["409", "There is no treasury yet, or there is one already."],
+          ["409", "There is no treasury yet, there is one already, or this withdrawal was sent before."],
           ["413, 415", "The body is over 64,000 characters, or not sent as application/json."],
-          ["421", "The server was reached under a name it doesn't know. Use the address it prints when it starts."],
+          ["421", <>The server was reached under a name it doesn't know. Use its IP address, <C>localhost</C> or the name in <C>HOST</C>.</>],
           ["422", "The network or the contract refused the call. Nothing changed."],
           ["500", "Something broke on the server or the network. Its log says what. An owner call may still go through."],
         ]} />
@@ -274,17 +304,21 @@ pub struct Signature {
           <Facts head={["Name", "What happened", "What to do"]} rows={[
             [<C>UnknownSigner</C>, "This key may not sign for that.", <>Compare the key's hash with <C>status.owner</C>.</>],
             [<C>InvalidSignature</C>, "The signature doesn't match.", "Check the signed bytes and the context."],
-            [<C>StaleTransfer</C>, "The agent's signature was used before, or it expired.", "Read the state and sign again."],
-            [<C>Frozen</C>, "The owner froze refills.", "Unfreeze, if you are the owner."],
+            [<C>StaleTransfer</C>, "The agent's signature was used before, has expired or is good for too long.", "Read the state and sign again."],
+            [<C>Frozen</C>, "Refills are frozen, by the owner or by the agent.", "Unfreeze, if you are the owner."],
             [<C>InvalidAmount</C>, "The amount is zero or below, or the recorded total is not higher than before, or it is more than went out.", <>Compare it with <C>status.usage</C>.</>],
             [<C>DestinationNotApproved</C>, "The owner never approved this wallet.", "Approve it first."],
-            [<C>FeeTooHigh</C>, "The bridge asks for more than the owner allows.", <>Wait, or raise <C>max_fee</C>.</>],
+            [<C>FeeTooHigh</C>, "The bridge asks for more than the owner allows, or for over a tenth of the amount.", <>Wait, or raise <C>max_fee</C>.</>],
             [<C>OverTransferLimit</C>, "More than one refill may move.", "Send less."],
             [<C>OverDailyLimit</C>, "More than one day may move.", "Wait until midnight UTC."],
             [<C>OverExposureLimit</C>, "Too much money would be outside.", "Record what was spent."],
             [<C>InvalidPolicy</C>, "A limit is negative.", "Use zero or more."],
             [<C>KeysMustDiffer</C>, "Owner and agent would have the same key.", "Make a new key for one of them."],
           ]} />
+          <P>
+            One more comes from Stellar itself: <C>nonce already exists for address</C>. The network took this signature
+            before, so the earlier try did go through.
+          </P>
         </>
       ) },
     ],
@@ -293,15 +327,16 @@ pub struct Signature {
   networks: {
     group: "Reference",
     title: "Networks and addresses",
-    about: "What the server talks to on testnet. On a local network it makes its own USDC and a stand-in for the bridge.",
+    about: "What the server talks to on testnet. On a local network it makes its own test USDC and runs Circle's contracts itself.",
     parts: [
       { id: "contracts", title: "Contracts", body: (
         <>
-          <P>All three belong to Circle.</P>
+          <P>All four belong to Circle.</P>
           <Facts head={["Contract", "Address"]} rows={[
             ["USDC on Stellar testnet", <Place value="CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA" />],
             ["Bridge on Stellar testnet (CCTP)", <Place value="CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP" />],
             ["USDC on Base Sepolia", <Place value="0x036CbD53842c5426634e7929541eC2318f3dCF7e" />],
+            ["Bridge on Base Sepolia (CCTP)", <Place value="0xE737e5cEBEEBa77EFE34D4aa090756590b1CE275" />],
           ]} />
         </>
       ) },
@@ -310,6 +345,7 @@ pub struct Signature {
           ["Stellar RPC, testnet", <Place value="https://soroban-testnet.stellar.org" />],
           ["Stellar RPC, local", <Place value="http://localhost:8000/rpc" />],
           ["Base Sepolia RPC", <Place value="https://sepolia.base.org" />],
+          ["Base RPC, local copy", <Place value="http://localhost:8545" />],
           ["Circle's bridge API, sandbox", <Place value="https://iris-api-sandbox.circle.com" />],
           ["Exchange rates", <Place value="https://api.frankfurter.dev" />],
         ]} />
@@ -320,7 +356,7 @@ pub struct Signature {
       { id: "links", title: "Useful links", body: (
         <ul className="points">
           <li><A href="https://faucet.circle.com">Circle's faucet</A> gives free test USDC for Stellar and Base Sepolia.</li>
-          <li><A href="https://stellar.expert/explorer/testnet">Stellar Expert</A> shows every transaction on testnet.</li>
+          <li><A href="https://stellar.expert/explorer/testnet">Stellar Expert</A> shows every transaction on testnet. Look at <A href="https://stellar.expert/explorer/testnet/contract/CCDOIHQBL7NGXSWENTKVP53KU57MR4JOGGH5PUQJ5CUTN26ISUMSTBDN">a treasury there</A> and <A href="https://stellar.expert/explorer/testnet/tx/f0331e23deb25f9b8ec3449c24b9998526df598701f767dec6aa9149e92ee7ad">its first transfer to Base</A>.</li>
           <li><A href="https://developers.stellar.org/docs/tokens/cross-chain-transfers">Stellar's page on cross-chain transfers</A> lists Circle's contracts.</li>
         </ul>
       ) },

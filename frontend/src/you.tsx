@@ -15,7 +15,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { useToast } from "@astryxdesign/core/Toast";
 import { VStack } from "@astryxdesign/core/VStack";
 import { Bot, Check, Eye, Minus } from "lucide-react";
-import { About, Face, Group, Row, Setting, useAct, useTreasury } from "./parts.tsx";
+import { About, Face, Group, RenewAgent, Row, Setting, useAct, useTreasury } from "./parts.tsx";
 import { pack } from "./photo.ts";
 import { change, SITES, useSettings, username, type Settings } from "./settings.ts";
 import { downloadBackup, removeKey, restoreBackup, setFrozen } from "./treasury.ts";
@@ -36,7 +36,7 @@ export function Profile() {
           <About>
             {mine ? "You can withdraw, change the rules and freeze transfers."
               : locked ? "Unlock your key to move money or change anything."
-              : "You can look around, but not change anything."}{" "}
+              : "The owner key is not in this browser. What you choose here waits for a yes in the signer app."}{" "}
             <Link href="#access" hasUnderline>See every role</Link>
           </About>
           {(github || x) && (
@@ -226,7 +226,9 @@ const RIGHTS: [what: string, owner: ReactNode, agent: ReactNode, viewer: ReactNo
   ["Withdraw USDC", true, false, false],
   ["Change limits", true, false, false],
   ["Approve the Base wallet", true, false, false],
-  ["Freeze and unfreeze transfers", true, false, false],
+  ["Freeze transfers", true, "When someone else uses its key", false],
+  ["Unfreeze transfers", true, false, false],
+  ["Change the agent's key", true, false, false],
   ["Record spending", true, false, false],
 ];
 const Right = ({ of }: { of: ReactNode }) => typeof of === "string" ? <Text>{of}</Text> : (
@@ -236,7 +238,7 @@ const Right = ({ of }: { of: ReactNode }) => typeof of === "string" ? <Text>{of}
 const print = (hash: string) => (hash.slice(0, 16).match(/.{4}/g) ?? []).join(" ");
 
 export function Access() {
-  const { state, mine, locked, refresh } = useTreasury();
+  const { state, canAct, mine, locked, refresh } = useTreasury();
   const { busy, act, trouble } = useAct(refresh);
   const { name } = useSettings();
   const { frozen, owner, agent } = state.status;
@@ -266,18 +268,19 @@ export function Access() {
               isLabelHidden
               value={!frozen}
               isLoading={busy}
-              isDisabled={!mine}
-              disabledMessage={locked ? "Unlock your key first." : "Only the owner can change this."}
+              isDisabled={!canAct}
+              disabledMessage="Unlock your key first."
               onChange={(on) => void act(() => setFrozen(state, !on), on ? "Agent turned on." : "Agent turned off.")}
             />
           </div>
         </div>
         {trouble && <div className="row">{trouble}</div>}
+        <Row label="Agent's key" note="Change it when someone else may have it. The old key stops working." end={<RenewAgent />} />
         <div className="row member">
           <span className="bubble"><Icon icon={Eye} /></span>
           <VStack gap={0.5}>
             <Text weight="semibold">{isYou ? "Anyone else who opens this page" : "You, and anyone else who opens this page"}</Text>
-            <Text type="supporting" color="secondary">Has no key, so they can only look.</Text>
+            <Text type="supporting" color="secondary">Has no key. What they choose here only happens if the owner signs it.</Text>
           </VStack>
           <div className="end"><Badge variant="neutral" label="Viewer" /></div>
         </div>
@@ -294,7 +297,7 @@ export function Access() {
           </table>
         </div>
       </Group>
-      <About>A treasury has one owner. To give someone else control you would have to share the backup file, and then both of you can take all of the money.</About>
+      <About>A treasury has one owner. To give someone else control you would have to share the key, and then both of you can take all of the money.</About>
     </VStack>
   );
 }

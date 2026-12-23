@@ -1,0 +1,85 @@
+# Security
+
+This is a hackathon project. **It has had no professional audit. Do not put real money in it.**
+
+## Report a vulnerability
+
+Use GitHub's private form: the **Security** tab of this repository, then **Report a vulnerability**. Please do not open a public issue first. Say what an attacker gains, and add the steps or a failing test.
+
+Test only on your own copy, on a local network or on testnet. There is no bounty.
+
+## Who can do what
+
+The money is USDC, held by the treasury contract on Stellar. This is the worst case when one part is taken over, with the default limits (100 USDC per transfer, 250 per day, 400 outside Stellar at once).
+
+| Taken over | Worst case | What stops more |
+|---|---|---|
+| Owner's key | Everything is gone | Nothing. Keep it in the signer app |
+| Computer with the signer app | Everything is gone | The system's keychain, as long as the computer itself is clean |
+| Agent's key | Up to 250 USDC a day and 400 in total goes to a wallet the owner approved, a tenth of it at most as bridge fees | The contract. This key can't add a wallet, raise a limit or sign for the account. The server freezes the treasury when it sees a transfer that it did not make. That took 2 to 6 seconds in tests, so it stops the following days, but not a thief who takes the whole day's limit at once |
+| Server | The same, because it holds the agent's key, and without the automatic freeze. The key that pays the fees is there too. Without fees neither the server nor the page can freeze. It can also hold back what the owner signed and show wrong numbers | The signer app builds its text from the bytes it signs, so the server can't disguise a request. A signature pays at most once. But a server that lies about a failed withdrawal can make you sign a second one, so look up the address first |
+| AI model that picks the amount | A lower or higher amount, inside a range that the server's fixed rule works out. It can also write a false reason, which the page shows | It has three tools and none takes an address. The run ends when it asks for anything else or for too much, and then the fixed rule decides |
+| Web page, with the owner's key in the browser | Everything is gone | Nothing. That mode is for demos |
+| Circle's bridge contract | Each transfer the agent makes, inside the limits | The allowance covers one transfer and ends with the same ledger |
+| Circle as the issuer of USDC | The balance is frozen, for the owner too. Circle can't take it back: that feature is off today for its USDC on Stellar | Nothing. This is true for all USDC |
+| The wallet on Base | What it holds | `max_exposure`, if the owner records returns honestly |
+
+## What is quantum-safe and what is not
+
+Safe against a quantum computer, as far as ML-DSA-65 (FIPS 204) is: every order to move or manage the treasury's money. The contract stores only hashes of the public keys.
+
+Not safe, and not in our hands:
+
+- USDC on Base, and that wallet's key.
+- The keys that Circle signs bridge messages with, and the keys that control USDC itself.
+- Stellar's validators, which sign with Ed25519.
+- The account that pays the transaction fees (Ed25519). It has no rights over the treasury.
+
+## Rules the contract keeps
+
+Each has a test in [`test.rs`](smart-contract/treasury/src/test.rs), run with real ML-DSA signatures and Circle's own contract code.
+
+| Rule | Test |
+|---|---|
+| Only the owner's key signs for the account, and only for this treasury | `agent_cannot_sign_for_the_account`, `forged_and_altered_owner_signatures_fail`, `an_owner_signature_for_another_treasury_fails` |
+| A transfer signature works once, in order and in time | `a_transfer_signature_works_once_in_order_and_in_time` |
+| No limit can be passed, not even by overflow | `limits_are_inclusive_and_enforced`, `huge_policy_values_cannot_overflow_into_success` |
+| Circle is told exactly what to pay and to whom | `circle_is_told_exactly_what_to_pay_and_to_whom` |
+| When Circle refuses, nothing changes: no money, no limit, no sequence number | `a_refusal_by_circle_changes_nothing` |
+| A hijacked bridge contract gets no more than the transfer | `a_hijacked_circle_contract_gets_no_more_than_the_transfer` |
+| The agent's key can freeze but not unfreeze, and that gets in the way of nothing the owner signed | `the_agent_can_freeze_but_only_the_owner_unfreezes`, `a_freeze_by_the_agent_does_not_get_in_the_owners_way`, `forged_and_altered_freezes_fail` |
+| The agent can't block a freeze | `the_agent_cannot_cancel_the_owners_freeze` |
+| The same return, signed twice, counts once | `a_retried_return_counts_once` |
+
+The server keeps one more. A withdrawal is written down before it is sent. The same one again is held until Stellar says how the last try ended and the owner was told ([`withdraw.test.ts`](backend/test/withdraw.test.ts)).
+
+The model was also attacked on purpose ([`injection.test.ts`](backend/test/injection.test.ts)). With the real `deepseek/deepseek-v4.1-flash-1214`, instructions planted in its data or in a message were followed 0 of 46 times. A false system prompt, which only a hacked server can send, made it lie in 2 of 5 tries. No USDC could go to another wallet in any of them.
+
+## Known limits
+
+- **The contract can't see Base.** `max_exposure` is only right if the owner records returns from their own books. A total that is too high can't be lowered: reduce `max_exposure` by the difference.
+- **The daily limit starts again at midnight UTC,** so up to twice the limit can move around midnight.
+- **Withdrawing everything can fail** if the agent sends a transfer first. Freeze, then withdraw.
+- **The server's memory of withdrawals is a file in `.local/`.** If it is lost, look up the address before you repeat a withdrawal.
+- **The automatic freeze needs the server.** It does not work while the server is down, and it waits while the model chooses an amount (up to a minute). Two servers with one key, or an old backup of `.local/`, set it off by mistake.
+- **A freeze signature works for about five minutes.** Until then anyone can send it again after you unfreeze. Changing the agent's key ends that.
+- **There is no upgrade.** If Circle moves its bridge, withdraw and create a new treasury.
+- **A burn that Circle does not deliver** stays unpaid until someone delivers it on Base. If Circle bans the wallet on Base, nobody can.
+- **Approve wallets only with the page or the signer app.** They check the address. The contract accepts any 32 bytes, because it does not know every chain's format.
+- **Changing the owner's key needs a script.** The contract can do it, but neither app has a button.
+- **The app is for one person on one machine.** Whoever opens a new server first creates its treasury.
+
+## In an emergency
+
+**You don't recognise a transfer, or the server may be hacked:**
+
+1. Freeze transfers, unless the page says that the server already did.
+2. Clean the server first. A new agent key made on a hacked server is stolen too. A new one has to be given the treasury's address by hand, in `.local/<network>.json`.
+3. Change the agent's key. Signatures by the old key stop working at once.
+4. Unfreeze.
+
+If the page can't freeze because the account that pays the fees is empty, send XLM to that account. Its address is `sponsor` in `/api/state`.
+
+**You may have lost control of the owner's key:** freeze, then withdraw everything to an account with a new key, before someone else does. The treasury can't be saved by waiting.
+
+**Circle has frozen the balance:** nobody can move it, the owner included. Only Circle can undo that.

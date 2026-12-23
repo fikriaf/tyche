@@ -24,13 +24,14 @@ import { Theme } from "@astryxdesign/core/theme";
 import {
   ArrowLeftRight, BookOpen, ChevronRight, ExternalLink, LayoutDashboard, Settings, SlidersHorizontal, UserRound, UsersRound, Waypoints,
 } from "lucide-react";
+import { describe, readCall } from "../../backend/src/treasury.ts";
 import { useAlerts } from "./alerts.ts";
 import { Chat } from "./chat.tsx";
-import { blockedBy } from "./news.ts";
+import { alarm, blockedBy } from "./news.ts";
 import { SettingsPage } from "./options.tsx";
 import { Overview } from "./overview.tsx";
 import { Funds, Rules, Setup } from "./pages.tsx";
-import { CopyButton, explorer, Face, networkName, Treasury, useAct, useSettled, useTreasury } from "./parts.tsx";
+import { CopyButton, explorer, Face, networkName, RenewAgent, Treasury, useAct, useSettled, useTreasury } from "./parts.tsx";
 import { Unlock, useAutoLock } from "./password.tsx";
 import { useSettings } from "./settings.ts";
 import { tycheTheme } from "./theme/tyche.js";
@@ -128,7 +129,7 @@ function App() {
       </AppShell>
     );
   return (
-    <Treasury value={{ state, mine: holdsKey(state), locked: isLocked(state), gone, refresh }}>
+    <Treasury value={{ state, mine: holdsKey(state), canAct: !isLocked(state), locked: isLocked(state), gone, refresh }}>
       <AppShell height="auto" contentPadding={0} sideNav={<Menu here={name} />}>
         <div className="page">
           <Header title={title} offline={banner} />
@@ -200,9 +201,10 @@ function Menu({ here }: { here: Name }) {
 }
 
 function Header({ title, offline }: { title: string; offline: ReactNode }) {
-  const { state, mine, locked, refresh } = useTreasury();
+  const { state, canAct, mine, locked, refresh } = useTreasury();
   const { busy, act, trouble } = useAct(refresh);
   const { frozen } = state.status;
+  const stolen = alarm(state), isRenewed = stolen?.startsWith("The agent has a new key");
   const [words, look] = offline ? (["Not connected", "error"] as const)
     : frozen ? (["Frozen", "info"] as const)
     : !state.approved ? (["Needs approval", "warning"] as const)
@@ -215,7 +217,7 @@ function Header({ title, offline }: { title: string; offline: ReactNode }) {
         <Heading level={1} id="title" tabIndex={-1}>{title}</Heading>
         <Badge variant={look} label={words} />
         {/* Before the first approval there is nothing to freeze. */}
-        {mine && state.approved && !frozen && (
+        {canAct && state.approved && !frozen && (
           <Button
             className="freeze"
             label="Freeze transfers"
@@ -226,12 +228,15 @@ function Header({ title, offline }: { title: string; offline: ReactNode }) {
         )}
       </HStack>
       {offline}
+      {stolen && <Banner status={isRenewed ? "success" : "error"} title={`${stolen}.`} endContent={!isRenewed && <RenewAgent />} />}
       {frozen && (
         <Banner
           status="info"
           title="Transfers are frozen"
-          description="The agent sends nothing until you unfreeze. You can still withdraw."
-          endContent={mine && (
+          description={stolen && !isRenewed
+            ? "Change the agent's key before you unfreeze. You can still withdraw."
+            : "The agent sends nothing until you unfreeze. You can still withdraw."}
+          endContent={canAct && (
             <Button
               label="Unfreeze transfers"
               size="sm"
@@ -244,9 +249,10 @@ function Header({ title, offline }: { title: string; offline: ReactNode }) {
       {trouble}
       {locked ? <Unlock refresh={refresh} /> : !mine && (
         <Banner
-          status="info"
-          title="You can watch this treasury but not control it"
-          description="This browser does not hold the owner key."
+          status={state.request && !state.request.answer ? "warning" : "info"}
+          title={!state.request ? "Your signer app approves what you choose here"
+            : state.request.answer ?? "Open your signer app to approve this"}
+          description={state.request && !state.request.answer ? describe(readCall(state.request.call)) : "The owner key is not in this browser."}
           endContent={title !== PAGES.profile.title && <Button label="Use a key backup" href="#profile" size="sm" />}
         />
       )}

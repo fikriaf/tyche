@@ -1,10 +1,18 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createPublicKey, verify } from "node:crypto";
-import { test } from "node:test";
+import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { after, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { Address, StrKey, buildAuthorizationEntryPreimage, hash, scValToNative, xdr } from "@stellar/stellar-sdk";
-import { advise, decide, type View } from "../src/agent.ts";
-import { feeFromQuote } from "../src/remote.ts";
-import { USDC, calls, evmToBytes32, keyFromSeed, signCall, signTransfer } from "../src/treasury.ts";
+import { advise, decide, fate, whose, type View } from "../src/agent.ts";
+import { config } from "../src/config.ts";
+import { circleRemote, feeFromQuote } from "../src/remote.ts";
+import {
+  USDC, calls, describe, evmToBytes32, keyFromSeed, keyHash, ownerSigned, readCall, signCall, signFreeze, signTransfer, terms,
+} from "../src/treasury.ts";
 
 const usdc = (n: number) => BigInt(Math.round(n * 1e6)) * 10n;
 const view = (over: Partial<View> = {}): View => ({
@@ -45,26 +53,75 @@ test("stops when blocked and says so", () => {
   ];
   for (const over of cases) {
     const d = decide(view(over));
-    assert.ok(!d.send && d.blocked, JSON.stringify(d.why));
+    assert.ok(!d.send && !/above the .* floor/.test(d.why), d.why);
   }
 });
 
-test("AI advice is used only inside the allowed range", async () => {
+/** A stand-in for OpenRouter that answers with the given tool calls, one per request. */
+async function model(...steps: { name: string; args: unknown }[]) {
+  const seen: any[] = [];
+  const server = createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    seen.push(JSON.parse(body));
+    const step = steps[Math.min(seen.length, steps.length) - 1];
+    res.writeHead(step ? 200 : 500, { "content-type": "application/json" });
+    const call = step && { id: `call_${seen.length}`, type: "function", function: { name: step.name, arguments: JSON.stringify(step.args) } };
+    res.end(JSON.stringify({
+      id: `reply_${seen.length}`, object: "chat.completion", created: 0, model: "test",
+      choices: [{ index: 0, finish_reason: "tool_calls", message: { role: "assistant", content: "", tool_calls: [call] } }],
+    }));
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  after(() => server.close());
+  return { seen, ai: { key: "test", model: "test", url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` } };
+}
+const propose = (amount: unknown, why: unknown = "enough for today") => ({ name: "propose_transfer", args: { amount, why } });
+const history = [{ amount: usdc(80), at: Date.UTC(2026, 11, 22), status: "arrived" }];
+
+test("the deep agent reads the figures, then picks an amount inside the range", async () => {
   const v = view();
   const rule = decide(v);
   assert.ok(rule.send);
-  const ask = (content: string, ok = true) =>
-    advise(v, rule, {
-      key: "test", model: "test",
-      fetch: (async () => new Response(JSON.stringify({ choices: [{ message: { content } }] }), { status: ok ? 200 : 500 })) as typeof fetch,
-    });
-  assert.deepEqual(await ask('```json\n{"amount": 45, "why": "enough for today"}\n```'), {
-    amount: usdc(45), why: "enough for today", by: "ai",
-  });
-  for (const bad of ['{"amount": 5000, "why": "x"}', '{"amount": -5}', '{"amount": "lots"}', '{"amount": 1}', "no", ""])
-    assert.equal((await ask(bad)).by, "rule", bad);
-  assert.equal((await ask('{"amount": 45}', false)).amount, rule.amount);
-  assert.equal((await advise(v, rule, { model: "test" })).by, "rule");
+  const { seen, ai } = await model({ name: "read_treasury", args: {} }, { name: "read_past_transfers", args: {} }, propose(45));
+  assert.deepEqual(await advise(v, rule, history, ai), { amount: usdc(45), why: "enough for today", by: "ai" });
+  const told = JSON.stringify(seen.at(-1).messages);
+  assert.match(told, /most_you_may_send/);
+  assert.match(told, /2026-12-22/);
+});
+
+test("the deep agent may correct an amount outside the range, but never sends one", async () => {
+  const v = view();
+  const rule = decide(v);
+  assert.ok(rule.send);
+  const corrected = await model(propose(5000), propose(45));
+  assert.equal((await advise(v, rule, history, corrected.ai)).amount, usdc(45));
+  assert.match(JSON.stringify(corrected.seen[1].messages), /Refused/);
+  for (const bad of [propose(5000), propose(-5), propose(1), propose("lots"), propose(null), { name: "write_todos", args: { todos: [] } }]) {
+    const { seen, ai } = await model(bad);
+    assert.deepEqual(await advise(v, rule, history, ai), { amount: rule.amount, why: rule.why, by: "rule" }, JSON.stringify(bad));
+    assert.ok(seen.length <= 12, `${seen.length} model calls`);
+  }
+});
+
+test("without a working model the rule decides", async () => {
+  const v = view();
+  const rule = decide(v);
+  assert.ok(rule.send);
+  const down = await model();
+  assert.equal((await advise(v, rule, history, down.ai)).by, "rule");
+  assert.equal((await advise(v, rule, history, { model: "test" })).by, "rule");
+});
+
+test("the smallest amount the model is told is one it may send", async () => {
+  const v = view();
+  const rule = decide(v);
+  assert.ok(rule.send);
+  const { seen, ai } = await model({ name: "read_treasury", args: {} }, propose(45));
+  await advise(v, rule, history, ai);
+  const told = JSON.parse(seen[1].messages.at(-1).content);
+  const answer = await model(propose(told.least_you_may_send));
+  assert.equal((await advise(v, rule, history, answer.ai)).by, "ai");
 });
 
 test("reads Circle's fee quote", () => {
@@ -79,6 +136,214 @@ test("reads Circle's fee quote", () => {
 test("rejects malformed Base addresses", () => {
   assert.equal(evmToBytes32("0x" + "ab".repeat(20)).length, 32);
   for (const bad of ["", "0x12", "0x" + "zz".repeat(20), "ab".repeat(20)]) assert.throws(() => evmToBytes32(bad));
+});
+
+test("rejects a Base address with a typing mistake", () => {
+  // The first example of EIP-55, then with one letter in the wrong case, then with two digits swapped.
+  assert.equal(evmToBytes32("0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed").length, 32);
+  assert.throws(() => evmToBytes32("0x5aaeb6053F3E94C9b9A09f33669435E7Ef1BeAed"));
+  assert.throws(() => evmToBytes32("0x5aAeb6035F3E94C9b9A09f33669435E7Ef1BeAed"));
+});
+
+test("testnet needs a real Base wallet", () => {
+  const start = (wallet: string) => spawnSync(process.execPath, [fileURLToPath(new URL("../src/config.ts", import.meta.url))], {
+    env: { ...process.env, STELLAR_NETWORK: "testnet", BASE_WALLET: wallet }, encoding: "utf8",
+  });
+  assert.match(start("").stderr, /BASE_WALLET/);
+  assert.equal(start("0x" + "ab".repeat(20)).status, 0);
+});
+
+test("a transfer is only lost when it can never land", () => {
+  const t = { sequence: 4, validUntil: 1_000 };
+  assert.equal(fate(t, true, 5n, 990), "burned");
+  assert.equal(fate(t, false, 4n, 990), "sending");
+  assert.equal(fate(t, false, 4n, 1_000), "sending", "still valid");
+  assert.equal(fate(t, false, 4n, 1_100), "failed");
+  // It landed, but this RPC does not know the transaction or someone else sent it first.
+  assert.equal(fate(t, false, 5n, 1_100), "burned");
+});
+
+test("a transfer is ours only if we wrote it down, word for word", () => {
+  const ours = { terms: "4 6 aa 800000000 200000 low_balance", amount: "800000000" };
+  const earlier = { terms: "4 6 aa 700000000 200000 low_balance", amount: "700000000" };
+  const elsewhere = "4 6 bb 800000000 200000 low_balance";
+  const one = (amount: bigint) => ({ transfers: 1, amount });
+  // Also when someone else submitted it before us: what it says is still what we signed.
+  assert.equal(whose([earlier, ours], one(800_000_000n), { terms: ours.terms }), "ours");
+  assert.equal(whose([earlier, ours], one(700_000_000n), { terms: earlier.terms }), "ours");
+  // A thief took the number we were about to use, for the same amount but another wallet.
+  assert.equal(whose([ours], one(800_000_000n), { terms: elsewhere }), "theirs");
+  // The treasury's own count and sum are enough for these, so an RPC cannot hide or delay them.
+  assert.equal(whose([], one(800_000_000n)), "theirs", "we never signed that number");
+  assert.equal(whose([ours], one(10_000_000n)), "theirs", "another amount");
+  assert.equal(whose([ours], { transfers: 2, amount: 810_000_000n }), "theirs", "ours and one more");
+  assert.equal(whose([ours], { transfers: 2, amount: 800_000_000n }), "theirs", "two that add up to ours");
+  // No false alarm while the RPC is behind.
+  assert.equal(whose([ours], one(800_000_000n)), "unknown");
+});
+
+test("when the history is gone for good, the treasury's own count and sum decide", () => {
+  const ours = [{ terms: "4 6 aa 800000000 200000 low_balance", amount: "800000000" }];
+  assert.equal(whose(ours, { transfers: 1, amount: 800_000_000n }, { forgotten: true }), "ours", "no false alarm");
+  assert.equal(whose(ours, { transfers: 1, amount: 790_000_000n }, { forgotten: true }), "theirs", "not in silence");
+  assert.equal(whose([], { transfers: 1, amount: 800_000_000n }, { forgotten: true }), "theirs");
+});
+
+test("ledgers the RPC no longer has are an answer, not an error", async () => {
+  const treasury = StrKey.encodeContract(new Uint8Array(32).fill(9));
+  const transfer = signTransfer(keyFromSeed(new Uint8Array(32).fill(7)), treasury, {
+    amount: 10n * USDC, recipient: new Uint8Array(32).fill(1), maxFee: 1n, reason: "low_balance", sequence: 4n, ledger: 6_390_000,
+  }).args[0];
+  const said = scValToNative(transfer);
+  const val = (x: xdr.ScVal) => x.toXdr("base64");
+  const event = {
+    type: "contract", ledger: 6_390_005, ledgerClosedAt: "", contractId: treasury, id: "1", operationIndex: 0, transactionIndex: 1,
+    txHash: "cd".repeat(32), inSuccessfulContractCall: true, value: val(transfer),
+    topic: [xdr.ScVal.scvSymbol("bridged"), xdr.ScVal.scvU32(6), xdr.ScVal.scvBytes(said.recipient)].map(val),
+  };
+  // What the testnet RPC answers: seven days of ledgers, an error outside them, and 10,000 ledgers per question.
+  const [oldestLedger, latestLedger] = [6_275_840, 6_396_799];
+  const server = createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const { id, method, params } = JSON.parse(body);
+    const reply = (x: object) => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id, ...x }));
+    if (method === "getHealth") return reply({ result: { status: "healthy", oldestLedger, latestLedger, ledgerRetentionWindow: 120_960 } });
+    const from = params.startLedger;
+    if (from < oldestLedger || from > latestLedger)
+      return reply({ error: { code: -32600, message: `startLedger must be within the ledger range: ${oldestLedger} - ${latestLedger}` } });
+    const events = event.ledger >= from && event.ledger < from + 10_000 ? [event] : [];
+    reply({ result: { events, cursor: "", oldestLedger, latestLedger } });
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  after(() => server.close());
+  config.rpcUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const { bridged } = await import("../src/chain.ts");
+  assert.deepEqual(await bridged(treasury, 3, 6_200_000), { forgotten: true });
+  assert.deepEqual(await bridged(treasury, 5, 6_390_000), { forgotten: false }, "not there yet");
+  const landed = { terms: terms(said), hash: event.txHash };
+  assert.deepEqual(await bridged(treasury, 4, 6_389_990), landed);
+  assert.deepEqual(await bridged(treasury, 4, 6_200_000), landed, "far from where the search starts");
+});
+
+test("two transfers with any difference do not say the same", () => {
+  const treasury = StrKey.encodeContract(new Uint8Array(32).fill(9));
+  const key = keyFromSeed(new Uint8Array(32).fill(7));
+  const t = { amount: 10n * USDC, recipient: new Uint8Array(32).fill(1), maxFee: 1n, reason: "low_balance", sequence: 3n, ledger: 100 };
+  const says = (over: Partial<typeof t> = {}) => terms(scValToNative(signTransfer(key, treasury, { ...t, ...over }).args[0]));
+  assert.equal(says({ ledger: 200 }), says(), "signed again later, it is still the same transfer");
+  const others = [{ amount: 11n * USDC }, { recipient: new Uint8Array(32).fill(2) }, { maxFee: 2n }, { reason: "other" }, { sequence: 4n }];
+  for (const over of others) assert.notEqual(says(over), says(), Object.keys(over)[0]);
+  assert.notEqual(terms({ ...scValToNative(signTransfer(key, treasury, t).args[0]), domain: 0 }), says(), "domain");
+});
+
+test("money counts as arrived when Base itself says so", async () => {
+  const nonce = "ab".repeat(32);
+  const none = "00".repeat(32);
+  const sent = { message: `0x${"1".repeat(24)}${none}${"0".repeat(200)}`, forwardState: "PENDING", forwardTxHash: "0x01" as string | null };
+  let minted = false;
+  const asked: any[] = [];
+  const server = createServer(async (req, res) => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const reply = (x: unknown) => res.end(JSON.stringify(x));
+    if (req.url!.includes("new")) return res.writeHead(404).end();
+    if (req.url!.startsWith("/v2")) return reply({ messages: [sent] });
+    const { method, params } = JSON.parse(body);
+    asked.push(params);
+    if (method === "eth_blockNumber") return reply({ result: "0x10" });
+    // Circle's contract counts the empty nonce as used.
+    const answer = params[0].data.endsWith(none) ? 1 : params[0].data.endsWith(nonce) ? Number(minted) : 5_000_000;
+    reply({ result: "0x" + answer.toString(16).padStart(64, "0") });
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  after(() => server.close());
+  config.circle.iris = config.circle.baseRpc = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+  // Not attested yet, so the message has no nonce.
+  assert.deepEqual((await circleRemote.read(["a"])).minted, []);
+  sent.message = sent.message.replace(none, nonce);
+  // Circle already names a transaction, but Base does not show the money yet.
+  assert.deepEqual(await circleRemote.read(["a", "new"]), { balance: usdc(5), minted: [], undelivered: [] });
+  sent.forwardState = "FAILED";
+  sent.forwardTxHash = null;
+  assert.deepEqual(await circleRemote.read(["a"]), { balance: usdc(5), minted: [], undelivered: ["a"] });
+  // Someone finished the delivery by hand.
+  minted = true;
+  assert.deepEqual(await circleRemote.read(["a"]), { balance: usdc(5), minted: ["a"], undelivered: [] });
+  assert.ok(asked.filter((p) => p.length).every((p) => p[1] === "0x10"), "every answer is from one block");
+});
+
+test("says who did not answer, and why", async () => {
+  const server = createServer();
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const host = `127.0.0.1:${(server.address() as AddressInfo).port}`;
+  await new Promise((done) => server.close(done)); // now nothing listens there
+  const before = config.circle.iris;
+  config.circle.iris = `http://${host}`;
+  after(() => { config.circle.iris = before; });
+  const error = { message: `${host} did not answer: ECONNREFUSED` };
+  await assert.rejects(circleRemote.fee(usdc(10)), error);
+  await assert.rejects(circleRemote.read(["a"]), error);
+});
+
+test("says in plain words why Circle refused", async () => {
+  const { explain } = await import("../src/chain.ts"); // late, because an earlier test sets the RPC it talks to
+  const refused = (code: number) => {
+    const body = new xdr.ContractEventV0({
+      topics: [xdr.ScVal.scvSymbol("error"), xdr.ScVal.scvError(xdr.ScError.sceContract(code))],
+      data: xdr.ScVal.scvVec([xdr.ScVal.scvString("failing with contract error"), xdr.ScVal.scvU32(code)]),
+    });
+    const event = new xdr.ContractEvent({
+      ext: xdr.ExtensionPoint.v0(), contractId: null, type: xdr.ContractEventType.diagnostic, body: xdr.ContractEventBody.v0(body),
+    });
+    return explain({ error: "", events: [new xdr.DiagnosticEvent({ inSuccessfulContractCall: false, event })] });
+  };
+  assert.equal(refused(1000), "Circle has paused its bridge");
+  assert.equal(refused(6100), "Circle has banned this treasury from its bridge");
+  assert.equal(refused(4321), "failing with contract error");
+});
+
+test("relays only what the owner signed", async () => {
+  const [owner, stranger] = [7, 8].map((n) => keyFromSeed(new Uint8Array(32).fill(n)));
+  const [treasury, other] = [9, 10].map((n) => StrKey.encodeContract(new Uint8Array(32).fill(n)));
+  const call = calls.setFrozen(treasury, true);
+  const net = { passphrase: "test", ledger: 100 };
+  const ok = (entry: xdr.SorobanAuthorizationEntry, over: { call?: typeof call; passphrase?: string } = {}) =>
+    ownerSigned(entry, over.call ?? call, treasury, keyHash(owner.publicKey), over.passphrase ?? "test");
+  const signed = await signCall(owner, treasury, call, net);
+  assert.equal(ok(signed), true);
+  assert.equal(ok(signed, { call: calls.setFrozen(treasury, false) }), false, "another call");
+  assert.equal(ok(signed, { passphrase: "main" }), false, "another network");
+  assert.equal(ok(await signCall(stranger, treasury, call, net)), false, "another key");
+  assert.equal(ok(await signCall(owner, other, call, net)), false, "another treasury");
+  // The owner's public key with someone else's signature.
+  assert.equal(ok(await signCall({ publicKey: owner.publicKey, secretKey: stranger.secretKey }, treasury, call, net)), false);
+  // No signature at all: the fee payer's own authority.
+  const { rootInvocation } = signed;
+  const credentials = xdr.SorobanCredentials.sorobanCredentialsSourceAccount();
+  assert.equal(ok(new xdr.SorobanAuthorizationEntry({ credentials, rootInvocation })), false, "unsigned");
+});
+
+test("tells the owner exactly what a signature does", () => {
+  const treasury = StrKey.encodeContract(new Uint8Array(32).fill(9));
+  const wallet = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed";
+  assert.match(describe(calls.setDestination(treasury, evmToBytes32(wallet), true)), new RegExp(`Let .*${wallet}`));
+  assert.match(describe(calls.setDestination(treasury, evmToBytes32(wallet), false)), new RegExp(`Stop .*${wallet}`));
+  const limits = { per_transfer: usdc(100), per_day: usdc(250), max_exposure: usdc(400), max_fee: usdc(90) };
+  assert.match(describe(calls.setPolicy(treasury, limits)), /100 USDC .*250 USDC .*400 USDC .*fee .*90 USDC/);
+  assert.match(describe(calls.recordReturn(treasury, 1n)), /0\.0000001 USDC.*not lower/);
+  assert.match(describe(calls.withdraw(treasury, treasury, treasury, usdc(12.5))), new RegExp(`12\\.5 USDC .*${treasury}`));
+  assert.match(describe(calls.setAgent(treasury, new Uint8Array(32).fill(0xab))), /(ab){32}/);
+  assert.match(describe(calls.setFrozen(treasury, false)), /^Unfreeze/);
+  assert.throws(() => describe({ contract: treasury, fn: "upgrade", args: [] }));
+  // The same wallet on another chain is not the same wallet.
+  const elsewhere = calls.setDestination(treasury, evmToBytes32(wallet), true);
+  elsewhere.args[0] = xdr.ScVal.scvU32(0);
+  assert.throws(() => describe(elsewhere));
+  // The signer app has its own copy of these texts, tested against the same file.
+  for (const [call, text] of JSON.parse(readFileSync(new URL("../../signer/src/calls.json", import.meta.url), "utf8")))
+    assert.equal(describe(readCall(call)), text);
 });
 
 test("Node's own ML-DSA accepts the owner's and the agent's signatures", async () => {
@@ -108,4 +373,9 @@ test("Node's own ML-DSA accepts the owner's and the agent's signatures", async (
   const by = scValToNative(args[1]).signature;
   assert.equal(check(signed, by, "quantum-safe-treasury-v1/transfer"), true);
   assert.equal(check(signed, by, "quantum-safe-treasury-v1/auth"), false);
+
+  const freeze = signFreeze(key, treasury, 100);
+  assert.deepEqual([freeze.contract, freeze.fn, scValToNative(freeze.args[0])], [treasury, "freeze", 160]);
+  const stop = xdr.ScVal.scvVec([new Address(treasury).toScVal(), freeze.args[0]]).toXdr();
+  assert.equal(check(stop, scValToNative(freeze.args[1]).signature, "quantum-safe-treasury-v1/freeze"), true);
 });

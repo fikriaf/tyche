@@ -3,7 +3,7 @@ import { lazy, Suspense } from "react";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Skeleton } from "@astryxdesign/core/Skeleton";
 import { ArrowLeftRight, Landmark, ShieldCheck, Wallet } from "lucide-react";
-import { A, C, Facts, P, Way, type Page } from "./pieces.tsx";
+import { A, C, Facts, HERE, P, REPO, Way, type Page } from "./pieces.tsx";
 
 // It brings the signing code with it, so it loads only on the page that shows it.
 const Refill = lazy(() => import("./refill.tsx"));
@@ -31,8 +31,8 @@ export const guide: Record<string, Page> = {
       { id: "words", title: "Four words to know", body: (
         <Facts head={["Word", "What it means"]} rows={[
           ["Treasury", "A contract on Stellar that holds your USDC. It has its own address, like a wallet."],
-          ["Owner key", "The key that controls everything. Your browser makes it, and it never leaves that browser unless you move the backup file."],
-          ["Agent", "The program that sends refills. It has its own key, which can't withdraw, change limits or pick another wallet."],
+          ["Owner key", "The key that controls everything. It belongs in the signer app on your computer. For a demo it can live in your browser instead."],
+          ["Agent", "The program that sends refills. It has its own key, which can't withdraw, change limits or pick another wallet. If someone else uses that key, the agent freezes transfers."],
           ["Outside", "Money that left Stellar and is not recorded as spent yet. Refills stop when too much is outside."],
         ]} />
       ) },
@@ -45,15 +45,21 @@ export const guide: Record<string, Page> = {
   first: {
     group: "Guide",
     title: "First steps",
-    about: "From an empty page to the first refill. You need a browser and nothing else.",
+    about: "From an empty page to the first refill.",
     parts: [
       { id: "setup", title: "Set up your treasury", body: (
         <ol className="steps">
-          <li><strong>Create it.</strong> Open the <A href="/dashboard">dashboard</A> and press Create treasury. Your browser makes the owner key and downloads <C>treasury-owner-key.json</C>.</li>
-          <li><strong>Put the backup file somewhere safe.</strong> A password manager or a USB stick works. Nobody can make a new one for you.</li>
-          <li><strong>Approve your Base wallet.</strong> The dashboard shows its address. Compare it with your own, then press Approve this wallet.</li>
+          <li><strong>Make your owner key.</strong> Open the <A href="#run/signer">signer app</A> and press Create a key. Write down the recovery code it shows. Nobody can make a new one for you.</li>
+          <li><strong>Create the treasury.</strong> Connect the signer app to <C>{HERE}</C>. That takes about half a minute.</li>
+          <li><strong>Approve your Base wallet.</strong> The <A href="/dashboard">dashboard</A> shows its address. Compare it with your own, press Approve this wallet, then sign it in the app.</li>
           <li><strong>Add USDC.</strong> Send it to the treasury address, or scan the code with your Stellar wallet. On testnet you get free test USDC from <A href="https://faucet.circle.com">Circle's faucet</A>.</li>
         </ol>
+      ) },
+      { id: "browser", title: "Only want to look around?", body: (
+        <P>
+          Skip the app. Press Create with a key in this browser on the dashboard, and keep the file that downloads. It is
+          quicker, but whoever controls the page could take that key, so use it for demos only.
+        </P>
       ) },
       { id: "after", title: "What happens next", body: (
         <P>
@@ -64,7 +70,7 @@ export const guide: Record<string, Page> = {
       { id: "good", title: "Two things to do on the first day", body: (
         <ul className="points">
           <li>Open Rules and set the limits to amounts you could live with losing. <A href="#limits">How limits work</A> explains each one.</li>
-          <li>Open Settings and set a password for your key. <A href="#safety">Keep your key safe</A> says what it protects.</li>
+          <li>If your key is in the browser, open Settings and set a password for it. <A href="#safety">Keep your key safe</A> says what it protects.</li>
         </ul>
       ) },
     ],
@@ -110,6 +116,8 @@ export const guide: Record<string, Page> = {
       { id: "stopped", title: "When refills stop", body: (
         <Facts head={["Reason", "What to do"]} rows={[
           ["Transfers are frozen", "Press Unfreeze transfers when you are ready."],
+          ["Someone else used the agent's key", <>The agent froze transfers by itself. See <A href="#safety/wrong">If something looks wrong</A>.</>],
+          ["Circle did not deliver a refill", <>The money is not lost, but someone has to finish the transfer on Base. The <A href={`${REPO}#known-limits`}>README</A> says how.</>],
           ["The Base wallet is not approved", "Approve it in Rules."],
           ["The treasury is almost empty", "Add USDC."],
           ["The daily limit is reached", "Wait until midnight UTC, or raise the limit in Rules."],
@@ -125,11 +133,25 @@ export const guide: Record<string, Page> = {
     title: "Keep your key safe",
     about: "Whoever holds the owner key controls the money. Tyche has no accounts and no way to reset it.",
     parts: [
-      { id: "backup", title: "The backup file", body: (
+      { id: "app", title: "The signer app is the safest place", body: (
+        <>
+          <P>
+            It keeps the key in the macOS Keychain or the Windows Credential Manager. The dashboard only asks. The app
+            shows in plain words what you would sign, and signs when you say yes. A tampered page can't take a key that it
+            never sees.
+          </P>
+          <P>
+            Read the text in the app before you press Sign it. If you didn't ask for it, press Reject. The recovery code
+            brings the key back on another computer, so keep it on paper and show it to nobody.
+          </P>
+        </>
+      ) },
+      { id: "backup", title: "The backup file of a browser key", body: (
         <>
           <P>
             <C>treasury-owner-key.json</C> is the key itself, without a password. Treat it like cash. You can download it
-            again from Profile for as long as the key is in your browser.
+            again from Profile for as long as the key is in your browser. To move to the signer app, paste the file's text
+            there.
           </P>
           <P>To use another browser or computer, open the dashboard there and choose the file under Profile, Use a key backup.</P>
         </>
@@ -149,9 +171,10 @@ export const guide: Record<string, Page> = {
       { id: "wrong", title: "If something looks wrong", body: (
         <Facts head={["What happened", "What to do"]} rows={[
           ["Money left your Base wallet and it wasn't you", "Press Freeze transfers. No more refills go there, and the treasury stays yours."],
-          ["Someone may have your backup file", "Withdraw everything to a wallet of your own now. Freezing doesn't stop someone who holds the owner key."],
-          ["You lost the browser or forgot the password", "Use the backup file on the Profile page."],
-          ["You lost the backup file too", "If the key is still open in a browser, download a new one right away. If it isn't, nobody can get the money out."],
+          ["The dashboard says someone else used the agent's key", "Transfers are frozen already. Find out how they got into the server and clean it. Then press Change the agent's key, and unfreeze after that."],
+          ["Someone may have your owner key, backup file or recovery code", "Press Freeze transfers, then withdraw everything to a wallet with another key now. Freezing alone doesn't stop someone who holds the owner key."],
+          ["You lost the computer or forgot the password", "Put the recovery code into the signer app on another computer, or use the backup file on the Profile page."],
+          ["You lost the code and the file too", "If the key is still in the app or open in a browser, save it again right away. If it isn't, nobody can get the money out."],
         ]} />
       ) },
       { id: "quantum", title: "Why the key is quantum-safe", body: (
@@ -172,8 +195,8 @@ export const guide: Record<string, Page> = {
       { id: "team", title: "A team that pays for services on Base", body: (
         <>
           <P>
-            The team keeps 5,000 USDC on Stellar and pays hosting and tools from Base. One person holds the owner key. The
-            others can open the dashboard and watch, and nothing they press moves money.
+            The team keeps 5,000 USDC on Stellar and pays hosting and tools from Base. One person holds the owner key in
+            the signer app. The others can open the dashboard and ask for changes, and nothing happens until the owner signs.
           </P>
           <Facts head={["Limit", "Set to", "Why"]} rows={[
             ["Per transfer", "100", "Covers the biggest single bill."],
@@ -185,8 +208,8 @@ export const guide: Record<string, Page> = {
       { id: "saver", title: "Someone who saves in USDC and spends a little", body: (
         <>
           <P>
-            Savings stay behind the owner key. A little sits on Base for daily use. Once a week, one press on Yes,
-            record it makes room for the next refill, and the overview shows the total in rupiah or another currency.
+            Savings stay behind the owner key. A little sits on Base for daily use. Once a week they record what
+            they spent, which makes room for the next refill, and the overview shows the total in rupiah or another currency.
           </P>
           <Facts head={["Limit", "Set to", "Why"]} rows={[
             ["Per transfer", "50", "Small top-ups."],
@@ -220,7 +243,8 @@ export const guide: Record<string, Page> = {
       { id: "steal", title: "Can the agent take my money?", body: (
         <P>
           No. Its key can only ask for a transfer to a wallet you approved, inside your limits. Someone who steals that
-          key could send refills you didn't need, but only to your own wallet.
+          key could send refills you didn't need, but only to your own wallet. The agent notices transfers that it didn't make
+          and freezes the rest.
         </P>
       ) },
       { id: "back", title: "Can I bring money back from Base?", body: (
@@ -232,10 +256,22 @@ export const guide: Record<string, Page> = {
       { id: "fail", title: "Why did my withdrawal of the full balance fail?", body: (
         <P>A refill probably left first, so the balance was smaller than what you asked for. Freeze transfers, then withdraw.</P>
       ) },
+      { id: "twice", title: "Why does it say my withdrawal was already sent?", body: (
+        <P>
+          Because exactly the same one was sent before. The server tells you how that ended and sends nothing, so you
+          don't pay twice by accident. If you do want to pay it once more, do it again.
+        </P>
+      ) },
+      { id: "circle", title: "Can Circle stop my money?", body: (
+        <P>
+          Yes. Circle issues USDC and can freeze any balance, a treasury's too. While it is frozen nobody can move it,
+          and no key of yours changes that. Circle can also pause its bridge. You can still withdraw on Stellar then.
+        </P>
+      ) },
       { id: "people", title: "Can several people control one treasury?", body: (
         <P>
-          Not yet. A treasury has one owner key and one agent. Everyone else who can open the dashboard only watches.
-          The Access page shows what each role may do.
+          Not yet. A treasury has one owner key and one agent. Everyone else who can open the dashboard can look and ask,
+          but only the owner signs. The Access page shows what each role may do.
         </P>
       ) },
       { id: "data", title: "What does Tyche know about me?", body: (

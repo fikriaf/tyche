@@ -67,7 +67,10 @@ const source: SearchSource<Found> = {
 function useHash() {
   const [hash, setHash] = useState(location.hash.slice(1));
   useEffect(() => {
-    const look = () => setHash(location.hash.slice(1));
+    const look = () => {
+      // The link that skips the menu points into this page, so the reader stays on it.
+      if (location.hash !== "#astryx-app-shell-main") setHash(location.hash.slice(1));
+    };
     addEventListener("hashchange", look);
     return () => removeEventListener("hashchange", look);
   }, []);

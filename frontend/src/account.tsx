@@ -127,7 +127,10 @@ export function Join({ token, onDone }: { token: string; onDone: () => Promise<v
       <form className="form" ref={form} onSubmit={submit} noValidate>
         <VStack gap={2}>
           <Heading level={1} id="title" tabIndex={-1}>Choose your password</Heading>
-          <About>An admin gave you access to this treasury's dashboard. Moving money still takes the owner key.</About>
+          <About>
+            An admin gave you access to this treasury's dashboard. Moving money still takes the owner key.{" "}
+            <Link href="/docs#questions/data" hasUnderline>What is kept about you</Link>
+          </About>
         </VStack>
         {inputs}
         {send}

@@ -22,28 +22,45 @@ const DEFAULTS = {
 export type Settings = typeof DEFAULTS;
 
 const KEY = "settings";
-function read(): Settings {
+/** Whose profile this is, in a team. People who share a browser share the other settings only. */
+let person: string | undefined;
+const profileKey = () => (person ? `profile ${person}` : KEY);
+function load(key: string): Partial<Settings> {
   try {
-    const saved = JSON.parse(localStorage.getItem(KEY) ?? "{}");
-    return { ...DEFAULTS, ...saved, alertOn: { ...DEFAULTS.alertOn, ...saved.alertOn } };
+    return JSON.parse(localStorage.getItem(key) ?? "{}") ?? {};
   } catch {
-    return DEFAULTS;
+    return {};
   }
 }
+const profileOf = ({ name = "", photo = "", bio = "", site = "", github = "", x = "" }: Partial<Settings>) => ({ name, photo, bio, site, github, x });
+function read(): Settings {
+  const saved = load(KEY);
+  return { ...DEFAULTS, ...saved, ...profileOf(load(profileKey())), alertOn: { ...DEFAULTS.alertOn, ...saved.alertOn } };
+}
 let settings = read();
+export const current = () => settings;
 
 const watchers = new Set<() => void>();
 export function change(part: Partial<Settings>) {
   const next = { ...settings, ...part };
   try {
-    localStorage.setItem(KEY, JSON.stringify(next));
+    // The profile under KEY belongs to whoever used this browser without a team.
+    localStorage.setItem(KEY, JSON.stringify(person ? { ...next, ...profileOf(load(KEY)) } : next));
+    if (person) localStorage.setItem(profileKey(), JSON.stringify(profileOf(next)));
   } catch {} // Blocked: it lasts until the page is closed.
   settings = next;
   watchers.forEach((changed) => changed());
 }
+/** Nobody with one account, or with the owner's key. */
+export function showProfileOf(who: string | undefined) {
+  if (who === person) return;
+  person = who;
+  settings = read();
+  watchers.forEach((changed) => changed());
+}
 // Another tab saved something. Without this, the next change here would undo it.
 globalThis.addEventListener?.("storage", ({ key }) => {
-  if (key !== KEY && key !== null) return;
+  if (key !== KEY && key !== profileKey() && key !== null) return;
   settings = read();
   watchers.forEach((changed) => changed());
 });
@@ -51,7 +68,7 @@ const watch = (changed: () => void) => {
   watchers.add(changed);
   return () => void watchers.delete(changed);
 };
-export const useSettings = () => useSyncExternalStore(watch, () => settings);
+export const useSettings = () => useSyncExternalStore(watch, current);
 
 // ---------- links to other sites ----------
 

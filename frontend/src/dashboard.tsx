@@ -38,7 +38,7 @@ import { Funds, Rules, Setup } from "./pages.tsx";
 import { About, CopyButton, explorer, Face, Home, networkName, RenewAgent, Treasury, useAct, useRole, useSettled, useTreasury } from "./parts.tsx";
 import { Unlock, useAutoLock } from "./password.tsx";
 import { PursePage } from "./purse.tsx";
-import { useSettings } from "./settings.ts";
+import { showProfileOf, useSettings } from "./settings.ts";
 import { tycheTheme } from "./theme/tyche.js";
 import { api, hasApproved, holdsKey, isLive, isLocked, LOCK, SEED, setFrozen, spent, units, type Account, type State } from "./treasury.ts";
 import { Access, Profile } from "./you.tsx";
@@ -86,6 +86,7 @@ function useServer() {
       // Both each time, because another tab may have signed in as someone else.
       const [next, who] = await Promise.all([api<State>("state"), api<Account>("account")]);
       if (!who.role || turn < shown.current) return; // signed out in between, or a newer answer is already on screen
+      showProfileOf(who.team ? who.name : undefined);
       setAccount(who);
       shown.current = turn;
       wasIn.current = true;

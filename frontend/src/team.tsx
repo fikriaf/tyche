@@ -78,7 +78,7 @@ function Member({ person: { id, email, role, isPending, isYou }, refresh, onLink
         <Layout
           height="auto"
           header={<DialogHeader title={`Remove ${email}?`} hasDivider={false} />}
-          content={<LayoutContent><Text as="p" display="block">They are signed out at once, and their account is deleted. To let them back in you would have to invite them again.</Text></LayoutContent>}
+          content={<LayoutContent><Text as="p" display="block">They are signed out at once, and their account is deleted. Supabase's log may still have their email address. To let them back in you would have to invite them again.</Text></LayoutContent>}
           footer={
             <LayoutFooter hasDivider={false}>
               <HStack gap={2} justify="end" wrap="wrap">

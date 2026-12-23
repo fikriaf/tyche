@@ -182,7 +182,7 @@ With [Supabase Auth](https://github.com/supabase/auth), several people share one
 - **Invitations and new passwords** are links that an admin copies and hands over. A link works once, and for a day unless Supabase is set otherwise.
 - **Without Supabase** nothing changes: the server has one account, in a file.
 
-Use a Supabase of its own for each server: everyone in it shows up in the team. [Deployment](document/deployment.md#a-team) says how to connect one, and [SECURITY.md](SECURITY.md#signing-in) what it protects.
+Use a Supabase of its own for each server: everyone in it shows up in the team. [Deployment](document/deployment.md#a-team) says how to connect one, [SECURITY.md](SECURITY.md#signing-in) what it protects, and [Privacy](document/privacy.md) what is kept about people.
 
 ### The signer app
 

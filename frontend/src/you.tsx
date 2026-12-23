@@ -216,7 +216,7 @@ function Details({ settings }: { settings: Settings }) {
     />
   );
   return (
-    <Setting title="About you" about={<About>Only you see this. It is saved in this browser and not sent anywhere.</About>}>
+    <Setting title="About you" about={<About>The app shows this only to you. It is saved in this browser and not sent anywhere.</About>}>
       <form className="form" onSubmit={save} noValidate>
         <TextInput label="Display name" value={draft.name} onChange={(name) => setDraft({ ...draft, name })} autoComplete="nickname" width="100%" />
         <TextArea

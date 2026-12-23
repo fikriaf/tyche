@@ -105,6 +105,8 @@ With [a team](README.md#a-team), Supabase Auth keeps the people and their passwo
 - **Guessing** is counted per address, and a browser's own count is good for one person. Someone with an account gets no more guesses at the others than a stranger. A refusal takes half a second, whether the address has an account or not. Made-up links are counted the same way.
 - **`SUPABASE_SERVICE_KEY` opens the dashboard for whoever has it,** and so does Supabase's database. That person sees everything and can ask for changes, but can't move money.
 
+[Privacy](document/privacy.md) says what is kept about people, and what stays after someone is removed.
+
 What it does not protect against: someone who controls the server or its files, someone who reads your traffic because the server is reached over plain http, and a page that was tampered with.
 
 ## Known limits

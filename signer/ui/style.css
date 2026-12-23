@@ -1,29 +1,52 @@
+/* Looks like the web page. The colours and sizes are those of frontend/src/theme/tyche.ts. */
+@font-face { font-family: "Plus Jakarta Sans"; src: url(font.woff2) format("woff2"); font-weight: 200 800; }
 :root {
-  color-scheme: light dark;
-  font: 16px/1.5 system-ui, sans-serif;
-  --line: light-dark(#c9cede, #3a4160);
-  --main: light-dark(#2a3bd0, #a9b6ff);
-  --on-main: light-dark(#fff, #10142a);
+  color-scheme: dark;
+  font: 1rem/1.5 "Plus Jakarta Sans", system-ui, sans-serif;
+  word-spacing: 0.06em;
+  color: #f6f1ee;
+  background: #141213;
+  --card: #1d1a1b;
+  --soft: #b9aeaa;
+  --line: #ffffff1f;
 }
-body { margin: 0; background: light-dark(#fff, #10142a); color: light-dark(#10142a, #eceffc); }
-main { max-width: 32rem; margin: auto; padding: 2rem 1.5rem; }
-h1 { font-size: 1.5rem; line-height: 1.25; margin: 0 0 0.75rem; text-wrap: balance; }
-form { margin-block: 1.5rem; }
-label { display: block; }
+[hidden] { display: none !important; }
+body { margin: 0; }
+header { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 1rem; background: var(--card); font-size: 1.1875rem; font-weight: 600; }
+main { max-width: 34rem; margin: auto; padding: 1.5rem 1.5rem 1.25rem; }
+section { display: grid; gap: 1.25rem; justify-items: start; }
+section > :not(button, img) { width: 100%; }
+.vault { height: 11rem; justify-self: center; mask-image: linear-gradient(90deg, transparent, #000 25% 75%, transparent), linear-gradient(transparent, #000 12% 88%, transparent); mask-composite: intersect; }
+h1 { margin: 0; font-size: 1.75rem; line-height: 1.25; text-wrap: balance; }
+p { margin: 0; }
+h1 + p { margin-top: -0.5rem; }
+form { display: grid; gap: 0.75rem; justify-items: start; }
+label { font-weight: 600; }
 input, textarea {
-  box-sizing: border-box; width: 100%; margin-block: 0.5rem; padding: 0.6rem; font: inherit;
-  color: inherit; background: none; border: 1px solid var(--line); border-radius: 6px;
+  box-sizing: border-box; width: 100%; padding: 0.5625rem 0.75rem; font: inherit; color: inherit;
+  background: none; border: 1px solid #8f8581; border-radius: 0.625rem;
 }
+textarea { resize: vertical; }
 button {
-  font: inherit; margin: 0.25rem 0.5rem 0.25rem 0; padding: 0.55rem 1rem; color: inherit; background: none;
-  border: 1px solid var(--line); border-radius: 6px; cursor: pointer;
+  min-height: 2.75rem; padding: 0.5rem 1.25rem; font: inherit; font-weight: 600; color: inherit;
+  background: #ffffff1a; border: 0; border-radius: 999px; cursor: pointer;
 }
-.main { background: var(--main); color: var(--on-main); border-color: var(--main); }
+button:enabled:hover { background: #ffffff2e; }
+.main { background: #ff5a36; color: #160503; }
+.main:enabled:hover { background: #ffc14d; }
 button:disabled { opacity: 0.45; cursor: default; }
-:focus-visible { outline: 2px solid var(--main); outline-offset: 2px; }
-.text { font-size: 1.25rem; padding: 1rem; border: 1px solid var(--line); border-radius: 6px; }
-.text, dd, .code { overflow-wrap: anywhere; }
-.code { font: 1.1rem/1.7 ui-monospace, monospace; user-select: all; }
-dl { margin-block: 1.5rem; }
-dt { opacity: 0.7; }
-dd { margin: 0 0 0.75rem; }
+:focus-visible { outline: 2px solid #ffc14d; outline-offset: 2px; }
+.buttons { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+.card, dl { box-sizing: border-box; margin: 0; padding: 1.25rem; background: var(--card); border: 1px solid var(--line); border-radius: 1rem; }
+.text { font-size: 1.1875rem; font-weight: 600; }
+.text, dd { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.code { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.75rem; font: 1.1875rem/1.5 ui-monospace, monospace; user-select: all; }
+dt { color: var(--soft); font-size: 0.875rem; }
+dd { margin: 0; }
+dd + dt { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+dd span { display: inline-block; margin-inline-end: 0.35em; }
+.banner, #note { padding: 0.75rem 1rem; border-radius: 1rem; }
+.banner { box-sizing: border-box; background: #ffc14d26; color: #ffd88f; }
+#note { margin-bottom: 1.25rem; background: #a8cbe326; color: #cfe3f1; }
+#note.bad { background: #ff9db426; color: #ffc2d0; }
+#note:empty { padding: 0; margin: 0; }

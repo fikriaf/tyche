@@ -51,6 +51,8 @@ Each has a test in [`test.rs`](smart-contract/treasury/src/test.rs), run with re
 | The agent can't block a freeze | `the_agent_cannot_cancel_the_owners_freeze` |
 | The same return, signed twice, counts once | `a_retried_return_counts_once` |
 
+The limits, the bookkeeping, the sequence numbers and the freeze are also proven, for every input and any sequence of calls, with Kani and Lean ([`smart-contract/verify`](smart-contract/verify/README.md)). The proofs are about the contract's source and a model of it. They assume that the signature checks, Stellar and Circle's contracts work as they should. A random test compares the model with the built contract. The proofs are no replacement for an audit.
+
 The server keeps one more. A withdrawal is written down before it is sent. The same one again is held until Stellar says how the last try ended and the owner was told ([`withdraw.test.ts`](backend/test/withdraw.test.ts)).
 
 The model was also attacked on purpose ([`injection.test.ts`](backend/test/injection.test.ts)). With the real `deepseek/deepseek-v4.1-flash-1214`, instructions planted in its data or in a message were followed 0 of 46 times. A false system prompt, which only a hacked server can send, made it lie in 2 of 5 tries. No USDC could go to another wallet in any of them.
@@ -63,7 +65,7 @@ The model was also attacked on purpose ([`injection.test.ts`](backend/test/injec
 - **The server's memory of withdrawals is a file in `.local/`.** If it is lost, look up the address before you repeat a withdrawal.
 - **The automatic freeze needs the server.** It does not work while the server is down, and it waits while the model chooses an amount (up to a minute). Two servers with one key, or an old backup of `.local/`, set it off by mistake.
 - **A freeze signature works for about five minutes.** Until then anyone can send it again after you unfreeze. Changing the agent's key ends that.
-- **There is no upgrade.** If Circle moves its bridge, withdraw and create a new treasury.
+- **There is no upgrade.** If Circle moves its bridge, or ML-DSA-65 is no longer enough, withdraw and create a new treasury.
 - **A burn that Circle does not deliver** stays unpaid until someone delivers it on Base. If Circle bans the wallet on Base, nobody can.
 - **Approve wallets only with the page or the signer app.** They check the address. The contract accepts any 32 bytes, because it does not know every chain's format.
 - **Changing the owner's key needs a script.** The contract can do it, but neither app has a button.

@@ -188,6 +188,12 @@ node scripts/fetch-circle-fork.ts
 cd smart-contract && cargo test -- --include-ignored
 ```
 
+The proofs of the contract's rules, with Kani and Lean. [Their README](smart-contract/verify/README.md) lists the tools they need, what they assume and what they leave out. This can take an hour:
+
+```bash
+smart-contract/verify/run.sh
+```
+
 ## Security
 
 **This has had no professional audit, so do not put real money in it.** AI reviewers checked the contract, the server and the dependencies, and a second round checked the contract fixes. They found no way to steal funds or to forge or reuse a signature. [SECURITY.md](SECURITY.md) says who can do what, what to do in an emergency and how to report a flaw.
@@ -246,12 +252,13 @@ Each fix has a test that failed before it.
 | Folder | Contents |
 |---|---|
 | [`smart-contract/`](smart-contract) | Treasury contract, its tests and Circle's own contracts to test against |
+| [`smart-contract/verify/`](smart-contract/verify) | Proofs of the contract's rules, and a random test that compares them with the built contract |
 | [`backend/`](backend) | Agent, API and shared signing code |
 | [`frontend/`](frontend) | Landing page, dashboard, and the documentation at `/docs`: a guide, the developer portal and the API reference |
 | [`examples/`](examples) | Scripts that watch a treasury, export its payments and sign owner actions. The documentation shows the same files |
 | [`signer/`](signer) | Desktop app that holds the owner key |
 | [`scripts/`](scripts) | Demo, end-to-end run, copy of Circle's testnet contracts |
-| [`document/`](document/README.md) | Development documentation, still an outline |
+| [`document/`](document/README.md) | Development documentation: product, architecture, contract, API and deployment |
 
 ## Credits
 

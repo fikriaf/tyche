@@ -1,0 +1,10 @@
+[package]
+name = "treasury"
+version = "0.1.0"
+edition = "2021"
+publish = false
+[lib]
+# The contract's own file, unmodified.
+path = "../../treasury/src/lib.rs"
+[dependencies]
+soroban-sdk = { path = "../stub-sdk" }

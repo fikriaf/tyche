@@ -2,9 +2,10 @@
 
 ## Prerequisites
 
+- Docker, running
+- Node.js 24.7 or newer
 - Rust 1.91.0 or newer (needed by soroban-sdk 30)
-- Stellar CLI, with the same major version as soroban-sdk
-- Node.js: TODO version, once the frontend and backend stacks are chosen
+- Stellar CLI, with the same major version as soroban-sdk (30)
 
 Install the contract tooling (macOS):
 
@@ -18,36 +19,57 @@ brew install stellar-cli
 
 Source: [Stellar setup guide](https://developers.stellar.org/docs/build/smart-contracts/getting-started/setup)
 
+`npm ci` installs the packages. `.npmrc` refuses releases younger than two weeks and never runs install scripts, so a brand new version of a package can't be added yet.
+
 ## Environment
 
-From the repo root:
+Everything has a default, so the demo needs no `.env.local`. To change something, run this from the repo root:
 
 ```bash
 cp -n .env.example .env.local
 ```
 
-| Variable | Purpose | Secret |
-|---|---|---|
-| `STELLAR_NETWORK` | Network name | No |
-| `STELLAR_RPC_URL` | Stellar RPC endpoint | No |
-| `STELLAR_NETWORK_PASSPHRASE` | Identifies the network when signing | No |
-| `CONTRACT_ID` | Deployed contract address | No |
+The [root README](../README.md#settings) lists the variables. `OPENROUTER_API_KEY` is the only secret among them. Add new variables to `.env.example` without real values. Secrets go only in `.env.local`, and never in variables the frontend bundles.
 
-Add new variables to `.env.example` without real values. Secrets go only in `.env.local`, and never in variables the frontend bundles.
+The server keeps its own keys in `.local/`, which git ignores. Deleting `.local/testnet.json` loses the agent's key and the account that pays the fees for that treasury.
 
 ## Run
 
-| Part | Command | URL |
-|---|---|---|
-| Frontend | TODO | TODO |
-| Backend | TODO | TODO |
+One command starts the demo, and Docker is all it needs:
 
-Judges need one command that starts the demo: TODO
+```bash
+docker compose up --build
+```
+
+With the tools above, this starts faster after a change:
+
+```bash
+npm run demo
+```
+
+| Part | URL |
+|---|---|
+| Landing page | <http://127.0.0.1:4000> |
+| Dashboard | <http://127.0.0.1:4000/dashboard> |
+| Documentation | <http://127.0.0.1:4000/docs> |
+| API | <http://127.0.0.1:4000/api/state> |
+
+One process serves all of them. There is no hot reload: stop it and run `npm run demo` again. The networks and the treasury stay.
 
 ## Test
 
-| Part | Command (run in its folder) |
+| Part | Command (from the repo root) |
 |---|---|
-| Smart contract | `cargo test` |
-| Backend | TODO |
-| Frontend | TODO |
+| Smart contract | `npm run check:contract` |
+| Backend and frontend: types and tests | `npm run check` |
+| Signer app | `cd signer && cargo test` |
+| Whole product on the local network | `node scripts/e2e-local.ts`, next to a fresh demo without a treasury |
+| Whole product on testnet | `node scripts/e2e-testnet.ts --new` |
+| Proofs | `smart-contract/verify/run.sh`, see [its README](../smart-contract/verify/README.md) |
+
+When you change a rule in the contract, change these too:
+
+- `ERRORS` and the calls in `backend/src/treasury.ts`
+- the signer app, in `signer/src/signing.rs`
+- both models in `smart-contract/verify/`, or the proofs fail
+- the tables in [smart-contract.md](smart-contract.md) and in `frontend/src/docs/reference.tsx`

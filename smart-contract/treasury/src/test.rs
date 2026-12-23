@@ -18,6 +18,9 @@ use soroban_sdk::{
 };
 use std::vec::Vec as StdVec;
 
+#[path = "../../verify/conformance.rs"]
+mod conformance;
+
 /// The code Circle runs on testnet, and what it takes to set it up.
 mod circle {
     use super::*;

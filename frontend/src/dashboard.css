@@ -1,0 +1,75 @@
+/* Only what Astryx has no part for: the vault, the balances and the page grid.
+   Colours and sizes come from theme/tyche.ts. */
+html { background: #141213; color-scheme: dark; scrollbar-gutter: stable; word-spacing: 0.06em; } /* this font sets words close, which hurts next to numbers */
+.page { max-width: 76rem; margin-inline: auto; padding: 1.5rem clamp(1rem, 3vw, 2.5rem) 4rem; }
+.header { margin-bottom: 1.5rem; }
+.header .freeze { margin-inline-start: auto; }
+#title:focus { outline: none; }
+.address { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.address span { display: inline-block; margin-inline-end: 0.35em; }
+
+/* ---------- menu ---------- */
+
+.astryx-app-shell-sidenav { border-inline-end: 1px solid var(--color-border); }
+.astryx-side-nav-heading { margin-block: 0.75rem; }
+.astryx-side-nav-section { display: grid; gap: 0.25rem; }
+.astryx-side-nav-item { gap: 0.75rem; padding-inline: 0.75rem; color: var(--color-text-secondary); }
+.astryx-side-nav-item svg { width: 1.25rem; height: 1.25rem; }
+.astryx-side-nav-item:is(:hover, [data-selected]) { color: var(--color-text-primary); }
+.astryx-side-nav-item[data-selected] { font-weight: 600; }
+.astryx-side-nav-item[data-selected] svg { color: var(--color-icon-accent); }
+.account { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0.75rem; padding: 0.875rem 1rem; border-radius: var(--radius-container); background: var(--color-background-muted); }
+.account button { margin-inline-end: -0.625rem; } /* the icon lines up with the link below it */
+.account .network { grid-column: 1 / -1; padding-top: 0.75rem; border-top: 1px solid var(--color-border); }
+
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem; }
+
+/* ---------- balances ---------- */
+
+.money { display: grid; grid-template-columns: 1fr minmax(0, 1.4fr) 1fr; gap: 1rem 1.5rem; }
+.money > :is(:first-child, :nth-child(3)) { padding-top: 2.5rem; } /* the two balances stay level */
+.money > :nth-child(3) { text-align: end; }
+.money .actions { margin-top: 0.75rem; }
+.balance { white-space: nowrap; }
+.spent { flex: 1 1 24rem; max-width: 46rem; }
+.vault { height: 14rem; }
+.vault canvas { display: block; width: 100%; height: 100%; mask-image: linear-gradient(90deg, transparent, #000 15% 85%, transparent), linear-gradient(transparent, #000 15% 85%, transparent); mask-composite: intersect; }
+.flat .vault { display: none; }
+.flat .money { grid-template-columns: 1fr 1fr; }
+.split { grid-column: 1 / -1; display: flex; gap: 3px; height: 0.75rem; border-radius: 1rem; overflow: hidden; }
+.split i { flex-basis: 0; transition: flex-grow 1.2s; }
+.split .safe { background: var(--color-accent); }
+.split .out { background: var(--color-warning); }
+.split .coming { background: repeating-linear-gradient(90deg, var(--color-warning) 0 2px, transparent 2px 5px); }
+
+/* ---------- pages with settings ---------- */
+
+.setting { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 1.25rem 4rem; padding-block: 2rem; border-top: 1px solid var(--color-border); }
+.setting:first-child { border: 0; padding-top: 0.5rem; }
+.form { display: grid; gap: 1.25rem; justify-items: start; width: 100%; max-width: 34rem; }
+.form > :not(button, dialog) { width: 100%; }
+.narrow-form { max-width: 34rem; }
+
+/* ---------- first run ---------- */
+
+.setup { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2rem 4rem; align-items: center; min-height: calc(100svh - 12rem); }
+.setup .vault { height: min(32rem, 65svh); }
+.flat .setup { grid-template-columns: minmax(0, 40rem); }
+
+.narrow { display: none; }
+@media (max-width: 60rem) {
+  .wide { display: none; }
+  .narrow { display: block; }
+  .pair, .setting { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 48rem) {
+  .header .freeze { margin-inline-start: 0; }
+  .setup { grid-template-columns: minmax(0, 1fr); align-content: start; }
+  .setup .vault { grid-row: 1; height: 14rem; }
+  .money, .flat .money { grid-template-columns: minmax(0, 1fr); }
+  .money > :is(:first-child, :nth-child(3)) { padding-top: 0; text-align: start; }
+  .money .vault { order: 1; height: 12rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .split i { transition: none; }
+}

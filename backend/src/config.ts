@@ -53,6 +53,9 @@ if (!wallets.length) wallets.push(...CHAINS.slice(0, 2).map((chain) => read(chai
 /** The local network has private copies of these. */
 const COPIES: Record<string, string> = { Base: "http://localhost:8545", Ethereum: "http://localhost:8546" };
 
+const domain = env.DOMAIN?.trim().toLowerCase() || undefined;
+if (domain && !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(domain)) throw new Error("DOMAIN must be a name such as treasury.example.com, without https:// or a port");
+
 export const config = {
   local,
   network,
@@ -60,6 +63,8 @@ export const config = {
   passphrase: local ? Networks.STANDALONE : Networks.TESTNET,
   friendbot: local ? `${stellar}/friendbot` : "https://friendbot.stellar.org",
   host: env.HOST || "127.0.0.1",
+  /** The name in the https address, when a proxy in front speaks https. Then it also tells who asks. */
+  domain,
   port: Number(env.PORT || 4000),
   wallets,
   /** By chain number, for all chains: money can still be on its way to one that has no wallet any more. */

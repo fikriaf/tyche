@@ -57,7 +57,9 @@ class App {
   routes: string[] = [];
   process!: ChildProcess;
   readonly network: string;
-  constructor(name: string, hasTreasury: boolean) {
+  readonly domain?: string;
+  constructor(name: string, hasTreasury: boolean, domain?: string) {
+    this.domain = domain;
     this.network = `test-${name}-${process.pid}`;
     mkdirSync(folder, { recursive: true });
     writeFileSync(this.file(), JSON.stringify({
@@ -89,7 +91,7 @@ class App {
       config.local = false;
       const { routes } = await import("${src}server.ts");
       process.send(Object.keys(routes ?? {}));
-    `], { env: { ...process.env, STELLAR_NETWORK: "local" }, stdio: ["ignore", "pipe", "pipe", "ipc"] });
+    `], { env: { ...process.env, STELLAR_NETWORK: "local", DOMAIN: this.domain ?? "" }, stdio: ["ignore", "pipe", "pipe", "ipc"] });
     const routes = new Promise<string[]>((done) => this.process.once("message", (list) => done(list as string[])));
     await new Promise<void>((ready, fail) => {
       for (const out of [this.process.stdout!, this.process.stderr!]) out.on("data", (text) => {
@@ -139,15 +141,15 @@ async function withKey(app: App, key: Key, change: (proof: ReturnType<typeof sig
   return app.ask("POST /api/account/key", change(signIn(key, at, challenge)));
 }
 
-const empty = new App("new", false), old = new App("old", true);
+const empty = new App("new", false), old = new App("old", true), served = new App("served", true, "treasury.example.com");
 let session: Headers = {};
 before(async () => {
   await listen(rpc);
-  await Promise.all([empty.start(), old.start()]);
+  await Promise.all([empty.start(), old.start(), served.start()]);
 });
 after(() => {
   rpc.close();
-  for (const app of [empty, old]) {
+  for (const app of [empty, old, served]) {
     app.process.kill("SIGKILL");
     for (const end of ["", "-account"]) rmSync(app.file(end), { force: true });
   }
@@ -378,4 +380,21 @@ test("a lost password: without the account's file the server starts with a new c
   assert.equal((await signUp(old, { code: empty.code() })).code, 403);
   const again = await signUp(old, { password: "my new long password" });
   assert.equal((await old.ask("GET /api/state", {}, cookies(again))).body.treasury, treasury);
+});
+
+test("behind a proxy: its name opens the server, and one guesser does not lock out the others", async () => {
+  const at = "treasury.example.com", from = (ip: string) => ({ host: at, "x-forwarded-for": ip });
+  const page = await served.ask("GET /api/account", {}, { host: at });
+  assert.deepEqual([page.code, page.headers["strict-transport-security"]], [200, "max-age=31536000"]);
+  assert.equal((await served.ask("GET /api/account", {}, { host: "evil.example" })).code, 421);
+  const { challenge } = (await served.ask("GET /api/account/challenge")).body;
+  assert.equal((await served.ask("POST /api/account/key", signIn(owner, at, challenge), { host: "evil.example" })).code, 421);
+  assert.equal((await served.ask("POST /api/account/key", signIn(owner, at, challenge), { host: at })).code, 200);
+
+  assert.equal((await signUp(served)).code, 200);
+  // What a guesser puts in front of the list does not make a new caller, and neither does another address of one network.
+  for (let i = 0; i < 5; i++)
+    assert.equal((await signInTo(served, { password: `guess number ${i}` }, from(`10.0.0.${i}, 2001:db8:1:2::${i}`))).code, 403);
+  assert.equal((await signInTo(served, {}, from("2001:db8:1:2:9:9:9:9"))).code, 429);
+  assert.equal((await signInTo(served, {}, from("2001:db8:1:3::1"))).code, 200);
 });

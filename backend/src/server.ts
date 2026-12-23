@@ -5,13 +5,13 @@ import { extname, join, resolve } from "node:path";
 import { brotliCompressSync, constants } from "node:zlib";
 import { Address, Keypair, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { getEstimatedLedgerCloseTimeSeconds } from "@x402/stellar";
-import { OPEN, accountRoutes, hasSession, setupCode } from "./account.ts";
+import { OPEN, accountRoutes, hasSession, keepSessionsOf, setupCode } from "./account.ts";
 import { PERIODS, books, facts, isQuiet, plainly, report, type Period } from "./accountant.ts";
 import { LAG, advise, fate, plan, whose, type Advice, type Decision, type View } from "./agent.ts";
 import * as chain from "./chain.ts";
 import { CHAINS, chainOf, type Chain } from "./chains.ts";
 import { config, type Wallet } from "./config.ts";
-import { BadRequest, knownHost, ownerMay } from "./guard.ts";
+import { BadRequest, knownHost, refusal } from "./guard.ts";
 import { readHistory, type History } from "./history.ts";
 import { connect, deployCircle, spend, startAttesters } from "./local.ts";
 import { readRates } from "./rates.ts";
@@ -142,6 +142,7 @@ const ask = async (s: Status, wallet: Wallet, amount: bigint, maxFee: bigint, ov
 const holds = (s: Status, key: Key) => toHex(s.agent) === toHex(keyHash(key.publicKey));
 async function status() {
   const s = await chain.view<Status>(sponsor, { contract: saved.treasury!, fn: "status", args: [] });
+  keepSessionsOf(toHex(s.owner));
   const next = saved.nextAgentSeed && keyFromSeed(fromHex(saved.nextAgentSeed));
   if (next && holds(s, next)) {
     agent = next;
@@ -320,8 +321,9 @@ async function guard(s: Status, ledger: number): Promise<boolean> {
       saved.alarm = { agent: key };
       // Its number went to someone else, so it can never land.
       if (since.transfers === 1) for (const t of tries) if (t.status === "sending") t.status = "failed";
-      // Whoever has read the agent's key may have read this one too.
+      // Whoever has read the agent's key may have read this one too. So a request to use it is void.
       delete saved.nextAgentSeed;
+      if (request && readCall(request.call).fn === "set_agent") request = undefined;
     }
     saved.seen = now;
   }
@@ -541,6 +543,15 @@ async function fromPurse(s: Status, to: string, amount: bigint) {
 
 /** What the page asks the owner's signer app to sign, and how that ended. */
 let request: { call: string; answer?: string } | undefined;
+/** Throws unless the owner's order `call` is one that this server passes on. */
+function needGoodOrder(call: Call, usdc: string) {
+  const why = refusal(call, saved.treasury!, usdc, saved.purse);
+  if (why) throw new BadRequest(why);
+  // The contract takes any key for the agent. With one that is not this server's, the alarm for thefts would be blind.
+  const keys = [agent, ...(saved.nextAgentSeed ? [keyFromSeed(fromHex(saved.nextAgentSeed))] : [])];
+  if (call.fn === "set_agent" && !keys.some((key) => toHex(keyHash(key.publicKey)) === toHex(scValToNative(call.args[0]))))
+    throw new BadRequest("This server does not have that key for the agent. Ask it for a new one.", 409);
+}
 
 const needTreasury = () => {
   if (!saved.treasury) throw new BadRequest("create a treasury first", 409);
@@ -694,11 +705,13 @@ export const routes: Record<string, (body: any, req: IncomingMessage, res: Serve
       if (request?.call === call) request.answer = "Rejected in the signer app. Nothing was signed.";
       return {};
     }
+    let order: Call;
     try {
-      describe(readCall(call));
+      describe(order = readCall(call));
     } catch {
       throw new BadRequest("the signer app does not sign this");
     }
+    needGoodOrder(order, (await status()).usdc);
     request = { call };
     return {};
   },
@@ -717,7 +730,7 @@ export const routes: Record<string, (body: any, req: IncomingMessage, res: Serve
       throw new BadRequest("auth and call must be base64 XDR");
     }
     const s = await status();
-    if (!ownerMay(call, saved.treasury!, s.usdc, saved.purse)) throw new BadRequest("only owner actions and USDC withdrawals are relayed");
+    needGoodOrder(call, s.usdc);
     // Calls are sent one at a time, so nothing gets in line that the owner did not sign or that would fail.
     if (!ownerSigned(entry, call, saved.treasury!, s.owner, config.passphrase)) throw new chain.Rejected("UnknownSigner");
 
@@ -861,12 +874,13 @@ const GUARDS = {
 };
 async function handle(req: IncomingMessage, res: ServerResponse) {
   for (const [name, value] of Object.entries(GUARDS)) res.setHeader(name, value);
+  if (config.domain) res.setHeader("strict-transport-security", "max-age=31536000");
   const reply = (code: number, body: unknown) => {
     res.writeHead(code, { "content-type": "application/json", "cache-control": "no-store" });
     res.end(JSON.stringify(body, (_k, v) => (typeof v === "bigint" ? v.toString() : v)));
   };
   try {
-    if (!knownHost(req.headers.host, config.host)) throw new BadRequest("open this app by its IP address, localhost or HOST", 421);
+    if (!knownHost(req.headers.host, config.domain ?? config.host)) throw new BadRequest("open this app by its IP address, localhost, HOST or DOMAIN", 421);
     const path = req.url!.split("?")[0];
     const route = `${req.method} ${path}`;
     if (Object.hasOwn(routes, route)) {

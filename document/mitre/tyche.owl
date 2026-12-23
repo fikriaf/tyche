@@ -259,4 +259,14 @@
         <proof>without a fee from Circle nothing is sent, and one transfer once it is back</proof>
         <d3f:counters rdf:resource="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#NetworkRedirectsCircle"/>
     </owl:NamedIndividual>
+
+    <owl:NamedIndividual rdf:about="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#OnlyTheServersOwnAgentKey">
+        <rdf:type rdf:resource="http://d3fend.mitre.org/ontologies/d3fend.owl#DomainLogicValidation"/>
+        <rdfs:label>The server passes on no key for the agent that it does not have</rdfs:label>
+        <rdfs:comment>Else its alarm for thefts would be blind. A theft also voids a request that is waiting.</rdfs:comment>
+        <file>backend/test/loop.test.ts</file>
+        <proof>only a key that this server has becomes the agent's, and a theft voids the request for it</proof>
+        <d3f:counters rdf:resource="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#AgentKeyCopied"/>
+        <d3f:counters rdf:resource="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#ExtensionRidesTheSession"/>
+    </owl:NamedIndividual>
 </rdf:RDF>

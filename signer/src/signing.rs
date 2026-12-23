@@ -138,6 +138,7 @@ pub fn parse(call: &str) -> Result<InvokeContractArgs, String> {
 }
 
 const NOWHERE: &str = "This sends the money to the treasury itself, so nothing would move.";
+const LOST: &str = "This sends the money to the USDC contract, where it would be lost.";
 
 /// What signing `call` does. Fails unless the text tells the whole truth about it.
 pub fn describe(call: &InvokeContractArgs, treasury: &ScAddress, usdc: &ScAddress) -> Result<String, String> {
@@ -152,6 +153,9 @@ pub fn describe(call: &InvokeContractArgs, treasury: &ScAddress, usdc: &ScAddres
         }
         if to == treasury {
             return Err(NOWHERE.into());
+        }
+        if to == usdc {
+            return Err(LOST.into());
         }
         return Ok(format!("Send {} USDC from the treasury to {to}. This can't be undone.", usd(amount)?));
     }
@@ -196,6 +200,7 @@ pub fn describe(call: &InvokeContractArgs, treasury: &ScAddress, usdc: &ScAddres
             Ok(format!("Give the agent a new key, {}. Its old key stops working.", hex::encode(agent.as_slice())))
         }
         ("withdraw_all", [ScVal::Address(to)]) if to == treasury => Err(NOWHERE.into()),
+        ("withdraw_all", [ScVal::Address(to)]) if to == usdc => Err(LOST.into()),
         ("withdraw_all", [ScVal::Address(to)]) => {
             Ok(format!("Send all the USDC in the treasury to {to}. This can't be undone."))
         }
@@ -392,6 +397,10 @@ mod tests {
         let itself = ScVal::Address(TREASURY.parse().unwrap());
         refused(7, &|c| arg(c, 1, itself.clone()));
         refused(9, &|c| arg(c, 0, itself.clone()));
+        // Money that nobody could ever get back.
+        let coin = ScVal::Address(USDC.parse().unwrap());
+        refused(7, &|c| arg(c, 1, coin.clone()));
+        refused(9, &|c| arg(c, 0, coin.clone()));
         refused(9, &|c| c.contract_address = other.clone());
         refused(9, &|c| arg(c, 0, ScVal::Bool(true)));
         // The purse's orders sent to the treasury or USDC, the treasury's to the purse, and what the purse's owner can't order.

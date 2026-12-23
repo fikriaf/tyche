@@ -331,10 +331,19 @@ mod tests {
                 // The same requests, for this treasury.
                 let mut call = parse(call).unwrap();
                 call.contract_address = treasury.clone();
+                let mut text = text.clone();
+                if call.function_name.to_string() == "set_agent" {
+                    // The server passes on only a key that it made itself.
+                    let made: Value = ask(&server, "agent-key", Some(json!({})), &key).await.unwrap();
+                    let hash = made["agent"].as_str().unwrap();
+                    let bytes = hex::decode(hash).unwrap().try_into().unwrap();
+                    call.args = vec![stellar_xdr::ScVal::Bytes(stellar_xdr::ScBytes(bytes))].try_into().unwrap();
+                    text = format!("Give the agent a new key, {hash}. Its old key stops working.");
+                }
                 let call = to_base64(&call);
                 let _: Value = ask(&server, "request", Some(json!({ "call": call })), &key).await.unwrap();
                 assert_eq!(pairing.request(&key).await.unwrap().as_ref(), Some(&call));
-                assert_eq!(&pairing.read(&call).unwrap(), text);
+                assert_eq!(pairing.read(&call).unwrap(), text);
                 assert_eq!(pairing.approve(&key, &call, &mut sent).await.unwrap(), "Signed and done.", "{text}");
                 assert_eq!(pairing.request(&key).await.unwrap(), None);
             }

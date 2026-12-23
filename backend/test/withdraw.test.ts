@@ -33,6 +33,8 @@ const stellar = {
   payments: (to: string) => stellar.landed.filter((t) => t.amount && payee(t) === to).map((t) => t.amount! / USDC),
   paid: (to: string) => stellar.payments(to).length,
   later: () => { stellar.ledger += 200; },
+  /** How often a stranger sent nothing in the treasury's name, in every ledger that is asked about. */
+  noise: 0,
 };
 const payee = ({ call }: Tx) => Address.fromScVal(call.args[call.fn === "transfer" ? 1 : 0]).toString();
 
@@ -138,8 +140,10 @@ const methods: Record<string, (p: any) => unknown> = {
       ...((tx ?? lost) && { envelopeXdr: (tx ?? lost)!.envelope, resultXdr: zeros(20), resultMetaXdr: tx?.until ? record(tx) : zeros(8) }),
     };
   },
-  getEvents({ startLedger, endLedger, filters }) {
+  getEvents({ startLedger, endLedger, filters, pagination: { cursor, limit } = {} as any }) {
     const latestLedger = stellar.ledger - stellar.behind;
+    // Like the network, a cursor stands for the place where the last answer ended.
+    if (cursor) [startLedger, endLedger] = cursor.split(" ").map(Number);
     if (startLedger < stellar.oldest || startLedger > latestLedger) throw new Error("startLedger must be within the ledger range");
     const [[name, from]] = filters[0].topics;
     if (name === xdr.ScVal.scvSymbol("bridged").toXdr("base64"))
@@ -156,13 +160,12 @@ const methods: Record<string, (p: any) => unknown> = {
     assert.equal(from, new Address(treasury).toScVal().toXdr("base64"));
     const seen = stellar.landed.filter((t) =>
       t.amount !== undefined && filters[0].contractIds.includes(usdc) && t.ledger >= startLedger && t.ledger < endLedger && t.ledger <= latestLedger);
-    return {
-      latestLedger, oldestLedger: stellar.oldest, cursor: "",
-      events: seen.map((t) => ({
-        id: t.hash, type: "contract", ledger: t.ledger, contractId: usdc, txHash: t.hash,
-        topic: [xdr.ScVal.scvSymbol("transfer").toXdr("base64"), from], value: nativeToScVal(t.amount, { type: "i128" }).toXdr("base64"),
-      })),
-    };
+    const topic = [xdr.ScVal.scvSymbol("transfer").toXdr("base64"), from];
+    const event = (hash: string, ledger: number, amount: bigint) =>
+      ({ id: hash, type: "contract", ledger, contractId: usdc, txHash: hash, topic, value: nativeToScVal(amount, { type: "i128" }).toXdr("base64") });
+    const events = [...Array.from({ length: stellar.noise }, () => event("00".repeat(32), startLedger, 0n)), ...seen.map((t) => event(t.hash, t.ledger, t.amount!))];
+    const at = Number(cursor?.split(" ")[2] ?? 0), end = at + (limit ?? 100);
+    return { latestLedger, oldestLedger: stellar.oldest, cursor: `${startLedger} ${endLedger} ${end}`, events: events.slice(at, end) };
   },
 };
 const rpc = createServer(async (req, res) => {
@@ -352,6 +355,19 @@ test("can never land any more: the retry is paid", async () => {
   stellar.later();
   assert.ok((await withdraw(to)).ok);
   assert.equal(stellar.paid(to), 1);
+});
+
+test("a stranger who sends nothing in the treasury's name ten thousand times holds up nobody", async () => {
+  stellar.noise = 10_001;
+  const [lost, landed] = [address(), address()];
+  await crashed(lost, "lost");
+  stellar.later();
+  assert.ok((await withdraw(lost)).ok, "an unpaid withdrawal can be tried again");
+  await crashed(landed, "lands");
+  stellar.later();
+  held(await withdraw(landed), /went through/);
+  assert.deepEqual([stellar.paid(lost), stellar.paid(landed)], [1, 1]);
+  stellar.noise = 0;
 });
 
 test("two tabs at the same moment", async () => {

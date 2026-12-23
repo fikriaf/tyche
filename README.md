@@ -197,6 +197,7 @@ All optional. To change one, copy `.env.example` to `.env.local`, which git igno
 | `OPENROUTER_MODEL` | Which model | `deepseek/deepseek-v4.1-flash-1214` |
 | `AI_TIMEOUT_MS`, `AI_MAX_RETRIES` | How long the model may take for one amount or one text, and how often a failed request is repeated | `60000`, `1` |
 | `AI_MAX_CALLS`, `AI_MAX_TOKENS` | The most answers for one amount, and the longest answer in tokens | `8`, `4000` |
+| `DOMAIN` | The server's name on the internet, such as `treasury.example.com`, when a proxy in front speaks https. See [Deployment](document/deployment.md#on-a-server) | empty |
 | `HOST`, `PORT` | Where the app listens. Keep `127.0.0.1`, or put https in front: over plain http others on the network can read your password | `127.0.0.1`, `4000` |
 
 ## Test
@@ -305,7 +306,11 @@ Circle issues USDC, and no key of ours can overrule it.
 | A Base server that was one block behind made the agent refill a second time | Low | Fixed: the server never asks about an earlier block than before |
 | A Stellar server that didn't answer stopped the agent for five minutes | Low | Fixed: it waits 15 seconds |
 | The page counted a refill as spent when it was undelivered and 20 newer ones followed | Low | Fixed: it uses the server's own sum |
-| A withdrawal to the treasury's own address went through and moved nothing | Low | Fixed: the page, the server and the signer app refuse it |
+| A withdrawal to the treasury's own address went through and moved nothing | Low | Fixed: the page, the server and the signer app refuse it, also one to the USDC contract, where the money would be lost |
+| The server passed on an order that gives the agent a key which the server does not have. Its alarm for thefts was then blind. A thief who had read the server's keys could use an order from before the theft, and an open session could swap the key in a waiting request. Each needed the owner's signature | Medium | Fixed: the server passes on only a key that it has, and a theft voids the waiting request |
+| A session that the owner's key had opened went on after the owner got a new key | Low | Fixed: it ends within seconds |
+| A stranger could send nothing in the treasury's name ten thousand times and so hold up the retry of a withdrawal whose end was unknown | Low | Fixed: transfers of nothing are skipped, and the search goes on after the first ten thousand |
+| With the owner's key in the browser, another site could steal the second click of a double click, for example to approve a wallet | Medium | Fixed: the page signs nothing in the moment when its window comes to the front |
 
 Each fix rated Medium or High has a test that failed before it.
 

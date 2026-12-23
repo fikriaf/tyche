@@ -408,7 +408,7 @@ pub struct Signature {
           ["404", "There is no such route."],
           ["409", "There is no treasury or account yet, there is one already, or this withdrawal was sent before."],
           ["413, 415", "The body is over 64,000 characters, or not sent as application/json."],
-          ["421", <>The server was reached under a name it doesn't know. Use its IP address, <C>localhost</C> or the name in <C>HOST</C>.</>],
+          ["421", <>The server was reached under a name it doesn't know. Use its IP address, <C>localhost</C> or the name in <C>HOST</C> or <C>DOMAIN</C>.</>],
           ["422", "The network or the contract refused the call. Nothing changed."],
           ["429", "Too many wrong passwords. The text says how long to wait."],
           ["500", "Something broke on the server or the network. Its log says what. An owner call may still go through."],

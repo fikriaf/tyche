@@ -431,7 +431,7 @@ paths:
       tags: [Change]
       summary: Ask the signer app
       description: >-
-        Leaves a call for the owner's signer app, which shows it in plain words and signs only after a yes. A new request replaces the last one. The outcome appears as `request.answer` in the state.
+        Leaves a call for the owner's signer app, which shows it in plain words and signs only after a yes. A new request replaces the last one. The outcome appears as `request.answer` in the state. A call that `/api/owner` would refuse is refused here too, and a key for the agent that this server did not make gets a 409.
       requestBody:
         required: true
         content:

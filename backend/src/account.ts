@@ -6,8 +6,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
 import { config } from "./config.ts";
-import { BadRequest, isOwnHost } from "./guard.ts";
-import { signedIn } from "./treasury.ts";
+import { BadRequest, caller, isOwnHost } from "./guard.ts";
+import { fromHex, keyHash, signedIn, toHex } from "./treasury.ts";
 
 const MINUTE = 60_000, DAY = 24 * 60 * MINUTE;
 const IDLE = DAY, LONGEST = 7 * DAY;
@@ -54,7 +54,8 @@ function keep(next: Account) {
 
 // ---------- sessions, only in memory and only as hashes ----------
 
-const sessions = new Map<string, { from: number; seen: number }>();
+/** `owner` is the hash of the key that opened it. */
+const sessions = new Map<string, { from: number; seen: number; owner?: string }>();
 const isOver = ({ from, seen }: { from: number; seen: number }) => Date.now() > Math.min(from + LONGEST, seen + IDLE);
 
 /** Cookies don't tell ports apart, so the name does. Else two servers on this computer would sign each other out. */
@@ -75,11 +76,15 @@ export function hasSession(req: IncomingMessage): boolean {
   if (!/[?&]idle$/.test(req.url!)) session.seen = Date.now();
   return true;
 }
-function open(req: IncomingMessage, res: ServerResponse) {
+/** Ends every session that another owner's key opened: that key is no longer the owner's. */
+export function keepSessionsOf(owner: string) {
+  for (const [id, session] of sessions) if (session.owner && session.owner !== owner) sessions.delete(id);
+}
+function open(req: IncomingMessage, res: ServerResponse, owner?: string) {
   sessions.delete(sessionOf(req));
   for (const [id, session] of sessions) if (isOver(session)) sessions.delete(id);
   const token = random(32);
-  sessions.set(sha(token), { from: Date.now(), seen: Date.now() });
+  sessions.set(sha(token), { from: Date.now(), seen: Date.now(), owner });
   setCookie(req, res, cookieName(req), token, LONGEST);
 }
 
@@ -103,8 +108,7 @@ function remember(req: IncomingMessage, res: ServerResponse) {
 async function check(req: IncomingMessage, name: string, password: unknown) {
   if (!account) throw new BadRequest("This server has no account yet. Sign up on its dashboard.", 409);
   const known = knownBrowser(req);
-  // shortcut: counts IPv6 addresses one by one, group them by /64 once this is served on the internet.
-  const who = known ?? req.socket.remoteAddress!;
+  const who = known ?? caller(req, Boolean(config.domain));
   for (const [one, { at }] of wrong) if (Date.now() - at > FORGET) wrong.delete(one);
   const { count, at } = wrong.get(who) ?? { count: 0, at: 0 };
   const wait = count < FREE ? 0 : at + PAUSE - Date.now();
@@ -190,13 +194,13 @@ export const accountRoutes = (isOwner: (key: string) => Promise<boolean>) => ({
   },
   async "POST /api/account/key"(body: any, req: IncomingMessage, res: ServerResponse) {
     const challenge = String(body.challenge), { localAddress: address, localPort: port } = req.socket;
-    if (!isOwnHost(req.headers.host, config.host, { address, port }))
-      throw new BadRequest("A key opens this server only at its own address, or at the one in HOST.", 403);
+    if (!isOwnHost(req.headers.host, config.domain ?? config.host, { address, port }))
+      throw new BadRequest("A key opens this server only at its own address, or at the one in HOST or DOMAIN.", 403);
     if (!isOpen(challenge) || !signedIn(body, req.headers.host!) || !(await isOwner(body.key)) || used.has(challenge))
       throw new BadRequest("This key did not open the server. Its treasury has another owner key, or there is none yet.", 403);
     used.add(challenge);
     setTimeout(() => used.delete(challenge), MINUTE).unref();
-    open(req, res);
+    open(req, res, toHex(keyHash(fromHex(body.key))));
     return {};
   },
 });

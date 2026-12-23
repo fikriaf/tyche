@@ -78,6 +78,13 @@ html { background: #141213; color-scheme: dark; scrollbar-gutter: stable; word-s
 .row .convert { margin-inline-start: 0; }
 .convert { padding-inline: 0.25rem; color: var(--color-text-accent); text-decoration: underline; text-underline-offset: 0.15em; }
 .person { grid-template-columns: auto minmax(0, 1fr) minmax(14rem, 18rem); align-items: center; gap: 1.25rem 1.5rem; }
+.pattern { grid-column: 1 / -1; display: grid; gap: 0.5rem; margin: 0; }
+.pattern svg { width: 100%; height: 5rem; border-bottom: 1px solid var(--color-border); fill: var(--color-accent); }
+.glance { grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: 1.25rem 2rem; }
+.check > :first-child { flex-basis: 1.5rem; }
+.row.check > :nth-child(2):not(.end) { flex: 1 1 0; margin-inline-end: 0; }
+.check .yes { color: var(--color-text-success); }
+.check .todo { color: var(--color-text-warning); }
 .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .scroll { overflow-x: auto; }
 .rights, .facts { width: 100%; border-collapse: collapse; text-align: start; }
@@ -190,6 +197,9 @@ html { background: #141213; color-scheme: dark; scrollbar-gutter: stable; word-s
   .pair, .setting, .funds { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 48rem) {
+  .check { flex-wrap: wrap; }
+  .row.check > :nth-child(2):not(.end) { flex-basis: calc(100% - 2.5rem); }
+  .check > .end { margin-inline-start: 2.5rem; }
   .header .freeze { margin-inline-start: 0; }
   .deposit { grid-template-columns: minmax(0, 1fr); }
   .setting, .group { padding: 1.125rem; }

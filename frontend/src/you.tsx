@@ -11,37 +11,46 @@ import { Layout, LayoutContent, LayoutFooter } from "@astryxdesign/core/Layout";
 import { Link } from "@astryxdesign/core/Link";
 import { Switch } from "@astryxdesign/core/Switch";
 import { Text } from "@astryxdesign/core/Text";
+import { TextArea } from "@astryxdesign/core/TextArea";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { useToast } from "@astryxdesign/core/Toast";
 import { VStack } from "@astryxdesign/core/VStack";
-import { Bot, Check, Eye, Minus } from "lucide-react";
+import { Bot, Check, CircleAlert, CircleCheck, Eye, Minus } from "lucide-react";
+import { mayAlert } from "./alerts.ts";
+import { useMoney } from "./money.ts";
 import { both } from "./news.ts";
-import { About, Face, Group, RenewAgent, Row, Setting, useAct, useTreasury } from "./parts.tsx";
+import { About, Face, Group, Local, RenewAgent, Row, Setting, useAct, useTreasury } from "./parts.tsx";
 import { pack } from "./photo.ts";
-import { change, SITES, useSettings, username, type Settings } from "./settings.ts";
-import { downloadBackup, hasApproved, removeKey, restoreBackup, setFrozen, walletWords } from "./treasury.ts";
+import { change, SITES, useSettings, username, website, type Settings } from "./settings.ts";
+import {
+  downloadBackup, hasApproved, hasPassword, inWallets, onItsWay, removeKey, restoreBackup, setFrozen, units, walletWords, amount,
+} from "./treasury.ts";
 
 // ---------- profile ----------
 
 export function Profile() {
-  const { mine, locked } = useTreasury();
+  const { state, mine, locked } = useTreasury();
   const settings = useSettings();
-  const { name, github, x } = settings;
+  const { name, bio, site, github, x } = settings;
+  const { owner } = state.status;
   return (
     <VStack gap={5}>
       <section className="group person">
+        <KeyPattern hash={owner} />
         <Face size={96} />
         <VStack gap={1} hAlign="start">
           <Heading level={2}>{name || "Your profile"}</Heading>
           <Role />
+          {bio && <Text as="p" display="block">{bio}</Text>}
           <About>
             {mine ? "You can withdraw, change the rules and freeze transfers."
               : locked ? "Unlock your key to move money or change anything."
               : "The owner key is not in this browser. What you choose here waits for a yes in the signer app."}{" "}
             <Link href="#access" hasUnderline>See every role</Link>
           </About>
-          {(github || x) && (
+          {(site || github || x) && (
             <HStack gap={4} wrap="wrap">
+              {site && <Link href={site} isExternalLink hasUnderline>{new URL(site).host}</Link>}
               {(["github", "x"] as const).map((site) => settings[site] && (
                 <Link key={site} href={SITES[site].url + encodeURIComponent(settings[site])} isExternalLink hasUnderline>
                   {settings[site]} on {SITES[site].label}
@@ -52,9 +61,96 @@ export function Profile() {
         </VStack>
         <Photo />
       </section>
-      <Details key={JSON.stringify([name, github, x])} settings={settings} />
+      <Glance />
+      <Checkup />
+      <Details key={JSON.stringify([name, bio, site, github, x])} settings={settings} />
       {mine ? <><Backup /><RemoveKey /></> : <><Restore />{locked && <RemoveKey />}</>}
     </VStack>
+  );
+}
+
+/** One bar per letter of the key's hash, slanted like the logo. The same key always gives the same picture. */
+function KeyPattern({ hash }: { hash: string }) {
+  const bars = [...hash].map((letter) => parseInt(letter, 16));
+  return (
+    <figure className="pattern">
+      <svg viewBox={`0 0 ${bars.length + 0.2} 16`} preserveAspectRatio="none" role="img" aria-label={`Picture of the owner key ${print(hash)}`}>
+        {bars.map((size, i) => <path key={i} d={`M${i} 16 l0.6 ${-size - 1} h0.6 l-0.6 ${size + 1} z`} opacity={0.35 + bars[bars.length - 1 - i] / 25} />)}
+      </svg>
+      <figcaption>
+        <Text type="supporting" color="secondary">
+          Drawn from the owner key, {print(hash)}. When it looks different one day, the treasury has another owner.
+        </Text>
+      </figcaption>
+    </figure>
+  );
+}
+
+/** The treasury in four figures. */
+function Glance() {
+  const { state } = useTreasury();
+  const money = useMoney(state.balance);
+  const { usage } = state.status, held = inWallets(state), first = money?.list[0]?.at;
+  const all = units(state.balance) + onItsWay(state) + (held ?? 0n) + units(state.purse?.balance);
+  const wallets = state.wallets.filter((w) => w.approved).length, payees = state.purse?.payees.length;
+  const some = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
+  return (
+    <section className="group glance" aria-label="Your treasury at a glance">
+      <Figure label={held === null ? "Yours, without the wallets that can't be read" : "Yours in total"} value={`${amount(all)} USDC`}><Local value={all} /></Figure>
+      <Figure label="First money" value={first ? new Date(first).toLocaleDateString("en", { day: "numeric", month: "short", year: "numeric" }) : "None yet"}>
+        {first && <About>{some(money!.list.length, "payment")} since then</About>}
+      </Figure>
+      <Figure label="Refills by your agent" value={Number(usage.transfers).toLocaleString("en")}>
+        <About>{amount(units(usage.exposure) + units(usage.returned))} USDC in all</About>
+      </Figure>
+      <Figure label="You approved" value={some(wallets, "wallet")}>{payees !== undefined && <About>and {some(payees, "payee")} for the purse</About>}</Figure>
+    </section>
+  );
+}
+const Figure = ({ label, value, children }: { label: string; value: string; children: ReactNode }) => (
+  <VStack gap={0.5}>
+    <Text type="supporting" color="secondary">{label}</Text>
+    <Text type="large" weight="semibold" hasTabularNumbers>{value}</Text>
+    {children}
+  </VStack>
+);
+
+type Check = [isDone: boolean, label: string, note: string, action?: ReactNode];
+/** What a careful owner has done, and what is left to do. */
+function Checkup() {
+  const { state, mine, locked } = useTreasury();
+  const { backup, alerts } = useSettings();
+  const hasKey = mine || locked, isSaved = backup?.key === state.status.owner, old = state.oldWallets?.length ?? 0;
+  const checks: Check[] = [
+    ...(hasKey ? [
+      [isSaved, "Key backup", isSaved
+        ? `This browser last saw the file on ${new Date(backup!.at).toLocaleDateString("en", { day: "numeric", month: "long", year: "numeric" })}. Make sure you still have it, away from this computer.`
+        : "This browser has not seen a backup file yet. Without one, losing this browser means losing the money.",
+      mine && <Button label="Download key backup" size="sm" onClick={() => downloadBackup()} />],
+      [hasPassword(), "Password for your key", hasPassword() ? "Someone who uses this browser still needs your password to move money."
+        : "Anyone who can use this browser can move your money.", <Button label="Open Settings" size="sm" href="#settings" />],
+    ] as Check[] : [
+      [true, "No key in this browser", "Nothing you do here moves money until the owner signs it."],
+    ] as Check[]),
+    [alerts && mayAlert(), "Alerts", alerts && mayAlert() ? "You hear about it when money leaves a wallet or refills stop, while this page is open in a tab."
+      : "Without them you only notice trouble when you look here.", <Button label="Open Settings" size="sm" href="#settings" />],
+    [!old, "Approved wallets", old ? `The agent could still send to ${old === 1 ? "a wallet" : `${old} wallets`} you no longer use.`
+      : "The agent can't send to any wallet that you stopped using.", <Button label="Open Rules" size="sm" href="#rules" />],
+  ];
+  const done = checks.filter(([isDone]) => isDone).length;
+  return (
+    <Group title="Safety check" about={<About>{done === checks.length ? "Everything here is done." : `${done} of ${checks.length} done.`}</About>}>
+      {checks.map(([isDone, label, note, action]) => (
+        <div key={label} className="row member check">
+          <span className={isDone ? "yes" : "todo"}><Icon icon={isDone ? CircleCheck : CircleAlert} /><span className="unseen">{isDone ? "Done" : "To do"}</span></span>
+          <VStack gap={0.5}>
+            <Text weight="medium">{label}</Text>
+            <Text type="supporting" color="secondary">{note}</Text>
+          </VStack>
+          {!isDone && action && <div className="end">{action}</div>}
+        </div>
+      ))}
+    </Group>
   );
 }
 
@@ -85,18 +181,19 @@ function Photo() {
 
 function Details({ settings }: { settings: Settings }) {
   const toast = useToast();
-  const [draft, setDraft] = useState({ name: settings.name, github: settings.github, x: settings.x });
-  const [wrong, setWrong] = useState<{ github?: string; x?: string }>({});
-  const isSame = (["name", "github", "x"] as const).every((field) => draft[field].trim() === settings[field]);
+  const { name, bio, site, github, x } = settings;
+  const [draft, setDraft] = useState({ name, bio, site, github, x });
+  const [wrong, setWrong] = useState<{ site?: string; github?: string; x?: string }>({});
+  const isSame = (["name", "bio", "site", "github", "x"] as const).every((field) => draft[field].trim() === settings[field]);
 
   function save(event: FormEvent) {
     event.preventDefault();
-    const next = { ...draft, name: draft.name.trim().slice(0, 40) }, problems: typeof wrong = {};
-    for (const site of ["github", "x"] as const)
+    const next = { ...draft, name: draft.name.trim().slice(0, 40), bio: draft.bio.trim().slice(0, 160) }, problems: typeof wrong = {};
+    for (const field of ["site", "github", "x"] as const)
       try {
-        next[site] = username(site, draft[site]);
+        next[field] = field === "site" ? website(draft.site) : username(field, draft[field]);
       } catch (error) {
-        problems[site] = (error as Error).message;
+        problems[field] = (error as Error).message;
       }
     setWrong(problems);
     if (Object.keys(problems).length) return;
@@ -120,6 +217,25 @@ function Details({ settings }: { settings: Settings }) {
     <Setting title="About you" about={<About>Only you see this. It is saved in this browser and not sent anywhere.</About>}>
       <form className="form" onSubmit={save} noValidate>
         <TextInput label="Display name" value={draft.name} onChange={(name) => setDraft({ ...draft, name })} autoComplete="nickname" width="100%" />
+        <TextArea
+          label="A line about you"
+          isOptional
+          value={draft.bio}
+          onChange={(bio) => setDraft({ ...draft, bio: bio.slice(0, 160) })}
+          rows={2}
+          width="100%"
+        />
+        <TextInput
+          label="Website"
+          isOptional
+          value={draft.site}
+          onChange={(site) => setDraft({ ...draft, site })}
+          status={wrong.site ? { type: "error", message: wrong.site } : undefined}
+          autoComplete="url"
+          autoCapitalize="none"
+          hasSpellCheck={false}
+          width="100%"
+        />
         {link("github")}
         {link("x")}
         <Button label="Save profile" type="submit" isDisabled={isSame} />

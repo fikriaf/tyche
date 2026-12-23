@@ -5,6 +5,7 @@ import {
   calls, fromHex, invokeArgs, keyFromSeed, keyHash, signCall, toBytes32, toHex, usd, type Call, type Key, type Policy,
   type PurseLimits,
 } from "../../backend/src/treasury.ts";
+import { change } from "./settings.ts";
 
 /** Amounts arrive as strings because JSON has no big integers. */
 export interface State {
@@ -22,7 +23,7 @@ export interface State {
     usdc: string;
     frozen: boolean;
     policy: Record<keyof Policy, string>;
-    usage: { sent_today: string; exposure: string; returned: string };
+    usage: { sent_today: string; exposure: string; returned: string; transfers: string };
   };
   balance?: string;
   /** Earlier wallets the treasury would still pay. */
@@ -159,6 +160,7 @@ export function downloadBackup(name = "treasury-owner-key.json") {
   link.href = URL.createObjectURL(new Blob([JSON.stringify({ ownerSeed: seed })], { type: "application/json" }));
   link.download = name;
   link.click();
+  change({ backup: { key: ownerHash, at: Date.now() } });
   // Some browsers start the download a moment later, and this file may be the only copy.
   setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
 }
@@ -182,6 +184,7 @@ export async function restoreBackup(file: File, state: Live) {
     throw new Error("This browser holds the locked key of another treasury, and this one would erase it. Use another browser, or clear this site's data first.");
   if (owner && !holdsKey(state)) downloadBackup(`other-treasury-owner-key-${ownerHash.slice(0, 8)}.json`);
   useSeed(seed);
+  change({ backup: { key: ownerHash, at: Date.now() } });
 }
 /** Forgets the key, but only after the file shows that it can come back. */
 export async function removeKey(file: File, state: Live) {

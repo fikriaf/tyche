@@ -11,7 +11,7 @@ Object.assign(globalThis, {
   },
 });
 const { balanceOverTime, currencyAt, from, perAddress, number, trace } = await import("../src/money.ts");
-const { username } = await import("../src/settings.ts");
+const { username, website } = await import("../src/settings.ts");
 const { agentNews, answer, LOST, TOPICS } = await import("../src/news.ts");
 
 const USDC = 10_000_000n;
@@ -48,6 +48,13 @@ test("the region decides the currency, and a dollar region needs none", () => {
   assert.equal(currencyAt("en-US", "America/New_York"), "");
 });
 
+test("a website becomes a link to the web, and nothing else does", () => {
+  assert.equal(website(" example.com/me "), "https://example.com/me");
+  assert.equal(website("http://example.com"), "http://example.com/");
+  assert.equal(website(""), "");
+  for (const bad of ["javascript:alert(1)", "data:text/html,x", "localhost", "two words", "https://a@example.com", "example.com:80:80"])
+    assert.throws(() => website(bad), /Enter an address/, bad);
+});
 test("a username can be typed or pasted, but never a different link", () => {
   assert.equal(username("github", " https://github.com/octocat/ "), "octocat");
   assert.equal(username("x", "@stellarorg"), "stellarorg");

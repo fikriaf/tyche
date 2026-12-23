@@ -294,9 +294,9 @@ export const guide: Record<string, Page> = {
       ) },
       { id: "data", title: "What does Tyche know about me?", body: (
         <P>
-          The name you sign in with and a scrambled form of your password are on the server. Your profile's name, photo,
-          links and settings stay in your browser. The treasury's address, payments and limits are on a
-          public network, where everyone can read them.
+          The name you sign in with and a scrambled form of your password are on the server. Your profile's name, line about you,
+          photo, links and settings stay in your browser. The treasury's address, payments and limits are on a public
+          network, where everyone can read them.
         </P>
       ) },
       { id: "email", title: "Can I get an email when something happens?", body: (

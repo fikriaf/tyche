@@ -19,7 +19,7 @@ Teams that hold USDC on Stellar for the long term but pay for things on Base. Th
 
 ## Status
 
-Everything works on a local network that runs Circle's own contracts. On Stellar testnet the treasury runs too, but it holds no USDC yet, so **no transfer has gone through Circle's live bridge.**
+Everything works on a local network that runs Circle's own contracts. On testnet, the treasury has sent USDC to Base through Circle's live bridge. **One part has not run there: the agent acting by itself.** Circle's fee API could not be reached from our network, so the [test script](scripts/e2e-testnet.ts) sent the transfer with the agent's key.
 
 | Feature | State | How to verify |
 |---|---|---|
@@ -30,7 +30,7 @@ Everything works on a local network that runs Circle's own contracts. On Stellar
 | Automatic freeze: when a transfer lands that the agent did not make, the agent freezes the treasury | Working on the local network: about 2 to 6 seconds after a theft with the agent's real key. The freeze itself also ran on testnet | `npm run check` |
 | Dashboard with owner controls and attack buttons | Working on the local network | [How to run](#how-to-run) |
 | Bridge on the local network | Working. Circle's own contracts burn the USDC on a local Stellar network and mint it on a private copy of Base Sepolia. One part is ours: Circle's attesters sign with keys only Circle has, so [our own keys](backend/src/local.ts) sign there. The USDC is test money | [Run the whole product](#test) |
-| Bridge through Circle on testnet | Partial: the contract passes a test against a copy of Circle's real testnet code and state. The live route is written, but it has not sent anything yet, for lack of test USDC | [Test against Circle's code](#test) |
+| Bridge through Circle on testnet | Working for the contract: 10 USDC burned on Stellar, 9.9 minted on Base Sepolia 5 seconds later. Circle kept 0.1 as its fee. Not run: the agent's own loop, see above | [Transactions](#on-stellar) |
 | AI model picks the amount | Working: on 2026-12-23 `deepseek/deepseek-v4.1-flash-1214` made 6 of 6 decisions through OpenRouter, in 3 to 14 seconds each. When the model fails, a fixed rule decides. The contract's limits hold either way | Needs an `OPENROUTER_API_KEY` |
 | Bringing money back from Base | Not built. The owner records returns by hand | |
 | LayerZero, Axelar, mainnet | Not built | |
@@ -50,6 +50,8 @@ On testnet since 2026-12-23. Every action is signed with ML-DSA-65, and the cont
 | Owner unfreezes the treasury | [`659862198eab1fa8f243b0c35b3eda9be931c44e8a90d2bbc69ec12004ceede5`](https://stellar.expert/explorer/testnet/tx/659862198eab1fa8f243b0c35b3eda9be931c44e8a90d2bbc69ec12004ceede5) |
 | Agent's key freezes the treasury | [`74b30b1f06b7745fd087a807b84136d5ef0598c24dbaa347a84d6996ddb45b41`](https://stellar.expert/explorer/testnet/tx/74b30b1f06b7745fd087a807b84136d5ef0598c24dbaa347a84d6996ddb45b41) |
 | Owner unfreezes it again | [`aaba93c91ac974a18c566c80bcda8d8bc855fd6e87a42edf334a56429b854b83`](https://stellar.expert/explorer/testnet/tx/aaba93c91ac974a18c566c80bcda8d8bc855fd6e87a42edf334a56429b854b83) |
+| Agent's key sends 10 USDC to Base | [`f0331e23deb25f9b8ec3449c24b9998526df598701f767dec6aa9149e92ee7ad`](https://stellar.expert/explorer/testnet/tx/f0331e23deb25f9b8ec3449c24b9998526df598701f767dec6aa9149e92ee7ad) |
+| It arrives on Base Sepolia | [`0x9374dca88ffbdc67525f678307c7d9d650002fe62098630d89ddea6bfff76cde`](https://sepolia.basescan.org/tx/0x9374dca88ffbdc67525f678307c7d9d650002fe62098630d89ddea6bfff76cde) |
 
 Treasury code there and here (SHA-256 of the wasm): `7b9031b04061364159cc3fcc3924c9dd83e4f1178cf6a0599dc98a3c5583b6b8`
 

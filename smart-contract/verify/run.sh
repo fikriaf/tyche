@@ -20,7 +20,14 @@ mkdir -p target
 grep -E 'agree on|calls agree|test result' target/conformance.log
 
 echo "== Lean: any sequence of calls"
-(cd lean && lake build && lake env lean Axioms.lean && .lake/build/bin/replay ../target/trace.txt)
+(cd lean && lake build && lake env lean Axioms.lean >../target/axioms.log && cat ../target/axioms.log &&
+  .lake/build/bin/replay ../target/trace.txt)
+# Lean only warns about a proof that was left open.
+if grep sorryAx target/axioms.log; then exit 1; fi
 
 echo "== Kani: every input, on the contract's own source"
-cargo kani -p model -p source -j "${JOBS:-3}" --output-format terse
+cargo kani -p model -p source -j "${JOBS:-3}" --output-format terse >target/kani.log 2>&1 ||
+  { cat target/kani.log; exit 1; }
+cat target/kani.log
+# A proof about cases that can't happen says nothing, and Kani lets it pass.
+awk '/cover properties satisfied/ && ++all { sub(/.*\*\* /, ""); if ($1 != $3) { print "not reached: " $0; bad = 1 } } END { exit bad || !all }' target/kani.log

@@ -402,17 +402,23 @@ pub mod xdr {
 
 pub mod token {
     use super::*;
+    // Positions in the contract's `DataKey`. Only what is asked of these two is modelled.
+    const USDC: usize = 2;
+    const MESSENGER: usize = 3;
+    fn stored(slot: usize) -> u128 {
+        host().slots[slot].unwrap()[0]
+    }
     pub struct TokenClient(Address);
     impl TokenClient {
         pub fn new(_env: &Env, at: &Address) -> Self {
             TokenClient(*at)
         }
         pub fn balance(&self, of: &Address) -> i128 {
-            assert!(of.0 == host().me);
+            assert!(of.0 == host().me && self.0 .0 == stored(USDC));
             host().balance
         }
-        pub fn allowance(&self, from: &Address, _spender: &Address) -> i128 {
-            assert!(from.0 == host().me);
+        pub fn allowance(&self, from: &Address, spender: &Address) -> i128 {
+            assert!(from.0 == host().me && self.0 .0 == stored(USDC) && spender.0 == stored(MESSENGER));
             host().allowance
         }
         pub fn transfer(&self, from: &Address, to: &Address, amount: &i128) {

@@ -93,6 +93,9 @@ M = {
         "model": ("if in_use {", "if false {"),
         "source": ("if token.allowance(&me, &messenger) != 0 {", "if false {"),
     },
+    "the wrong allowance is looked at": {
+        "source": ("token.allowance(&me, &messenger)", "token.allowance(&me, &usdc)"),
+    },
     "anyone can withdraw everything": {
         "source": ("to: Address) -> Result<(), Error> {\n        authorize(&env);", "to: Address) -> Result<(), Error> {"),
     },
@@ -160,6 +163,7 @@ for name, by in M.items():
         out = r.stdout + r.stderr
         assert "Complete - " in out, out[-3000:]
         why = rejections(out)
+        assert why or "VERIFICATION:- FAILED" not in out, "can't read this output: is this Kani 0.69?"
     # A timeout alone is not a rejection, and not a proof either.
     killed = bool(why)
     if not killed and r.returncode:

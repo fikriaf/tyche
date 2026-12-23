@@ -211,8 +211,8 @@ mod proofs {
         let (t, op) = any_bridge();
         let mut after = before;
         kani::assume(model::step(&mut after, now, op) == Outcome::Overflow);
+        kani::cover!(true, "an overflow can happen");
         let _ = Treasury::bridge(Env, t, any_signature());
-        kani::cover!(true, "bridge returned after an overflow");
         unsafe { core::ptr::null::<u8>().read_volatile() };
     }
 

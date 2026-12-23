@@ -19,7 +19,7 @@ import { ArrowDownToLine, ArrowUpFromLine, ReceiptText } from "lucide-react";
 import { usd } from "../../backend/src/treasury.ts";
 import { About, AddUsdc, Address, AmountInput, Local, Setting, useAct, useTreasury } from "./parts.tsx";
 import {
-  createTreasury, exact, hasPassword, plain, recordSpent, setApproved, setFrozen, setLimits, toUnits, units,
+  createTreasury, exact, needsPassword, plain, recordSpent, setApproved, setFrozen, setLimits, toUnits, units,
   withdrawal, type State,
 } from "./treasury.ts";
 import { Unlock } from "./password.tsx";
@@ -55,7 +55,7 @@ export function Setup({ state, refresh }: { state: State; refresh: () => Promise
   return (
     <div className="setup">
       <VStack gap={5} hAlign="start">
-        {hasPassword() && <Unlock refresh={refresh} />}
+        {needsPassword() && <Unlock refresh={refresh} />}
         <Heading level={1} type="display-3" id="title" tabIndex={-1}>Create your treasury</Heading>
         <Text as="p" display="block">
           A vault on Stellar that holds your USDC. Only your owner key can withdraw. An agent keeps your wallet on Base
@@ -88,7 +88,7 @@ const TABS = {
 } as const;
 
 export function Funds({ tab }: { tab: string }) {
-  const here = tab in TABS ? (tab as keyof typeof TABS) : "add";
+  const here = Object.hasOwn(TABS, tab) ? (tab as keyof typeof TABS) : "add";
   const Body = TABS[here][2];
   return (
     <VStack gap={6}>
@@ -177,11 +177,13 @@ function Withdraw() {
     let [sum, problem] = read(amount);
     if (sum > holds) problem = `The treasury holds only ${exact(holds)}.`;
     const place = to.trim();
-    let send: (() => Promise<unknown>) | undefined;
+    let send: (() => Promise<unknown>) | undefined, misplaced: string | undefined;
     try {
       send = withdrawal(state, place, sum);
-    } catch {}
-    setWrong({ amount: problem, to: send ? undefined : "This is not a Stellar address. Check it for missing or wrong characters." });
+    } catch (error) {
+      misplaced = (error as Error).message;
+    }
+    setWrong({ amount: problem, to: misplaced });
     if (send && !problem) setOrder({ sum, to: place, send });
   }
   async function confirm() {
@@ -192,6 +194,10 @@ function Withdraw() {
       setTo("");
     }
   }
+  const change = (value: string) => {
+    setAmount(value);
+    setWrong({ to: wrong.to });
+  };
   /** A share of the balance in whole cents. */
   const share = (percent: bigint) => plain(((holds * percent) / 100n / 100_000n) * 100_000n);
   return (
@@ -207,15 +213,15 @@ function Withdraw() {
               label="Amount, in USDC"
               size="lg"
               value={amount}
-              onChange={setAmount}
+              onChange={change}
               isDisabled={!canAct}
               status={invalid(wrong.amount)}
             />
             {canAct && holds > 0n && (
               <HStack gap={2} wrap="wrap">
-                <Button label="25%" size="sm" onClick={() => setAmount(share(25n))} />
-                <Button label="50%" size="sm" onClick={() => setAmount(share(50n))} />
-                <Button label="Full balance" size="sm" onClick={() => setAmount(plain(holds))} />
+                <Button label="25%" size="sm" onClick={() => change(share(25n))} />
+                <Button label="50%" size="sm" onClick={() => change(share(50n))} />
+                <Button label="Full balance" size="sm" onClick={() => change(plain(holds))} />
               </HStack>
             )}
           </VStack>
@@ -241,7 +247,10 @@ function Withdraw() {
             description="56 characters, starting with G or C."
             size="lg"
             value={to}
-            onChange={setTo}
+            onChange={(value) => {
+              setTo(value);
+              setWrong({ amount: wrong.amount });
+            }}
             isDisabled={!canAct}
             status={invalid(wrong.to)}
             autoComplete="off"
@@ -323,14 +332,20 @@ function Spending() {
               description={exposure ? undefined : "Nothing is counted as outside, so there is nothing to record."}
               size="lg"
               value={amount}
-              onChange={setAmount}
+              onChange={(value) => {
+                setAmount(value);
+                setWrong(undefined);
+              }}
               isDisabled={!canAct || !exposure}
               status={invalid(wrong)}
             />
             {canAct && gone > 0n && (
               <HStack gap={3} align="center" wrap="wrap">
                 <Text>It looks like {exact(gone)} has left your Base wallet.</Text>
-                <Button label="Use this amount" size="sm" onClick={() => setAmount(plain(gone))} />
+                <Button label="Use this amount" size="sm" onClick={() => {
+                  setAmount(plain(gone));
+                  setWrong(undefined);
+                }} />
               </HStack>
             )}
           </VStack>
@@ -400,7 +415,10 @@ export function Rules() {
               label={label}
               description={hint}
               value={value(name)}
-              onChange={(typed) => setDraft({ ...draft, [name]: typed })}
+              onChange={(typed) => {
+                setDraft({ ...draft, [name]: typed });
+                setWrong({ ...wrong, [name]: undefined });
+              }}
               isDisabled={!canAct}
               status={invalid(wrong[name])}
             />

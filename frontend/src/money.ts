@@ -32,7 +32,7 @@ function shared<T>(path: string, every: number) {
       watchers.forEach((changed) => changed());
     } catch {} // The page already says when the server is gone. The last answer stays.
     clearTimeout(timer);
-    if (watchers.size) timer = window.setTimeout(ask, every);
+    if (watchers.size) timer = window.setTimeout(ask, value == null ? 10_000 : every);
   }
   const watch = (changed: () => void) => {
     watchers.add(changed);
@@ -111,7 +111,7 @@ const REGIONS: Record<string, string> = {
 };
 /** Many people in Indonesia use an English browser, so the clock is asked first. */
 export const currencyAt = (language: string, timeZone: string) =>
-  /^Asia\/(Jakarta|Pontianak|Makassar|Jayapura)$/.test(timeZone) ? "IDR" : REGIONS[new Intl.Locale(language).region ?? ""] ?? "";
+  /^Asia\/(Jakarta|Pontianak|Makassar|Jayapura)$/.test(timeZone) ? "IDR" : REGIONS[language.match(/[-_]([A-Z]{2})\b/)?.[1] ?? ""] ?? "";
 const here = () => currencyAt(navigator.language, Intl.DateTimeFormat().resolvedOptions().timeZone);
 
 export const currencyName = (code: string) => new Intl.DisplayNames("en", { type: "currency" }).of(code) ?? code;
@@ -119,6 +119,9 @@ export const inCurrency = (dollars: number, code: string, rate: number) =>
   new Intl.NumberFormat("en", {
     style: "currency", currency: code, currencyDisplay: "narrowSymbol", maximumFractionDigits: rate > 50 ? 0 : 2, minimumFractionDigits: rate > 50 ? 0 : 2,
   }).format(dollars * rate);
+
+/** A typed number. Commas only between thousands: in many countries "1,5" is one and a half, not 15. */
+export const number = (text: string) => (/^(\d+|\d{1,3}(,\d{3})+)(\.\d*)?$/.test(text.trim()) ? Number(text.replaceAll(",", "")) : null);
 
 /** The currency to show beside USDC, if there is one and its rate is known. */
 export function useCurrency() {

@@ -17,7 +17,7 @@ import { ArrowDownLeft, ArrowUpRight, Landmark, ReceiptText, UsersRound, Wallet 
 import { perAddress, useMoney, type Movement, type Side } from "./money.ts";
 import { When, Tx } from "./overview.tsx";
 import { About, useTreasury, useWidth } from "./parts.tsx";
-import { exact, onItsWay, units, type Live } from "./treasury.ts";
+import { amount, exact, onItsWay, units, type Live } from "./treasury.ts";
 
 type Place = "in" | "treasury" | "base" | "spent" | "out";
 type Spot = Node<{ place: Place; title: string; value: string; note?: string; isWide: boolean; onPick?: () => void; isPicked?: boolean }, "spot">;
@@ -78,26 +78,26 @@ function drawing(state: Live, list: Movement[], gone: bigint, width: number, fil
       return {
         id: `${place}${i}`,
         title: one.other ? short(one.other) : "Created",
-        value: exact(one.sum),
+        value: amount(one.sum),
         note: times(one.count, place === "in" ? "deposit" : "withdrawal"),
         ...(one.other && { onPick: () => pick(isPicked ? "all" : only), isPicked }),
       };
     };
     return [
       ...top.map(side),
-      ...(rest ? [{ id: `${place}rest`, title: "Others", value: exact(rest.sum), note: `${rest.addresses} more addresses` }] : []),
+      ...(rest ? [{ id: `${place}rest`, title: "Others", value: amount(rest.sum), note: `${rest.addresses} more addresses` }] : []),
     ];
   };
   const left = sides("in", incoming), right = sides("out", outgoing);
-  if (!left.length) left.push({ id: "in0", title: "Deposits", value: exact(0n), note: "Nothing yet" });
+  if (!left.length) left.push({ id: "in0", title: "Deposits", value: amount(0n), note: "Nothing yet" });
 
-  const treasury = { title: "Your treasury", value: exact(units(state.balance)), note: "On Stellar" };
+  const treasury = { title: "Your treasury", value: amount(units(state.balance)), note: "On Stellar" };
   const base = {
     title: "Your Base wallet",
-    value: state.remote === null ? "Unknown" : exact(units(state.remote)),
-    note: coming ? `${exact(coming)} on its way` : sent ? `${exact(sent)} refilled` : "No refills yet",
+    value: state.remote === null ? "Unknown" : amount(units(state.remote)),
+    note: coming ? `${amount(coming)} on its way` : sent ? `${amount(sent)} refilled` : "No refills yet",
   };
-  const used = { title: "Spent on Base", value: exact(spent), note: gone ? "Not all recorded yet" : "Recorded by you" };
+  const used = { title: "Spent on Base", value: amount(spent), note: gone ? "Not all recorded yet" : "Recorded by you" };
 
   let height: number;
   if (isWide) {
@@ -144,7 +144,7 @@ export default function Flow() {
     <VStack gap={6}>
       <section className="group">
         <VStack gap={1}>
-          <Heading level={2}>Where your money goes</Heading>
+          <Heading level={2}>Where your money goes, in USDC</Heading>
           <About>
             {money ? `Read from the Stellar network, since ${new Date(money.since).toLocaleDateString("en", { day: "numeric", month: "long" })}. ` : "Reading the Stellar network. "}
             {list.some((m) => m.other) && "Choose an address to see only its payments."}

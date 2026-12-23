@@ -135,7 +135,7 @@ const Backup = () => (
     </About>
   }>
     <Badge variant="success" label="The key is in this browser" />
-    <Button label="Download key backup" onClick={downloadBackup} />
+    <Button label="Download key backup" onClick={() => downloadBackup()} />
   </Setting>
 );
 

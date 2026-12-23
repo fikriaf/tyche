@@ -27,7 +27,8 @@ import {
 import { describe, readCall } from "../../backend/src/treasury.ts";
 import { useAlerts } from "./alerts.ts";
 import { Chat } from "./chat.tsx";
-import { alarm, blockedBy } from "./news.ts";
+import { Crash } from "./crash.tsx";
+import { alarm, blockedBy, isRetrying } from "./news.ts";
 import { SettingsPage } from "./options.tsx";
 import { Overview } from "./overview.tsx";
 import { Funds, Rules, Setup } from "./pages.tsx";
@@ -58,7 +59,7 @@ const readRoute = () => {
   // Anything else is a link inside the page, such as the skip link.
   if (!name) route = "overview";
   else if (name === "key") route = "profile"; // its address before the profile page
-  else if (name in PAGES) route = location.hash.slice(1);
+  else if (Object.hasOwn(PAGES, name)) route = location.hash.slice(1);
   return route;
 };
 const onRoute = (changed: () => void) => {
@@ -71,7 +72,8 @@ function useServer() {
   const [state, setState] = useState<State>();
   const [failure, setFailure] = useState("");
   const asked = useRef(0), shown = useRef(0);
-  const refresh = useCallback(async () => {
+  const [, redraw] = useState(0);
+  const look = useCallback(async () => {
     const turn = ++asked.current;
     try {
       const next = await api<State>("state");
@@ -83,17 +85,22 @@ function useServer() {
       setFailure((error as Error).message);
     }
   }, []);
+  /** After an action. The key may have changed even when the server does not answer. */
+  const refresh = useCallback(() => {
+    redraw((count) => count + 1);
+    return look();
+  }, [look]);
   useEffect(() => {
     let timer = 0, open = true;
     (async function poll() {
-      await refresh();
+      await look();
       if (open) timer = window.setTimeout(poll, 2_000);
     })();
     return () => {
       open = false;
       clearTimeout(timer);
     };
-  }, [refresh]);
+  }, [look]);
   return { state, failure, refresh };
 }
 
@@ -107,6 +114,7 @@ function App() {
   useAutoLock(refresh);
   const title = live ? PAGES[name].title : "Dashboard";
   useEffect(() => void (document.title = `${title} | Tyche Treasury`), [title]);
+  const [isMenuOpen, setMenuOpen] = useState(false); // on a phone
   const first = useRef(true);
   useEffect(() => {
     if (first.current) return void (first.current = false);
@@ -130,9 +138,10 @@ function App() {
     );
   return (
     <Treasury value={{ state, mine: holdsKey(state), canAct: !isLocked(state), locked: isLocked(state), gone, refresh }}>
-      <AppShell height="auto" contentPadding={0} sideNav={<Menu here={name} />}>
+      <AppShell height="auto" contentPadding={0} mobileNav={{ isOpen: isMenuOpen, onOpenChange: setMenuOpen }} sideNav={<Menu here={name} onLeave={() => setMenuOpen(false)} />}>
         <div className="page">
           <Header title={title} offline={banner} />
+          <Crash key={name}>
           {name === "flow" ? <Suspense fallback={<Loading />}><Flow /></Suspense>
             : name === "funds" ? <Funds tab={tab} />
             : name === "rules" ? <Rules />
@@ -140,6 +149,7 @@ function App() {
             : name === "settings" ? <SettingsPage />
             : name === "profile" ? <Profile />
             : <Overview />}
+          </Crash>
         </div>
         <Chat />
       </AppShell>
@@ -149,7 +159,7 @@ function App() {
 
 const Logo = () => <img src="/icon.svg" alt="" width="32" height="32" />;
 
-function Menu({ here }: { here: Name }) {
+function Menu({ here, onLeave }: { here: Name; onLeave: () => void }) {
   const { state, mine, locked } = useTreasury();
   const { name } = useSettings();
   const role = mine ? "Owner" : locked ? "Owner, locked" : "Viewer";
@@ -158,7 +168,7 @@ function Menu({ here }: { here: Name }) {
       header={<SideNavHeading heading="Tyche" headingHref="/" icon={<Logo />} />}
       footer={
         <section className="account" aria-label="You and your treasury">
-          <a className="you" href="#profile" aria-current={here === "profile" ? "page" : undefined}>
+          <a className="you" href="#profile" onClick={onLeave} aria-current={here === "profile" ? "page" : undefined}>
             <Face size={36} />
             <span>
               <Text weight="semibold" display="block" maxLines={1}>{name || "Your profile"}</Text>
@@ -210,6 +220,7 @@ function Header({ title, offline }: { title: string; offline: ReactNode }) {
     : !state.approved ? (["Needs approval", "warning"] as const)
     : !units(state.balance) ? (["Needs USDC", "warning"] as const)
     : blockedBy(state) ? (["Refills stopped", "warning"] as const)
+    : isRetrying(state) ? (["Trying again", "warning"] as const)
     : (["Active", "success"] as const);
   return (
     <VStack gap={3} className="header">
@@ -276,7 +287,7 @@ addEventListener("storage", ({ key }) => (key === SEED || key === LOCK || key ==
 createRoot(document.getElementById("root")!).render(
   <Theme theme={tycheTheme} mode="dark">
     <LayerProvider toast={{ inset: { bottom: 88 } }}>
-      <App />
+      <Crash><App /></Crash>
     </LayerProvider>
   </Theme>,
 );

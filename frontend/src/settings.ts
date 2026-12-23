@@ -17,19 +17,31 @@ const DEFAULTS = {
 export type Settings = typeof DEFAULTS;
 
 const KEY = "settings";
-let settings = DEFAULTS;
-try {
-  const saved = JSON.parse(localStorage.getItem(KEY) ?? "{}");
-  settings = { ...DEFAULTS, ...saved, alertOn: { ...DEFAULTS.alertOn, ...saved.alertOn } };
-} catch {} // Not readable: start again from the defaults.
+function read(): Settings {
+  try {
+    const saved = JSON.parse(localStorage.getItem(KEY) ?? "{}");
+    return { ...DEFAULTS, ...saved, alertOn: { ...DEFAULTS.alertOn, ...saved.alertOn } };
+  } catch {
+    return DEFAULTS;
+  }
+}
+let settings = read();
 
 const watchers = new Set<() => void>();
 export function change(part: Partial<Settings>) {
   const next = { ...settings, ...part };
-  localStorage.setItem(KEY, JSON.stringify(next));
+  try {
+    localStorage.setItem(KEY, JSON.stringify(next));
+  } catch {} // Blocked: it lasts until the page is closed.
   settings = next;
   watchers.forEach((changed) => changed());
 }
+// Another tab saved something. Without this, the next change here would undo it.
+globalThis.addEventListener?.("storage", ({ key }) => {
+  if (key !== KEY && key !== null) return;
+  settings = read();
+  watchers.forEach((changed) => changed());
+});
 const watch = (changed: () => void) => {
   watchers.add(changed);
   return () => void watchers.delete(changed);

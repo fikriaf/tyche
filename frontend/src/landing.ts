@@ -91,7 +91,10 @@ if (machine) {
   // Names stand under their parts while the machine is open.
   const list = document.getElementById("parts")!;
   const labels = [...list.querySelectorAll<HTMLElement>("[data-part]")];
-  const fit = () => document.documentElement.classList.toggle("placed", !narrow.matches);
+  const fit = () => {
+    document.documentElement.classList.toggle("placed", !narrow.matches);
+    if (narrow.matches) for (const label of labels) label.style.transform = "";
+  };
   narrow.addEventListener("change", fit);
   fit();
   machine.onFrame((where) => {

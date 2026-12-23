@@ -6,7 +6,7 @@ import { Selector } from "@astryxdesign/core/Selector";
 import { Switch, type SwitchProps } from "@astryxdesign/core/Switch";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
-import { turnOnAlerts } from "./alerts.ts";
+import { mayAlert, turnOnAlerts } from "./alerts.ts";
 import { ConvertButton, currencies, RateNote } from "./convert.tsx";
 import { useCurrency, useRates } from "./money.ts";
 import { About, Address, CopyButton, explorer, Group, networkName, Row, useAct, useTreasury } from "./parts.tsx";
@@ -33,7 +33,8 @@ export function SettingsPage() {
 function Notifications() {
   const { refresh } = useTreasury();
   const { busy, act, trouble } = useAct(refresh);
-  const { alerts, alertOn } = useSettings();
+  const { alerts: wanted, alertOn } = useSettings();
+  const alerts = wanted && mayAlert();
   const one = (kind: keyof typeof alertOn, label: string, description: string) => (
     <Choice
       label={label}
@@ -99,7 +100,7 @@ function Currency() {
   const { code } = useCurrency();
   return (
     <Group title="Currency" about={<About>Shows what your USDC is worth in the money you use every day.</About>}>
-      {rates ? (
+      {rates === undefined ? <Row label="Getting exchange rates" /> : rates ? (
         <>
           <div className="row">
             <Selector

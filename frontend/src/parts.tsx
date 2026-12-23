@@ -139,10 +139,14 @@ export const explorer = ({ treasury }: Live) => `https://stellar.expert/explorer
 /** Copies an address. In the menu it is only an icon. */
 export function CopyButton({ value, isIcon, what = "address" }: { value: string; isIcon?: boolean; what?: string }) {
   const toast = useToast();
-  const copy = () => navigator.clipboard.writeText(value).then(
-    () => toast({ body: "Address copied." }),
-    () => toast({ type: "error", body: "The browser did not allow copying. Select the address in Settings instead." }),
-  );
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(value); // missing on a plain http address
+      toast({ body: "Address copied." });
+    } catch {
+      toast({ type: "error", body: "The browser did not allow copying. Select the address in Settings instead." });
+    }
+  }
   return isIcon
     ? <IconButton label={`Copy ${what}`} tooltip={`Copy ${what}`} icon={<Icon icon={Copy} />} variant="ghost" size="sm" onClick={copy} />
     : <Button label="Copy address" variant="primary" onClick={copy} />;

@@ -186,6 +186,7 @@ function Agent() {
             <Text>{ai ?? "A fixed rule"}, inside your limits</Text>
           </MetadataListItem>
         </MetadataList>
+        {blocked?.startsWith("a key") && <Button label="Change the agent's key" href="#access" />}
         {blocked?.includes("limit") && (blocked !== OUTSIDE
           ? <Button label="Change limits" href="#rules" />
           : !gone && <Button label="Record spent money" href="#funds/record" />)}

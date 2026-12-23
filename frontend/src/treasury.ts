@@ -54,7 +54,12 @@ function openSeed(hex: string) {
 /** Keeps the key without a password, in place of whatever was here. */
 function useSeed(hex: string) {
   openSeed(hex);
-  localStorage.setItem(SEED, hex);
+  try {
+    localStorage.setItem(SEED, hex);
+  } catch {
+    forget(); // A key that is gone after a reload must not own a treasury.
+    throw new Error("This browser blocks saved data for this site, so it can't keep your key. Allow it, or use the signer app.");
+  }
   localStorage.removeItem(LOCK);
 }
 function forget() {
@@ -69,8 +74,16 @@ export const holdsKey = (state: Live) => owner !== null && ownerHash === state.s
 
 export const LOCK = "owner-locked";
 type Lock = { salt: string; iv: string; data: string; owner: string };
-const readLock = (): Lock | null => JSON.parse(localStorage.getItem(LOCK) ?? "null");
-export const hasPassword = () => localStorage.getItem(LOCK) !== null;
+function readLock(): Lock | null {
+  try {
+    return JSON.parse(localStorage.getItem(LOCK) ?? "null");
+  } catch {
+    return null; // Damaged, so no password opens it. The backup file still brings the key back.
+  }
+}
+export const hasPassword = () => readLock() !== null;
+/** A key with a password is here and nobody has opened it yet. */
+export const needsPassword = () => !owner && hasPassword();
 /** The key is here but still needs the password. */
 export const isLocked = (state: Live) => !owner && readLock()?.owner === state.status.owner;
 
@@ -96,7 +109,8 @@ export async function setPassword(password: string) {
   const seed = ownerSeed;
   if (!seed) throw new Error("This browser does not hold the owner key.");
   const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
-  const data = await crypto.subtle?.encrypt({ name: "AES-GCM", iv }, await cipher(password, salt), new TextEncoder().encode(seed));
+  const key = await cipher(password, salt); // says so when this address allows no encryption
+  const data = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(seed));
   localStorage.setItem(LOCK, JSON.stringify({ salt: toHex(salt), iv: toHex(iv), data: toHex(new Uint8Array(data)), owner: ownerHash }));
   // The open copy goes only after the locked one has proved that it opens.
   if ((await decrypt(password)) !== seed) throw new Error("The password was not saved. Try again.");
@@ -106,17 +120,20 @@ export const unlock = async (password: string) => openSeed(await decrypt(passwor
 export const lock = forget;
 export const removePassword = async (password: string) => useSeed(await decrypt(password));
 
-const stored = localStorage.getItem(SEED);
-if (stored) openSeed(stored);
+try {
+  const stored = localStorage.getItem(SEED);
+  if (stored) openSeed(stored);
+} catch {} // Blocked or damaged. The page works without a key, and the backup file brings it back.
 
-export function downloadBackup() {
+export function downloadBackup(name = "treasury-owner-key.json") {
   const seed = ownerSeed;
   if (!seed) return;
   const link = document.createElement("a");
   link.href = URL.createObjectURL(new Blob([JSON.stringify({ ownerSeed: seed })], { type: "application/json" }));
-  link.download = "treasury-owner-key.json";
+  link.download = name;
   link.click();
-  URL.revokeObjectURL(link.href);
+  // Some browsers start the download a moment later, and this file may be the only copy.
+  setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
 }
 
 /** The key in a backup file, if it is the one that controls this treasury. */
@@ -131,8 +148,14 @@ async function readBackup(file: File, state: Live) {
   if (hash !== state.status.owner) throw new Error("This key belongs to another treasury. Nothing changed.");
   return seed;
 }
-/** Loading another key would overwrite the one that is here, maybe the only copy. */
-export const restoreBackup = async (file: File, state: Live) => useSeed(await readBackup(file, state));
+/** The key of another treasury may be here, maybe the only copy. It is saved to a file before this one takes its place. */
+export async function restoreBackup(file: File, state: Live) {
+  const seed = await readBackup(file, state);
+  if (needsPassword() && !isLocked(state))
+    throw new Error("This browser holds the locked key of another treasury, and this one would erase it. Use another browser, or clear this site's data first.");
+  if (owner && !holdsKey(state)) downloadBackup(`other-treasury-owner-key-${ownerHash.slice(0, 8)}.json`);
+  useSeed(seed);
+}
 /** Forgets the key, but only after the file shows that it can come back. */
 export async function removeKey(file: File, state: Live) {
   await readBackup(file, state);
@@ -144,12 +167,16 @@ export async function removeKey(file: File, state: Live) {
 // ---------- server ----------
 
 export async function api<T = unknown>(path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`/api/${path}`, body === undefined ? {} : {
+  const res = await fetch(`/api/${path}`, body === undefined ? { signal: AbortSignal.timeout(30_000) } : {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
+  }).catch(() => {
+    throw new Error("The server did not answer.");
   });
-  const data = await res.json();
+  const data = await res.json().catch(() => {
+    throw Object.assign(new Error("The server sent an answer this page can't read."), { status: res.status });
+  });
   if (!res.ok) throw Object.assign(new Error(REASONS[data.error] ?? data.error), { status: res.status });
   return data;
 }
@@ -172,7 +199,7 @@ const REASONS: Record<string, string> = {
 
 export async function createTreasury() {
   try {
-    if (!owner && hasPassword()) throw new Error("This browser holds a key with a password. Unlock it first.");
+    if (needsPassword()) throw new Error("This browser holds a key with a password. Unlock it first.");
     if (!owner) useSeed(toHex(crypto.getRandomValues(new Uint8Array(32))));
     downloadBackup();
     await api("setup", { owner: toHex(owner!.publicKey) });
@@ -242,8 +269,11 @@ export const isAddress = (value: string) => {
     return false;
   }
 };
-/** Throws when `to` is not a Stellar address. */
+/** Throws, in words for the person, when money can't or shouldn't go to `to`. */
 export const withdrawal = (state: Live, to: string, amount: bigint) => {
+  if (!/^[GC]/.test(to) || !isAddress(to)) throw new Error("This is not a Stellar address. Check it for missing or wrong characters.");
+  if (to === state.treasury) throw new Error("This is the treasury's own address. Enter the address of your wallet.");
+  if (to === state.status.usdc) throw new Error("This is the USDC contract. Money sent there is lost.");
   const call = calls.withdraw(state.treasury, state.status.usdc, to, amount);
   return () => send(state, call);
 };
@@ -254,7 +284,7 @@ export const withdrawal = (state: Live, to: string, amount: bigint) => {
 export const units = (value: string | null | undefined) => BigInt(value ?? 0);
 export function toUnits(value: string) {
   const input = value.trim();
-  if (!/^\d+(\.\d{1,6})?$/.test(input)) throw new Error("Enter an amount like 25 or 25.50.");
+  if (!/^\d+(\.\d{1,7})?$/.test(input)) throw new Error("Enter an amount like 25 or 25.50.");
   const [whole, part = ""] = input.split(".");
   return BigInt(whole + part.padEnd(7, "0"));
 }
@@ -263,5 +293,6 @@ export const plain = (value: bigint | string) => {
   return `${digits.slice(0, -7)}.${digits.slice(-7)}`.replace(/\.?0+$/, "");
 };
 /** Cents, unless that would hide part of the amount. */
-export const exact = (value: bigint) => (value % 100_000n ? `${plain(value)} USDC` : usd(value));
+export const exact = (value: bigint) =>
+  value % 100_000n ? `${plain(value).replace(/^\d+/, (whole) => BigInt(whole).toLocaleString("en-US"))} USDC` : usd(value);
 export const amount = (value: bigint) => usd(value).replace(" USDC", "");

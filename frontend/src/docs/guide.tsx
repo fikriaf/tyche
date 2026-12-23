@@ -1,5 +1,6 @@
 // The guide: for people who use Tyche, without a word of code.
 import { lazy, Suspense } from "react";
+import { Crash } from "../crash.tsx";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Skeleton } from "@astryxdesign/core/Skeleton";
 import { ArrowLeftRight, Landmark, ShieldCheck, Wallet } from "lucide-react";
@@ -103,7 +104,7 @@ export const guide: Record<string, Page> = {
       { id: "try", title: "Try your own numbers", body: (
         <>
           <P>This is the agent's real rule, with the limits above and a bridge fee of 0.20 USDC.</P>
-          <Suspense fallback={<Skeleton height={220} />}><Refill /></Suspense>
+          <Crash><Suspense fallback={<Skeleton height={220} />}><Refill /></Suspense></Crash>
         </>
       ) },
       { id: "record", title: "Why you record spending", body: (

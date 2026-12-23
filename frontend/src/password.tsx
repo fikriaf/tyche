@@ -1,5 +1,5 @@
 // The password that protects the owner key in this browser.
-import { useEffect, useState, type FormEvent } from "react";
+import { use, useEffect, useState, type FormEvent } from "react";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
@@ -10,7 +10,7 @@ import { Link } from "@astryxdesign/core/Link";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
-import { useAct } from "./parts.tsx";
+import { Treasury, useAct } from "./parts.tsx";
 import { downloadBackup, hasPassword, lock, removePassword, setPassword, unlock } from "./treasury.ts";
 
 const SHORTEST = 10;
@@ -19,22 +19,26 @@ const IDLE = 15 * 60_000;
 /** Forgets the open key when nobody has touched the page for a while. */
 export function useAutoLock(refresh: () => Promise<void>) {
   useEffect(() => {
-    let timer = 0;
-    const again = () => {
-      clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        if (!hasPassword()) return;
-        lock();
-        void refresh();
-      }, IDLE);
+    // Compares clock times, because timers stand still while the computer sleeps.
+    let touched = Date.now();
+    const check = () => {
+      if (Date.now() - touched < IDLE) return;
+      touched = Date.now();
+      if (!hasPassword()) return;
+      lock();
+      void refresh();
     };
-    again();
-    addEventListener("pointerdown", again);
-    addEventListener("keydown", again);
+    const touch = () => {
+      check(); // The first click after a long sleep must find the key locked.
+      touched = Date.now();
+    };
+    const timer = setInterval(check, 10_000);
+    addEventListener("pointerdown", touch, true);
+    addEventListener("keydown", touch, true);
     return () => {
-      clearTimeout(timer);
-      removeEventListener("pointerdown", again);
-      removeEventListener("keydown", again);
+      clearInterval(timer);
+      removeEventListener("pointerdown", touch, true);
+      removeEventListener("keydown", touch, true);
     };
   }, [refresh]);
 }
@@ -53,6 +57,7 @@ function PasswordDialog({ ask, onClose, refresh }: { ask: Ask; onClose: () => vo
   const [saved, setSaved] = useState(false);
   const [wrong, setWrong] = useState<{ password?: string; again?: string; saved?: string }>({});
   const [title, button, done] = WORDS[ask];
+  const hasTreasury = use(Treasury) !== null;
   const error = (message?: string) => (message ? { type: "error" as const, message } : undefined);
 
   async function submit(event: FormEvent) {
@@ -94,7 +99,7 @@ function PasswordDialog({ ask, onClose, refresh }: { ask: Ask; onClose: () => vo
                     <TextInput label="Password again" type="password" value={again} onChange={setAgain} autoComplete="new-password" status={error(wrong.again)} width="100%" />
                     <VStack gap={2} hAlign="start">
                       <Text as="p" display="block">Nobody can reset this password. If you forget it, only your backup file brings the key back.</Text>
-                      <Button label="Download key backup" size="sm" onClick={downloadBackup} />
+                      <Button label="Download key backup" size="sm" onClick={() => downloadBackup()} />
                       <CheckboxInput
                         label="I have the backup file in a safe place"
                         value={saved}
@@ -104,7 +109,11 @@ function PasswordDialog({ ask, onClose, refresh }: { ask: Ask; onClose: () => vo
                     </VStack>
                   </>
                 )}
-                {ask === "open" && <Text type="supporting">Forgot it? <Link href="#profile" hasUnderline onClick={onClose}>Use your backup file</Link></Text>}
+                {ask === "open" && (
+                  <Text type="supporting">Forgot it? {hasTreasury
+                    ? <Link href="#profile" hasUnderline onClick={onClose}>Use your backup file</Link>
+                    : "There is no treasury here yet, so you can clear this site's data in the browser and start with a new key. Only its backup file can bring the old one back."}</Text>
+                )}
                 {trouble}
               </VStack>
             </LayoutContent>

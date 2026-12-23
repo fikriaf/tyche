@@ -6,7 +6,8 @@ import { describe, keyFromSeed, keyHash, readCall, toHex } from "../../backend/s
 // treasury.ts opens the owner key it finds in the browser as it loads.
 const seed = "5a".repeat(32);
 Object.assign(globalThis, { localStorage: { getItem: (key: string) => (key === "owner-seed" ? seed : null) } });
-const { ASKED, recordSpent, spent } = await import("../src/treasury.ts");
+const { ASKED, exact, plain, recordSpent, spent, toUnits, withdrawal } = await import("../src/treasury.ts");
+const { blockedBy } = await import("../src/news.ts");
 type Live = Parameters<typeof recordSpent>[0];
 
 const USDC = 10_000_000;
@@ -61,4 +62,24 @@ test("without the owner key here, the signer app is asked and nothing is signed"
   const got = server([200, {}]);
   assert.equal(await recordSpent(live(0, "ab".repeat(32)), 40n * 10_000_000n), ASKED);
   assert.deepEqual(got.map(([path]) => path), ["/api/request"]);
+});
+
+test("every amount the page fills in can be sent, down to the last digit", () => {
+  for (const amount of [1n, 1_234_567_891n, 12_345_671_234_567n]) assert.equal(toUnits(plain(amount)), amount);
+  assert.equal(exact(12_345_671_234_567n), "1,234,567.1234567 USDC");
+});
+
+test("a withdrawal can't go to the treasury itself, the USDC contract or a broken address", () => {
+  const usdc = StrKey.encodeContract(new Uint8Array(32).fill(2));
+  const state = { ...live(0), status: { ...live(0).status, usdc } } as Live;
+  assert.throws(() => withdrawal(state, treasury, 1n), /own address/);
+  assert.throws(() => withdrawal(state, usdc, 1n), /lost/);
+  assert.throws(() => withdrawal(state, treasury.slice(0, -1), 1n), /not a Stellar address/);
+});
+
+test("an agent that can't send is not shown as working", () => {
+  const says = (thought: string) => blockedBy({ thought, approved: true, status: { frozen: false } } as Live);
+  assert.ok(says("The treasury does not accept this server's agent key. The owner can give it a new one"));
+  assert.ok(says("The bridge fee 1.20 USDC is over the limit"));
+  assert.equal(says("Base holds 65.00 USDC, above the 50.00 USDC floor"), undefined);
 });

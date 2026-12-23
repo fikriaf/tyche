@@ -7,9 +7,15 @@ export const friendly = (why: string) => why
   .replace("the exposure limit", OUTSIDE)
   .replace(/the ([\d.,]+ USDC) floor/, "$1");
 export const OUTSIDE = "the limit for money outside at once";
-/** What keeps the agent from a refill that Base needs, in the words of friendly(). */
+const OLD_KEY = "a key your treasury does not accept", FEE = "a high bridge fee";
+/** What keeps the agent from sending a refill, in the words of friendly(). */
 export const blockedBy = ({ thought, status, approved }: Live) =>
-  status.frozen || !approved ? undefined : friendly(thought).match(/^Base needs money but (.+) leaves only/)?.[1];
+  status.frozen || !approved ? undefined
+    : /^The treasury does not accept this server's agent key/.test(thought) ? OLD_KEY
+    : /^The bridge fee .+ is over the limit/.test(thought) ? FEE
+    : friendly(thought).match(/^Base needs money but (.+) leaves only/)?.[1];
+/** The last look failed, such as when a network did not answer. The agent looks again by itself. */
+export const isRetrying = ({ thought }: Pick<Live, "thought">) => thought.startsWith("Could not act");
 
 /** Someone else used the agent's key. The server's words, until the owner has unfrozen transfers. */
 export const alarm = ({ thought }: Pick<Live, "thought">) =>
@@ -34,11 +40,14 @@ export function agentNews(state: Live) {
       : stale ? "Checking the Base wallet."
       : blocked === "the treasury balance" ? "Your treasury is almost empty. Add USDC for the next refill."
       : blocked ? `Refills are stopped by ${blocked}.`
+      : isRetrying(state) ? "The last check failed. Trying again."
       : /above the .+ floor$/.test(thought) ? "Your Base wallet has enough for now."
       : friendly(thought),
     next: frozen ? "After you unfreeze transfers"
       : !approved ? "After you approve your Base wallet"
       : empty || blocked === "the treasury balance" ? "After you add USDC"
+      : blocked === OLD_KEY ? "After you change the agent's key"
+      : blocked === FEE ? "When the bridge fee drops"
       : blocked === "today's limit" ? "After midnight UTC, or when you raise the daily limit"
       : blocked === OUTSIDE ? "After you record spent money, or raise the limit"
       : blocked === "the per-transfer limit" ? "After you raise the limit per transfer"

@@ -6,7 +6,7 @@ import { Layout, LayoutContent } from "@astryxdesign/core/Layout";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
-import { currencyName, inCurrency, useCurrency, useRates, type Rates } from "./money.ts";
+import { currencyName, inCurrency, number, useCurrency, useRates, type Rates } from "./money.ts";
 import { AmountInput } from "./parts.tsx";
 import { plain } from "./treasury.ts";
 
@@ -21,8 +21,6 @@ export const RateNote = ({ rates, code }: { rates: Rates; code: string }) => (
   </Text>
 );
 
-/** A typed number, with or without commas. */
-const number = (text: string) => (/^\d[\d,]*(\.\d*)?$/.test(text.trim()) ? Number(text.replaceAll(",", "")) : null);
 const short = (value: number, digits: number) => value.toLocaleString("en-US", { maximumFractionDigits: digits });
 
 export function ConvertButton({ value }: { value: bigint }) {
@@ -50,14 +48,16 @@ function Converter({ rates, start }: { rates: Rates; start: string }) {
   const [typed, setTyped] = useState({ text: start === "0" ? "100" : start, isUsdc: true });
   const rate = rates.rates[code], value = number(typed.text);
   const other = value === null ? "" : typed.isUsdc ? short(value * rate, rate > 50 ? 0 : 2) : short(value / rate, 2);
-  const wrong = typed.text && value === null ? { type: "error" as const, message: "Enter a number like 25 or 25.50." } : undefined;
+  // The side that was worked out has our own commas. They go once someone edits it.
+  const edit = (text: string, isUsdc: boolean) => setTyped({ text: isUsdc === typed.isUsdc ? text : text.replaceAll(",", ""), isUsdc });
+  const wrong = typed.text && value === null ? { type: "error" as const, message: "Enter a number like 25 or 25.50, with a dot." } : undefined;
   return (
     <VStack gap={4}>
       <AmountInput
         label="USDC"
         size="lg"
         value={typed.isUsdc ? typed.text : other}
-        onChange={(text) => setTyped({ text, isUsdc: true })}
+        onChange={(text) => edit(text, true)}
         status={typed.isUsdc ? wrong : undefined}
       />
       <Selector label="Currency" options={currencies(rates)} value={code} onChange={(next) => setCode(next)} hasSearch width="100%" />
@@ -65,7 +65,7 @@ function Converter({ rates, start }: { rates: Rates; start: string }) {
         label={currencyName(code)}
         size="lg"
         value={typed.isUsdc ? other : typed.text}
-        onChange={(text) => setTyped({ text, isUsdc: false })}
+        onChange={(text) => edit(text, false)}
         status={typed.isUsdc ? undefined : wrong}
       />
       <RateNote rates={rates} code={code} />

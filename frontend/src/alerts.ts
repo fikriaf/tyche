@@ -13,6 +13,9 @@ const tell = (title: string, body?: string) => {
   };
 };
 
+/** The person can take the permission back in the browser at any time. */
+export const mayAlert = () => "Notification" in window && Notification.permission === "granted";
+
 /** Asks the browser for permission and shows a first alert, because some browsers agree and then show nothing. */
 export async function turnOnAlerts() {
   if (!("Notification" in window)) throw new Error("This browser can't show alerts.");

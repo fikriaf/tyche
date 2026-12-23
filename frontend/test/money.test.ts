@@ -10,7 +10,7 @@ Object.assign(globalThis, {
     removeItem: (key: string) => void kept.delete(key),
   },
 });
-const { balanceOverTime, currencyAt, from, perAddress } = await import("../src/money.ts");
+const { balanceOverTime, currencyAt, from, perAddress, number } = await import("../src/money.ts");
 const { username } = await import("../src/settings.ts");
 const { answer, LOST, TOPICS } = await import("../src/news.ts");
 
@@ -64,4 +64,17 @@ test("the chat answers from the state, in English and Indonesian", () => {
   assert.match(answer("is it hacked? stop!", state, 0n)!, /Freeze transfers/);
   assert.equal(answer("what is the meaning of life", state, 0n), undefined);
   for (const { ask } of TOPICS) assert.notEqual(answer(ask, state, 0n) ?? LOST, LOST);
+});
+
+test("a decimal comma is never read as thousands", () => {
+  assert.equal(number("25,50"), null);
+  assert.equal(number("1,5"), null);
+  assert.equal(number("16,250,000.5"), 16_250_000.5);
+  assert.equal(number("1000"), 1000);
+});
+
+test("an odd browser language does not break the page", () => {
+  assert.equal(currencyAt("en-US@posix", "UTC"), "");
+  assert.equal(currencyAt("", "UTC"), "");
+  assert.equal(currencyAt("zh-Hans-CN", "UTC"), "CNY");
 });

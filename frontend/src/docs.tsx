@@ -20,6 +20,7 @@ import type { SearchableItem, SearchSource } from "@astryxdesign/core/Typeahead"
 import { VStack } from "@astryxdesign/core/VStack";
 import { Theme } from "@astryxdesign/core/theme";
 import { ArrowLeft, Search } from "lucide-react";
+import { Crash } from "./crash.tsx";
 import { developers } from "./docs/developers.tsx";
 import { guide } from "./docs/guide.tsx";
 import { Language, type Page } from "./docs/pieces.tsx";
@@ -196,5 +197,5 @@ function Docs() {
 }
 
 createRoot(document.getElementById("root")!).render(
-  <Theme theme={tycheTheme} mode="dark"><LayerProvider><Docs /></LayerProvider></Theme>,
+  <Theme theme={tycheTheme} mode="dark"><LayerProvider><Crash><Docs /></Crash></LayerProvider></Theme>,
 );

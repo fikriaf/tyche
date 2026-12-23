@@ -57,10 +57,14 @@ function Painted({ code, lang }: { code: string; lang: Lang }) {
 
 function useCopy(text: string) {
   const toast = useToast();
-  return () => navigator.clipboard.writeText(text).then(
-    () => toast({ body: "Copied." }),
-    () => toast({ type: "error", body: "The browser did not allow copying. Select the text instead." }),
-  );
+  return async () => {
+    try {
+      await navigator.clipboard.writeText(text); // missing on a plain http address
+      toast({ body: "Copied." });
+    } catch {
+      toast({ type: "error", body: "The browser did not allow copying. Select the text instead." });
+    }
+  };
 }
 
 export function Code({ children, label, lang = "plaintext", top }: { children: string; label?: string; lang?: Lang; top?: ReactNode }) {

@@ -7,7 +7,7 @@
     <title>Tyche Treasury</title>
     <meta
       name="description"
-      content="Keep your USDC on Stellar behind post-quantum keys. An agent tops up your Base wallet, and you set the limits."
+      content="A vault for your USDC, built with quantum computers in mind. An agent keeps your Base wallet topped up, and you set the limits."
     />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <script type="module" src="/src/landing.ts"></script>
@@ -19,7 +19,6 @@
       <a class="brand" href="#top"><img src="/icon.svg" alt="" width="36" height="36" /> Tyche</a>
       <nav aria-label="Main">
         <a class="quiet" href="#inside">How it works</a>
-        <a class="quiet" href="#keys">What each key can do</a>
         <a class="button" href="/dashboard">Open dashboard</a>
       </nav>
     </header>
@@ -42,8 +41,8 @@
           <div class="copy">
             <h2>One day, a computer could work out your key.</h2>
             <p>
-              Most wallets use keys a big enough quantum computer could crack. Nobody has built one yet, but
-              <a href="https://stellar.org/blog/foundation-news/introducing-the-quantum-preparedness-plan">Stellar is already preparing</a>.
+              Quantum computers could crack the keys most wallets use.
+              <a href="https://stellar.org/blog/foundation-news/introducing-the-quantum-preparedness-plan">Stellar is already preparing</a>. So are we.
             </p>
           </div>
         </section>
@@ -51,13 +50,13 @@
         <section id="inside">
           <div class="copy">
             <h2>So we changed the lock.</h2>
-            <p>Your USDC sits in a contract on Stellar. It only opens for ML&#8209;DSA, a signature standard made for that day.</p>
+            <p>Your USDC sits in a vault that only opens for keys made to resist quantum computers.</p>
           </div>
           <dl id="parts">
             <div data-part="owner"><dt>Owner key</dt><dd>Yours. Controls it all</dd></div>
             <div data-part="agent"><dt>Agent key</dt><dd>Only for refills</dd></div>
             <div data-part="crown"><dt>Crown</dt><dd>Holds your limits</dd></div>
-            <div data-part="lock"><dt>Lock</dt><dd>Checks signatures</dd></div>
+            <div data-part="lock"><dt>Lock</dt><dd>Checks every key</dd></div>
             <div data-part="core"><dt>Core</dt><dd>Your USDC</dd></div>
             <div data-part="valve"><dt>Valve</dt><dd>Sends USDC to Base</dd></div>
           </dl>
@@ -67,8 +66,8 @@
           <div class="copy">
             <h2>Running low on Base? It tops you up.</h2>
             <p>
-              Drop below <strong class="gold">50 USDC</strong> and the agent brings you back to
-              <strong class="gold">100</strong>. The rest stays home on Stellar.
+              Drop below <strong class="gold">50 USDC</strong> and you're back at <strong class="gold">100</strong>. The rest
+              stays in the vault.
             </p>
           </div>
         </section>
@@ -76,91 +75,39 @@
         <section id="limits" class="right">
           <div class="copy">
             <h2>What if someone steals the agent's key?</h2>
-            <p>They can only send to wallets you've approved, and only up to:</p>
-            <ul class="limits">
-              <li><strong>100 USDC</strong> per transfer</li>
-              <li><strong>250 USDC</strong> per day</li>
-              <li><strong>400 USDC</strong> outside Stellar</li>
-            </ul>
-            <p>Anything more needs your owner key.</p>
+            <p>They can only send to wallets you approved, up to the limits you set. The rest stays locked.</p>
           </div>
         </section>
 
         <section id="start">
           <div class="copy">
-            <h2>Set it up. Then try to rob it.</h2>
+            <h2>Set it up once. It runs itself.</h2>
             <ol>
-              <li><strong>Create your treasury.</strong> Your browser makes the key and saves a backup.</li>
-              <li><strong>Approve your Base wallet.</strong> The agent sends the first refill.</li>
-              <li><strong>Break in.</strong> Five attacks, one click each. See what the contract says.</li>
+              <li>Create your treasury</li>
+              <li>Approve your Base wallet</li>
+              <li>Add USDC. The agent does the rest</li>
             </ol>
             <div class="actions"><a class="button main" href="/dashboard">Open dashboard</a></div>
+            <p class="fine">Early preview. It runs on test money for now.</p>
           </div>
         </section>
       </div>
 
-      <div id="more">
-        <section id="keys" aria-labelledby="keys-h">
-          <h2 id="keys-h">What each key can do</h2>
-          <table>
-            <thead>
-              <tr><th scope="col">Action</th><th scope="col">Owner key</th><th scope="col">Agent key</th></tr>
-            </thead>
-            <tbody>
-              <tr><th scope="row">Refill Base, within your limits</th><td>No</td><td class="yes">Yes</td></tr>
-              <tr><th scope="row">Withdraw USDC</th><td class="yes">Yes</td><td>No</td></tr>
-              <tr><th scope="row">Change the limits</th><td class="yes">Yes</td><td>No</td></tr>
-              <tr><th scope="row">Approve or remove a wallet</th><td class="yes">Yes</td><td>No</td></tr>
-              <tr><th scope="row">Freeze refills</th><td class="yes">Yes</td><td>No</td></tr>
-              <tr><th scope="row">Replace either key</th><td class="yes">Yes</td><td>No</td></tr>
-            </tbody>
-          </table>
-        </section>
-
-        <section id="status" aria-labelledby="status-h">
-          <h2 id="status-h">What works today</h2>
-          <div>
-            <p>
-              Tyche is a hackathon prototype. Everything runs on a local Stellar network with test USDC, and a stand-in
-              plays Circle's bridge.
-            </p>
-            <p>
-              It isn't on testnet yet and no professional has audited it, so please don't use real money.
-              <a href="https://github.com/rade-nugroho/Stellar#status">See what works so far</a>.
-            </p>
-          </div>
-        </section>
-
-        <footer>
-          <div class="crest">
-            <a class="brand" href="#top"><img src="/icon.svg" alt="" width="52" height="52" /> Tyche</a>
-            <p>Tyche is the Greek goddess who protected cities. Her crown is a city wall.</p>
-            <a class="button main" href="/dashboard">Open dashboard</a>
-          </div>
-          <nav aria-label="Footer">
-            <div>
-              <h2>This page</h2>
-              <ul>
-                <li><a href="#inside">How it works</a></li>
-                <li><a href="#keys">What each key can do</a></li>
-                <li><a href="#status">What works today</a></li>
-              </ul>
-            </div>
-            <div>
-              <h2>Project</h2>
-              <ul>
-                <li><a href="https://github.com/rade-nugroho/Stellar">Source code</a></li>
-                <li><a href="https://github.com/rade-nugroho/Stellar#how-to-run">Run it yourself</a></li>
-                <li><a href="https://github.com/rade-nugroho/Stellar#security">Security notes</a></li>
-              </ul>
-            </div>
-          </nav>
-          <p class="small">
-            Built for <a href="https://dorahacks.io/hackathon/stellar-hacks-full-orbit/detail">Stellar Hacks: Full Orbit</a>.
-            Test money only. <a href="https://github.com/rade-nugroho/Stellar/blob/main/LICENSE">MIT license</a>
-          </p>
-        </footer>
-      </div>
     </main>
+
+    <footer>
+      <div class="crest">
+        <a class="brand" href="#top"><img src="/icon.svg" alt="" width="52" height="52" /> Tyche</a>
+        <p>Named after the Greek goddess who protected cities. Her crown is a city wall.</p>
+      </div>
+      <nav aria-label="Footer">
+        <a href="#inside">How it works</a>
+        <a href="https://github.com/rade-nugroho/Stellar">Source code</a>
+        <a href="https://github.com/rade-nugroho/Stellar#status">Project status</a>
+      </nav>
+      <p class="small">
+        Built for <a href="https://dorahacks.io/hackathon/stellar-hacks-full-orbit/detail">Stellar Hacks: Full Orbit</a>. Test money only.
+      </p>
+    </footer>
   </body>
 </html>

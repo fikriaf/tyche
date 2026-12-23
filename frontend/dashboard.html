@@ -14,9 +14,8 @@
       <a class="brand" href="/"><img src="/icon.svg" alt="" width="32" height="32" /> Tyche</a>
       <nav id="nav" aria-label="Dashboard" hidden>
         <a href="#overview">Overview</a>
-        <a href="#rules">Rules</a>
         <a href="#funds">Move funds</a>
-        <a href="#attack">Attack test</a>
+        <a href="#rules">Rules</a>
         <a href="#key">Owner key</a>
       </nav>
     </div>
@@ -78,9 +77,16 @@
               <div class="top"><h2>Agent</h2><p id="health" class="mode"></p></div>
               <p id="thought" role="status"></p>
               <p id="job"></p>
-              <div id="next" hidden>
+              <div id="next" class="next" hidden>
                 <p>Approve this wallet and the agent starts refilling it: <span class="address" data-wallet></span></p>
                 <button class="button main" data-do="approve" data-owner></button>
+              </div>
+              <div id="fund" class="next" hidden>
+                <p>Send USDC on Stellar to your treasury address: <span class="address" data-treasury></span></p>
+                <div class="row">
+                  <button class="button main" data-copy>Copy address</button>
+                  <a id="faucet" class="button" href="https://faucet.circle.com" target="_blank" rel="noreferrer">Get free test USDC</a>
+                </div>
               </div>
               <a id="held" class="button" hidden></a>
               <p class="note" role="status" tabindex="-1"></p>
@@ -220,17 +226,6 @@
           </div>
         </section>
 
-        <section id="view-attack" hidden>
-          <div>
-            <p>
-              Suppose someone took over the agent's server and its key. Each attempt below runs against your live contract,
-              which decides. It is a dry run, so no money moves even if an attempt gets through.
-            </p>
-            <ul id="attacks"></ul>
-          </div>
-          <div class="slot"></div>
-        </section>
-
         <section id="view-key" hidden>
           <div class="setting">
             <div>
@@ -265,8 +260,8 @@
       <p><span id="network"></span><br /><span id="ledger"></span></p>
       <div id="account">
         <p>Treasury address</p>
-        <p id="treasury" class="address"></p>
-        <button id="copy">Copy address</button>
+        <p class="address" data-treasury></p>
+        <button class="copy" data-copy>Copy address</button>
       </div>
       <p class="note" role="status" tabindex="-1"></p>
     </footer>

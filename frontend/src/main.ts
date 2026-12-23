@@ -12,6 +12,11 @@ const text = (id: string, value: string) => {
 };
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]>) =>
   Object.assign(document.createElement(tag), props);
+/** Shows an address in groups of four. */
+const address = (place: HTMLElement, value: string) => {
+  if (place.textContent !== value)
+    place.replaceChildren(...(value.match(/.{1,4}/g) ?? []).map((textContent) => el("span", { textContent })));
+};
 
 /** Amounts arrive as strings because JSON has no big integers. */
 interface State {
@@ -205,7 +210,7 @@ onSubmit("withdraw", async (f, t, usdc) => {
 const confirmed = (amount: string, to: string) => new Promise<boolean>((resolve) => {
   const dialog = $<HTMLDialogElement>("confirm");
   text("confirm-amount", amount);
-  text("confirm-to", to);
+  address($("confirm-to"), to);
   dialog.returnValue = "";
   dialog.onclose = () => resolve(dialog.returnValue === "yes");
   dialog.showModal();
@@ -250,38 +255,14 @@ $("restore").onchange = () => run($("restore"), async () => {
   draw();
   return "Key loaded. This browser can sign now.";
 });
-$("copy").onclick = () => run($("copy"), async () => {
+document.querySelectorAll<HTMLElement>("[data-copy]").forEach((button) => (button.onclick = () => run(button, async () => {
   try {
     await navigator.clipboard.writeText(state.treasury!);
   } catch {
     throw new Error("The browser did not allow copying. Select the address instead.");
   }
   return "Address copied.";
-});
-
-const ATTACKS = {
-  over_limit: "Send more than one transfer allows",
-  wrong_address: "Send to the attacker's wallet",
-  steal_usdc: "Take the USDC directly, skipping the bridge",
-  raise_limits: "Raise the limits first",
-  forged_signature: "Forge a signature without the key",
-};
-$("attacks").append(...Object.entries(ATTACKS).map(([kind, label]) => {
-  const li = el("li", { className: "act" });
-  const button = el("button", { textContent: "Try it", className: "button", ariaLabel: `Try it: ${label}` });
-  const note = el("p", { className: "note", role: "status", tabIndex: -1 });
-  button.onclick = () => run(button, async (say) => {
-    say("Trying…");
-    const { blocked, reason } = await api("attack", { kind }).catch((error) => {
-      throw new Error(`The attempt did not run. ${error.message}`);
-    });
-    if (!blocked) throw new Error("Not blocked. This is a bug.");
-    if (machine && !calm) animate(machine.state, { siege: [0, 1], duration: 2400, ease: "linear" });
-    return `Blocked. ${explain(reason)}`;
-  });
-  li.append(el("span", { textContent: label }), button, note);
-  return li;
-}));
+})));
 
 // ---------- picture ----------
 
@@ -312,7 +293,6 @@ import("./machine.ts").then(({ createMachine }) => {
 
 function picture() {
   const { status } = state;
-  const siege = location.hash === "#attack";
   const moving = state.transfers.some((t) => t.status === "sending" || t.status === "burned");
   const flow = moving ? 0.6 : BigInt(state.remote ?? 0) > 0n ? 1 : 0;
   // Money never flies back: a new transfer starts from the vault.
@@ -322,11 +302,11 @@ function picture() {
   }
   show({
     flow,
-    base: state.approved && state.remote !== null && !siege ? 1 : 0,
+    base: state.approved && state.remote !== null ? 1 : 0,
     cold: status?.frozen ? 1 : 0,
     locked: status ? 1 : 0,
     limits: status ? 1 : 0,
-    yaw: siege ? -0.35 : -0.3,
+    yaw: -0.3,
     pitch: 0.16,
     distance: 11.5,
   });
@@ -359,7 +339,7 @@ function draw() {
   document.body.classList.toggle("live", Boolean(treasury));
   text("network", state.network === "local" ? "Local network, test money" : "Stellar testnet");
   text("ledger", `Ledger ${state.ledger}`);
-  text("treasury", treasury ?? "");
+  document.querySelectorAll<HTMLElement>("[data-treasury]").forEach((place) => address(place, treasury ?? ""));
   if (!treasury || !status) {
     place($("setup"));
     return picture();
@@ -377,12 +357,13 @@ function draw() {
     document.querySelectorAll(`[data-do=${action}]`).forEach((button) => (button.textContent = words));
   label("approve", state.approved ? "Remove the Base wallet" : "Approve the Base wallet");
   label("freeze", status.frozen ? "Unfreeze transfers" : "Freeze transfers");
-  document.querySelectorAll("[data-wallet]").forEach((place) => (place.textContent = state.baseWallet));
+  document.querySelectorAll<HTMLElement>("[data-wallet]").forEach((place) => address(place, state.baseWallet));
 
   // Balances
   const safe = units(state.balance);
   const remote = units(state.remote);
   const known = state.remote !== null;
+  const empty = safe === 0n;
   const coming = state.transfers
     .filter((t) => t.status === "sending" || t.status === "burned")
     .reduce((sum, t) => sum + units(t.amount), 0n);
@@ -406,16 +387,21 @@ function draw() {
   const active = !status.frozen && state.approved;
   mode("health", status.frozen ? ["Stopped by the freeze", "cold"]
     : !state.approved ? ["Waiting for approval", "wait"]
+    : empty ? ["Waiting for USDC", "wait"]
     : state.thought.startsWith("Could not act") ? ["Ran into a problem, will try again", "wait"]
     : held ? ["Held back", "wait"]
     : ["Working", "good"]);
   // The agent looks every few seconds, so its last words can be older than the owner's last action.
-  text("thought", active && /^(Waiting for a treasury|The owner froze|The Base wallet is not approved)/.test(state.thought)
+  text("thought", active && empty ? "Your treasury is empty. Add USDC and the agent can start."
+    : active && /^(Waiting for a treasury|The owner froze|The Base wallet is not approved)/.test(state.thought)
     ? "Checking the Base wallet." : friendly(state.thought));
   text("job", state.ai
     ? `${state.ai} picks each amount inside the limits. If it can't, a fixed rule does.`
     : "A fixed rule picks each amount, inside the limits.");
   $("next").hidden = !mine || state.approved === true;
+  // One step at a time: first the approval, then the money.
+  $("fund").hidden = !active || !empty;
+  $("faucet").hidden = state.network !== "testnet";
   $("held").hidden = !active || !held || !/limit leaves/.test(state.thought);
   const outside = state.thought.includes("exposure limit");
   text("held", outside ? "Record spent or returned money" : "Change limits");
@@ -553,8 +539,9 @@ async function refresh() {
   if (!state) return void ($("loading").hidden = Boolean(failure));
   mode("mode", failure ? ["Not connected", "wait"]
     : state.status?.frozen ? ["Frozen", "cold"]
-    : state.approved ? ["Active", "good"]
-    : ["Needs approval", "wait"]);
+    : !state.approved ? ["Needs approval", "wait"]
+    : units(state.balance) ? ["Active", "good"]
+    : ["Needs USDC", "wait"]);
 }
 
 (async function poll() {

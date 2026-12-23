@@ -19,7 +19,9 @@ button { background: none; cursor: pointer; }
 .button { cursor: pointer; }
 .button:is(:disabled, :disabled *, [aria-disabled]) { opacity: 0.5; pointer-events: none; }
 .address { overflow-wrap: anywhere; }
-.row { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+/* Groups of four are easier to compare than one long run. Copying still gives the plain address. */
+.address span { display: inline-block; margin-right: 0.35em; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
 .top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.25rem 1rem; }
 .unseen { position: absolute; clip-path: inset(50%); }
 .skip { position: fixed; z-index: 3; left: 1rem; top: 1rem; background: var(--ground); }
@@ -52,13 +54,13 @@ main { padding: 0 2rem 2rem; max-width: 92rem; }
 .live .side { position: sticky; top: 0; height: 100svh; padding: 1.5rem 1rem; border-right: 1px solid var(--line); }
 .live .brand { padding: 0 0.75rem 1.75rem; }
 nav { display: grid; gap: 0.25rem; }
-nav a { padding: 0.6rem 0.75rem; color: var(--soft); border-radius: var(--round-small); }
+nav a { padding: 0.7rem 0.75rem; color: var(--soft); border-radius: var(--round-small); }
 nav a:hover { color: var(--text); }
 nav a[aria-current] { background: var(--raised); color: var(--text); font-weight: 600; }
 footer { display: grid; gap: 0.75rem; color: var(--soft); }
 #account { display: grid; gap: 0.5rem; justify-items: start; }
 #treasury { color: var(--text); }
-#copy { padding: 0; border: 0; text-decoration: underline; text-underline-offset: 0.2em; }
+.copy { padding: 0.7rem 0; margin-top: -0.5rem; border: 0; text-decoration: underline; text-underline-offset: 0.2em; }
 .live footer { position: fixed; left: 0; bottom: 0; width: 14rem; padding: 1.5rem 1.75rem; }
 
 header { position: sticky; z-index: 2; top: 0; display: flex; align-items: center; gap: 0.5rem 1.5rem; padding-block: 1.25rem; margin-bottom: 0.25rem; background: var(--ground); }
@@ -92,10 +94,11 @@ header .note:empty + .button { margin-left: auto; }
 .agent, .limits { display: grid; align-content: start; gap: 1.25rem; padding: 1.25rem 1.5rem; background: var(--raised); border-radius: var(--round); }
 .agent > div { display: grid; gap: 0.75rem; justify-items: start; }
 .agent .top { justify-self: stretch; }
+.top a { margin-block: -0.7rem; padding-block: 0.7rem; }
 #thought { font-size: 1.25rem; line-height: 1.35; }
 #demo { grid-template-columns: auto 1fr; align-items: center; column-gap: 1rem; }
 #demo .note { grid-column: 1 / -1; }
-#next { display: grid; gap: 0.75rem; justify-items: start; }
+.next { display: grid; gap: 0.75rem; justify-items: start; }
 .limits p:first-child { display: flex; justify-content: space-between; gap: 1rem; }
 .meter { display: flex; height: 0.5rem; margin-block: 0.4rem; background: var(--line); border-radius: var(--round); overflow: hidden; }
 .meter i { transition: width 1.2s; }
@@ -130,15 +133,6 @@ label.button { position: relative; }
 label.button:focus-within { outline: 2px solid var(--gold); outline-offset: 4px; }
 input[type="file"] { position: absolute; inset: 0; width: 1px; height: 1px; padding: 0; margin: 0; opacity: 0; }
 
-/* ---------- attack test ---------- */
-
-#view-attack { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 2rem; }
-#view-attack .slot { position: sticky; top: 6rem; height: min(26rem, 60svh); }
-.flat #view-attack { grid-template-columns: minmax(0, 48rem); }
-ul { list-style: none; margin: 1.25rem 0 0; padding: 0; }
-li { display: grid; grid-template-columns: 1fr auto; gap: 0.5rem 1rem; align-items: center; padding-block: 0.875rem; border-top: 1px solid var(--line); }
-li .note { grid-column: 1 / -1; }
-
 /* ---------- first run ---------- */
 
 body:not(.live) .side { padding: 1.5rem 2rem; }
@@ -171,11 +165,10 @@ dialog .row { margin-top: 0.5rem; align-items: center; }
   header .note { grid-area: 3 / 1 / 4 / 3; margin: 0.5rem 0 0; }
 }
 @media (max-width: 48rem) {
-  #view-overview, #view-attack, .setting, #setup { grid-template-columns: minmax(0, 1fr); }
-  #view-attack .slot { position: static; grid-row: 1; height: 13rem; }
+  #view-overview, .setting, #setup { grid-template-columns: minmax(0, 1fr); }
   #setup { align-content: start; }
   /* What needs doing comes before the balances. */
-  #view-overview:has(#next:not([hidden])) .agent { order: -1; }
+  #view-overview:has(.next:not([hidden])) .agent { order: -1; }
   #setup .slot { grid-row: 1; height: 13rem; }
   thead { position: absolute; clip-path: inset(50%); }
   tr { display: grid; grid-template-columns: 1fr auto; gap: 0.15rem 1rem; padding-block: 0.75rem; border-bottom: 1px solid var(--line); }

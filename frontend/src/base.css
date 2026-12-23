@@ -21,7 +21,7 @@
 body { margin: 0; }
 a { color: inherit; text-underline-offset: 0.2em; }
 :focus-visible { outline: 2px solid var(--gold); outline-offset: 4px; }
-.button { display: inline-block; padding: 0.6rem 1.25rem; font-weight: 600; line-height: 1.3; text-decoration: none; border: 1px solid var(--text); border-radius: 999px; transition: background 0.2s, color 0.2s, border-color 0.2s; }
+.button { display: inline-block; padding: 0.7rem 1.35rem; font-weight: 600; line-height: 1.3; text-decoration: none; border: 1px solid var(--text); border-radius: 999px; transition: background 0.2s, color 0.2s, border-color 0.2s; }
 .button:hover { background: var(--text); color: var(--ground); }
 .button.main { padding: 0.85rem 1.75rem; background: var(--ember); border-color: var(--ember); color: #160503; }
 .button.main:hover { background: var(--gold); border-color: var(--gold); }

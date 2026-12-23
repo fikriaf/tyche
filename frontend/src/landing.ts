@@ -5,21 +5,27 @@ import { createMachine, type Part, type State } from "./machine.ts";
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const narrow = matchMedia("(max-width: 56rem), (max-aspect-ratio: 1)");
 const story = document.getElementById("story")!;
+const footer = document.querySelector("footer")!;
 const machine = createMachine(document.getElementById("machine") as HTMLCanvasElement, {
-  calm, cover: document.getElementById("more")!,
+  calm, cover: footer,
 });
 
 if (machine) {
   const { state, intro } = machine;
   state.keys = 0;
 
-  // One screen of scroll is 1000. Chapter n holds from n * 2000 to n * 2000 + 1000,
-  // and the machine gets into place for the next one while the text scrolls away.
-  const SCREEN = 1000;
+  // Below, chapter n holds still from n * 2 to n * 2 + 1, and the machine gets into place
+  // for the next one until n * 2 + 2, while the text scrolls away.
   const chapters = story.children.length;
   const tour = createTimeline({ autoplay: false, defaults: { ease: "inOutSine" } });
+  /** Where that is on the page, where one screen of scroll is 1000. A hold is short, so the page stays short. */
+  const HOLD = 0.6;
+  const at = (step: number) => {
+    const chapter = Math.floor(step / 2), part = step - chapter * 2;
+    return 1000 * (chapter * (1 + HOLD) + Math.min(part, 1) * HOLD + Math.max(0, part - 1));
+  };
   const go = (from: number, to: number, pose: Partial<State>, ease = "inOutSine") =>
-    tour.add(state, { ...pose, ease, duration: (to - from) * SCREEN }, from * SCREEN);
+    tour.add(state, { ...pose, ease, duration: at(to) - at(from) }, at(from));
 
   go(0, 1, { yaw: -0.4, distance: 11.8 });
   // The old key breaks, and the shutter closes in front of the money.
@@ -45,14 +51,13 @@ if (machine) {
   go(10.2, 10.5, { turn: 1 }, "inOutQuad");
   go(10.4, 10.7, { locked: 1 }, "linear");
   go(10.6, 10.95, { iris: 0, distance: 11.6, yaw: -0.12 }, "outQuad");
-  const end = (chapters * 2 - 1) * SCREEN;
-  tour.add({ duration: 1 }, end - 1);
+  tour.add({ duration: 1 }, at(chapters * 2 - 1) - 1);
 
   if (calm) {
     // No flight between chapters: each one shows its finished pose.
     const still = () => {
-      const chapter = Math.round(Math.min(chapters - 1, Math.max(0, -story.getBoundingClientRect().top / innerHeight / 2 - 0.1)));
-      tour.seek(chapter * 2 * SCREEN + 0.95 * SCREEN);
+      const chapter = Math.round(Math.min(chapters - 1, Math.max(0, -story.getBoundingClientRect().top / innerHeight / (1 + HOLD) - 0.1)));
+      tour.seek(at(chapter * 2 + 0.95));
     };
     addEventListener("scroll", still, { passive: true });
     addEventListener("resize", still);
@@ -77,7 +82,7 @@ if (machine) {
       for (const child of section.children as HTMLCollectionOf<HTMLElement>)
         if (child.id !== "parts" || narrow.matches) child.style.opacity = opacity;
     }
-    header.classList.toggle("solid", document.getElementById("more")!.getBoundingClientRect().top < header.offsetHeight);
+    header.classList.toggle("solid", footer.getBoundingClientRect().top < header.offsetHeight);
   };
   addEventListener("scroll", blend, { passive: true });
   addEventListener("resize", blend);

@@ -11,7 +11,7 @@ The treasury is a smart account: a contract that holds USDC and checks every sig
 - **Owner key:** controls everything: limits, approved wallets, freezing, withdrawals and key changes.
 - **Agent key:** can only ask for a bridge transfer to a wallet the owner approved, within a limit per transfer, per day and in total outside Stellar. It cannot sign for the account, so whoever steals it cannot take the USDC directly, raise the limits or block the owner.
 
-When the Base wallet runs low, the agent sends USDC through Circle's CCTP bridge. The dashboard shows how much money is behind quantum-safe keys and how much is outside, and has buttons that attack the live contract with the agent's real key.
+When the Base wallet runs low, the agent sends USDC through Circle's CCTP bridge. The dashboard shows how much money is behind quantum-safe keys and how much is outside.
 
 ## Who it is for
 
@@ -25,7 +25,7 @@ Works on a local Stellar network. **It is not on testnet yet**, and no transfer 
 |---|---|---|
 | Treasury contract: ML-DSA signatures, limits, freeze, key changes | Working | `npm run check:contract` |
 | Agent tops up the wallet, stops at every limit | Working on the local network | `npm run demo`, then `node scripts/e2e-local.ts` |
-| Dashboard with owner controls and attack buttons | Working on the local network | `npm run demo` |
+| Dashboard with owner controls | Working on the local network | `npm run demo` |
 | Bridge on the local network | Mocked: Circle has no contracts there, so [a stand-in](smart-contract/mock-messenger/src/lib.rs) burns the USDC and plays the part of Base. The USDC is test money | |
 | Bridge through Circle on testnet | Partial: the contract passes a test against a copy of Circle's real testnet code and state. The live route is written but has never been run | [Test against Circle's code](#test) |
 | AI model picks the amount | Partial: tested with fake replies only. Without a working key, a fixed rule picks the amount | |
@@ -71,7 +71,8 @@ Then open <http://127.0.0.1:4000>. The landing page explains the product; **Open
 1. **Create treasury.** Your owner key is made in the browser, and a backup file downloads.
 2. **Approve the Base wallet.** The agent sends its first transfer within seconds.
 3. **Spend 40 USDC**, twice, to pull the wallet under its floor and watch the agent refill it.
-4. **Try to rob it** under **Attack test**: five attempts, each checked by your live contract.
+
+To see the contract refuse a stolen agent key, run `node scripts/e2e-local.ts` against a fresh demo: it makes five real attempts.
 
 To start over, stop the demo and delete `.local/local.json`.
 

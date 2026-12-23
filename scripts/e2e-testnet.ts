@@ -96,7 +96,7 @@ pass("signed in");
 let s = await api("state");
 assert.ok(s.ok, s.error);
 assert.equal(s.network, "testnet");
-assert.equal(s.wallets[0].address, baseWallet, `something else answers on ${url}`);
+assert.equal(s.wallets[0].address, config.wallets[0].address, `something else answers on ${url}`);
 const start: number = s.ledger;
 pass("server is up", `testnet ledger ${start}, Base wallet ${baseWallet}`);
 

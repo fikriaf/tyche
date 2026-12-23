@@ -6,16 +6,19 @@ import { describe, keyFromSeed, keyHash, readCall, toHex, toUnits } from "../../
 // treasury.ts opens the owner key it finds in the browser as it loads.
 const seed = "5a".repeat(32);
 Object.assign(globalThis, { localStorage: { getItem: (key: string) => (key === "owner-seed" ? seed : null) } });
-const { ASKED, exact, onItsWay, plain, recordSpent, spent, withdrawal } = await import("../src/treasury.ts");
-const { agentNews, blockedBy, walletNews } = await import("../src/news.ts");
+const { ASKED, exact, onItsWay, plain, recordSpent, shouldPromptSpent, spent, withdrawal } = await import("../src/treasury.ts");
+const { agentNews, answer, blockedBy, walletNews } = await import("../src/news.ts");
+const { nextAlertState } = await import("../src/alerts.ts");
 type Live = Parameters<typeof recordSpent>[0];
 
 const USDC = 10_000_000;
 const refill = (amount: number, status: string) => ({ hash: "", amount: String(amount * USDC), why: "", by: "rule", at: 0, status, domain: 6 });
+const pendingSum = (transfers: ReturnType<typeof refill>[]) =>
+  String(transfers.filter((t) => ["burned", "sending", "undelivered"].includes(t.status)).reduce((sum, t) => sum + Number(t.amount), 0));
 const left = (exposure: number, remote: number | null, ...transfers: ReturnType<typeof refill>[]) =>
   Number(spent({
     status: { usage: { exposure: String(exposure * USDC), sent_today: "0", returned: "0" } },
-    wallets: [{ balance: remote === null ? null : String(remote * USDC) }],
+    wallets: [{ domain: 6, name: "Base", balance: remote === null ? null : String(remote * USDC), onTheWay: pendingSum(transfers), approved: true }],
     transfers,
   } as unknown as Live)) / USDC;
 
@@ -36,6 +39,47 @@ test("an old refill that never arrived is still on its way after 20 newer ones",
   }
   for (const status of ["arrived", "failed"]) assert.equal(left(65, 40, ...newer, refill(25, status)), 25);
 });
+test("missing pending aggregate or wallet balance suppresses spending prompts and alerts across polling gaps", () => {
+  const wallet = {
+    domain: 6,
+    name: "Base",
+    floor: String(50 * USDC),
+    target: String(100 * USDC),
+    balance: String(40 * USDC),
+    onTheWay: String(25 * USDC),
+    approved: true,
+    thought: "Base holds 65.00 USDC, above the 50.00 USDC floor",
+  };
+  const state = {
+    balance: String(500 * USDC),
+    thought: wallet.thought,
+    status: {
+      frozen: false,
+      policy: { per_transfer: String(100 * USDC), per_day: String(250 * USDC), max_exposure: String(400 * USDC), max_fee: String(USDC) },
+      usage: { exposure: String(65 * USDC), sent_today: "0", returned: "0" },
+    },
+    wallets: [wallet],
+    transfers: Array.from({ length: 20 }, (_, i) => ({ ...refill(2, "arrived"), hash: `h${i}` })),
+  } as unknown as Live;
+  assert.equal(onItsWay(state), BigInt(25 * USDC));
+  assert.equal(spent(state), 0n);
+  assert.equal(shouldPromptSpent(state, spent(state), false), false);
+  assert.match(answer("How much money do I have?", state, 0n)!, /25\.00 USDC is on its way/);
+
+  const firstAlert = nextAlertState(undefined, state, 0n);
+  const withoutAggregate = { ...state, wallets: [{ ...wallet, onTheWay: undefined }] } as unknown as Live;
+  const withoutRemote = { ...state, wallets: [{ ...wallet, balance: null }] } as unknown as Live;
+  assert.equal(spent(withoutAggregate), 0n);
+  assert.equal(spent(withoutRemote), 0n);
+  assert.equal(shouldPromptSpent(withoutAggregate, BigInt(25 * USDC), true), false);
+  assert.equal(shouldPromptSpent(withoutRemote, BigInt(25 * USDC), true), false);
+  const gapRemote = nextAlertState(firstAlert.next, withoutRemote, 0n);
+  assert.deepEqual(gapRemote.notes, []);
+  assert.deepEqual(nextAlertState(gapRemote.next, state, 0n).notes, []);
+  const gapAggregate = nextAlertState(firstAlert.next, withoutAggregate, 0n);
+  assert.deepEqual(gapAggregate.notes, []);
+  assert.deepEqual(nextAlertState(gapAggregate.next, state, 0n).notes, []);
+});
 test("an unknown or larger Base balance never counts as spent", () => {
   assert.equal(left(100, null), 0);
   assert.equal(left(100, 500), 0);
@@ -43,7 +87,7 @@ test("an unknown or larger Base balance never counts as spent", () => {
 test("what is spent counts all wallets, and nothing while one of them can't be read", () => {
   const all = (...balances: (number | null)[]) => Number(spent({
     status: { usage: { exposure: String(200 * USDC) } }, transfers: [],
-    wallets: balances.map((balance) => ({ balance: balance === null ? null : String(balance * USDC) })),
+    wallets: balances.map((balance) => ({ balance: balance === null ? null : String(balance * USDC), onTheWay: "0" })),
   } as unknown as Live)) / USDC;
   assert.equal(all(60, 100), 40);
   assert.equal(all(60, null), 0);

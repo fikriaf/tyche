@@ -17,10 +17,10 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import { ArrowDownToLine, ArrowUpFromLine, ReceiptText } from "lucide-react";
 import { chainOf } from "../../backend/src/chains.ts";
-import { toUnits, usd } from "../../backend/src/treasury.ts";
+import { readCall, toUnits, usd } from "../../backend/src/treasury.ts";
 import { About, AddUsdc, Address, AmountInput, Local, Setting, WalletAddress, useAct, useTreasury } from "./parts.tsx";
 import {
-  createTreasury, exact, hasApproved, needsPassword, plain, recordSpent, setApproved, setFrozen, setLimits, totalWith, units,
+  createTreasury, exact, hasApproved, holdsKey, needsPassword, plain, recordSpent, setApproved, setFrozen, setLimits, totalWith, units,
   walletWords, withdrawal, type State,
 } from "./treasury.ts";
 import { Unlock } from "./password.tsx";
@@ -294,12 +294,24 @@ function Spending() {
   const { policy, usage } = state.status;
   const exposure = units(usage.exposure), returned = units(usage.returned), limit = units(policy.max_exposure), back = typed(amount);
   const room = (outside: bigint) => usd(limit > outside ? limit - outside : 0n);
+  const prevReturned = useRef(usage.returned);
+  useEffect(() => {
+    if (usage.returned !== prevReturned.current) {
+      prevReturned.current = usage.returned;
+      setAmount("");
+    }
+  }, [usage.returned]);
+  const pendingSign = Boolean(
+    !holdsKey(state) && state.request && !state.request.answer && (() => {
+      try { return readCall(state.request.call).fn === "record_return"; } catch { return false; }
+    })(),
+  );
 
   async function save() {
     let [sum, problem] = read(amount);
     if (sum > exposure) problem = `Only ${exact(exposure)} is counted as outside.`;
     setWrong(problem);
-    if (!problem && (await act(() => recordSpent(state, sum), `Recorded ${exact(sum)}.`))) setAmount("");
+    if (!problem && (await act(() => recordSpent(state, sum), `Recorded ${exact(sum)}.`)) && holdsKey(state)) setAmount("");
   }
   return (
     <>
@@ -308,10 +320,16 @@ function Spending() {
           <VStack gap={2}>
             <Heading level={2}>Record money you spent{state.wallets.length === 1 && ` on ${state.wallets[0].name}`}</Heading>
             <About>
-              Your treasury can't see what happens on {state.wallets.length === 1 ? state.wallets[0].name : "other chains"}. It counts money as outside until you record that you spent it
-              or sent it back. That makes room for more refills.
+              Your treasury cannot see what happens on {state.wallets.length === 1 ? state.wallets[0].name : "other chains"}. Review your records, including bridge fees. Recording changes the accounting and does not move money.
             </About>
           </VStack>
+          {pendingSign && (
+            <Banner
+              status="warning"
+              title="Pending signer approval"
+              description="Nothing has changed on-chain yet. Approve in your signer app to update capacity, or reject to leave capacity unchanged."
+            />
+          )}
           <VStack gap={2} hAlign="start">
             <AmountInput
               label="Spent or sent back, in USDC"
@@ -328,8 +346,7 @@ function Spending() {
             {canAct && gone > 0n && (
               <HStack gap={3} align="center" wrap="wrap">
                 <Text>
-                  {exact(gone)} has left your {walletWords(state)}, bridge fees included. Your treasury can't tell who spent it, so
-                  check that it was you.
+                  Estimated difference, including fees: {exact(gone)}. This does not verify spending.
                 </Text>
                 {amount !== plain(gone) && (
                   <Button label="Use this amount" size="sm" onClick={() => {
@@ -346,6 +363,7 @@ function Spending() {
       </Card>
       <Sums title="After this" rows={[
         ["Counted as outside now", exact(exposure)],
+        ["Total to sign", exact(back > exposure ? returned : totalWith(state, back))],
         ["You record", back ? `−${exact(back)}` : exact(0n)],
         ["Still outside", back > exposure ? "More than is outside" : exact(exposure - back)],
         ["Room for refills now", room(exposure)],

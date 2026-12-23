@@ -23,7 +23,7 @@ import { agentNews, aiNews, alarm, blockedBy, friendly, OUTSIDE, walletNews } fr
 import { About, AddUsdc, Local, WalletAddress, useAct, useTreasury } from "./parts.tsx";
 import { useSettings } from "./settings.ts";
 import {
-  amount, api, exact, hasApproved, inWallets, onItsWay, setApproved, units, walletWords, type Transfer,
+  amount, api, exact, hasApproved, inWallets, onItsWay, pendingKnown, setApproved, shouldPromptSpent, units, walletWords, type Transfer,
 } from "./treasury.ts";
 import { Vault } from "./vault.tsx";
 
@@ -36,7 +36,7 @@ export function Overview() {
       {next && <Next step={next} />}
       <Balances hasActions={next !== "fund"} />
       {/* Less than 1 USDC is mostly bridge fees, and matters only when it stops the refills. After a theft it was not the owner. */}
-      {canAct && !alarm(state) && gone >= (blockedBy(state) === OUTSIDE ? 1n : 10_000_000n) && <Spent />}
+      {canAct && !alarm(state) && shouldPromptSpent(state, gone, blockedBy(state) === OUTSIDE) && <Spent />}
       <Accountant />
       <BalanceChart />
       <div className="pair">
@@ -94,7 +94,7 @@ function Next({ step }: { step: "approve" | "fund" }) {
   );
 }
 
-/** Money left the wallets. The treasury can't see why, so the owner says whether it was them. */
+/** Money left the wallets. The treasury can't see why, so the owner reviews and confirms before recording. */
 function Spent() {
   const { state, gone } = useTreasury();
   const stopped = blockedBy(state) === OUTSIDE;
@@ -102,14 +102,16 @@ function Spent() {
     <Card padding={5}>
       <HStack justify="between" align="center" gap={4} wrap="wrap">
         <VStack gap={1} className="spent">
-          <Heading level={2}>Did you spend {exact(gone)}{state.wallets.length === 1 && ` on ${state.wallets[0].name}`}?</Heading>
+          <Heading level={2}>
+            Review {exact(gone)} that may have left {state.wallets.length === 1 ? state.wallets[0].name : `your ${walletWords(state)}`}
+          </Heading>
           <About>
-            It has left your {walletWords(state)}, bridge fees included.{" "}
-            {stopped ? "Refills have stopped until you record it." : "Record it to make room for more refills."}{" "}
+            This estimate includes bridge fees. Check your records before confirming.{" "}
+            {stopped ? "Refills have stopped at the limit for money outside at once." : "Record it to make room for more refills."}{" "}
             {state.status.frozen ? "If it wasn't you, keep transfers frozen." : "If it wasn't you, freeze transfers."}
           </About>
         </VStack>
-        <Button label="Review it" variant={stopped ? "primary" : "secondary"} href="#funds/record" />
+        <Button label="Review spending" variant={stopped ? "primary" : "secondary"} href="#funds/record" />
       </HStack>
     </Card>
   );
@@ -121,7 +123,8 @@ function Balances({ hasActions }: { hasActions: boolean }) {
   const safe = units(state.balance), held = inWallets(state), remote = held ?? 0n, known = held !== null;
   const coming = onItsWay(state);
   const [only, ...others] = state.wallets, several = others.length > 0;
-  const note = !known ? (several ? "Can't read all of them right now." : `Can't read the ${only.name} balance right now.`)
+  const note = !pendingKnown(state) ? "Pending transfers are unavailable. Spending cannot be estimated."
+    : !known ? (several ? "Can't read all of them right now." : `Can't read the ${only.name} balance right now.`)
     : state.transfers.some((t) => t.status === "undelivered") ? "Circle did not deliver a refill. See Agent below."
     : coming ? `${usd(coming)} on its way.`
     : state.status.frozen ? "No refills while transfers are frozen."
@@ -177,11 +180,24 @@ const Balance = ({ value }: { value: string | null }) => (
   </Text>
 );
 
+function transferTrail(status: string) {
+  if (status === "arrived") return "Stellar burned → Circle attested → Arrived";
+  if (status === "undelivered") return "Stellar burned → Circle did not deliver";
+  if (status === "failed") return "Stellar expired or rejected";
+  if (status === "burned") return "Stellar burned → Waiting for arrival";
+  return "Submitting to Stellar";
+}
+
 function Agent() {
   const { state, gone, refresh } = useTreasury();
   const { busy, act, trouble } = useAct(refresh);
-  const { says, next, last, blocked } = agentNews(state);
+  const { says, next, blocked } = agentNews(state);
   const { ai, wallets } = state;
+  const latest = state.transfers[0];
+  const returned = units(state.status.usage.returned);
+  const exposure = units(state.status.usage.exposure);
+  const maxExposure = units(state.status.policy.max_exposure);
+  const freeCapacity = exposure < maxExposure ? maxExposure - exposure : 0n;
   return (
     <Card padding={5}>
       <VStack gap={4} hAlign="start">
@@ -189,8 +205,20 @@ function Agent() {
         <Text as="p" display="block" type="large" weight="medium" role="status">{says}</Text>
         <MetadataList label={{ position: "start", width: "7rem" }}>
           <MetadataListItem label="Last refill">
-            {last ? <Text>{usd(units(last.amount))}, <When at={last.at} /></Text> : <Text>None yet</Text>}
+            {latest ? (
+              <VStack gap={1}>
+                <Text>{usd(units(latest.amount))}, <When at={latest.at} /></Text>
+                <Status of={latest} />
+                <Text type="supporting" color="secondary">{transferTrail(latest.status)}</Text>
+                {latest.hash && <Tx hash={latest.hash} />}
+              </VStack>
+            ) : <Text>None yet</Text>}
           </MetadataListItem>
+          {returned > 0n && latest && latest.status !== "failed" && !blocked && !state.status.frozen && hasApproved(state) && (
+            <MetadataListItem label="Resumed">
+              <Text>After {exact(returned)} recorded · {exact(freeCapacity)} of {exact(maxExposure)} capacity free</Text>
+            </MetadataListItem>
+          )}
           <MetadataListItem label="Next refill">
             <Text>{next}</Text>
           </MetadataListItem>
@@ -251,8 +279,7 @@ function Limits() {
           limit={units(policy.max_exposure)}
           note={!exposure ? "Nothing is counted as outside."
             : held === null ? `Can't tell how much is still ${place}.`
-            : there === exposure ? `All of it is ${place}.`
-            : `${amount(there)} of it is ${place}. ${amount(exposure - there)} is spent or on its way.`}
+            : `${there === exposure ? `All of it is ${place}.` : `${amount(there)} of it is ${place}. ${amount(exposure - there)} is spent or on its way.`}${exposure >= units(policy.max_exposure) ? ` Spending stays counted here until you record it.` : ""}`}
           isGold
         />
       </VStack>

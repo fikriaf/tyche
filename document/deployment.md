@@ -58,6 +58,7 @@ It needs Docker and a proxy that speaks https, such as Traefik, Caddy or [Coolif
 
 - **Keep `/app/.local` in a volume.** It has the agent's key, the key that pays the fees and the account. Without it, each new version starts with nothing.
 - **Never let two versions run at once.** Each would take the other's transfers for a theft and freeze the treasury. In Coolify, set **Advanced > Container naming** to **Consistent name**: it stops the old version before it starts the new one.
+- **Coolify can start the old code again.** It names the image `HEAD` when no commit is set, and **Redeploy** uses that image if it exists. After a push, choose **Redeploy (without cache)**.
 - **Don't publish the port.** Only the proxy may reach it, because the server believes the proxy about who asks.
 - The code for the first sign up is in the server's log. Use it soon: whoever has it owns the account.
 - Connect the signer app to the https address.

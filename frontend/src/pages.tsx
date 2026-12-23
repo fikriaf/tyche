@@ -16,7 +16,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import { ArrowDownToLine, ArrowUpFromLine, ReceiptText } from "lucide-react";
-import { usd } from "../../backend/src/agent.ts";
+import { usd } from "../../backend/src/treasury.ts";
 import { About, AddUsdc, Address, AmountInput, Local, Setting, useAct, useTreasury } from "./parts.tsx";
 import {
   createTreasury, exact, hasPassword, plain, recordSpent, setApproved, setFrozen, setLimits, toUnits, units,
@@ -61,12 +61,16 @@ export function Setup({ state, refresh }: { state: State; refresh: () => Promise
           A vault on Stellar that holds your USDC. Only your owner key can withdraw. An agent keeps your wallet on Base
           topped up, inside limits you set.
         </Text>
+        <Text as="p" display="block">
+          The safest place for that key is the signer app. Open it and connect it to <strong>{location.origin}</strong>.
+          That creates your treasury.
+        </Text>
         <Banner
           status="warning"
-          title="Keep the backup file safe"
-          description="Your owner key is made in this browser, and a backup file downloads when you start. Whoever holds that file controls the money, and nobody can recover it for you."
+          title="For a demo, the key can live in this browser"
+          description="Whoever controls this page could then take it. A backup file downloads when you start. Whoever holds that file controls the money, and nobody can recover it for you."
         />
-        <Button label="Create treasury" variant="primary" size="lg" isLoading={busy} onClick={() => act(createTreasury, "Treasury created.")} />
+        <Button label="Create with a key in this browser" variant="primary" size="lg" isLoading={busy} onClick={() => act(createTreasury, "Treasury created.")} />
         <Text as="p" color="secondary" role="status">{busy && "Creating the treasury. This takes about half a minute."}</Text>
         {trouble}
       </VStack>
@@ -160,20 +164,20 @@ function Add() {
 }
 
 function Withdraw() {
-  const { state, mine, refresh } = useTreasury();
+  const { state, canAct, refresh } = useTreasury();
   const { busy, act, trouble } = useAct(refresh);
   const freeze = useAct(refresh);
   const [amount, setAmount] = useState("");
   const [to, setTo] = useState("");
   const [wrong, setWrong] = useState<{ amount?: string; to?: string }>({});
-  const [order, setOrder] = useState<{ sum: bigint; to: string; send: () => Promise<void> }>();
+  const [order, setOrder] = useState<{ sum: bigint; to: string; send: () => Promise<unknown> }>();
   const holds = units(state.balance), out = typed(amount);
 
   function check() {
     let [sum, problem] = read(amount);
     if (sum > holds) problem = `The treasury holds only ${exact(holds)}.`;
     const place = to.trim();
-    let send: (() => Promise<void>) | undefined;
+    let send: (() => Promise<unknown>) | undefined;
     try {
       send = withdrawal(state, place, sum);
     } catch {}
@@ -204,10 +208,10 @@ function Withdraw() {
               size="lg"
               value={amount}
               onChange={setAmount}
-              isDisabled={!mine}
+              isDisabled={!canAct}
               status={invalid(wrong.amount)}
             />
-            {mine && holds > 0n && (
+            {canAct && holds > 0n && (
               <HStack gap={2} wrap="wrap">
                 <Button label="25%" size="sm" onClick={() => setAmount(share(25n))} />
                 <Button label="50%" size="sm" onClick={() => setAmount(share(50n))} />
@@ -224,7 +228,7 @@ function Withdraw() {
                 <Button
                   label="Freeze transfers"
                   size="sm"
-                  isDisabled={!mine}
+                  isDisabled={!canAct}
                   isLoading={freeze.busy}
                   onClick={() => freeze.act(() => setFrozen(state, true), "Transfers frozen.")}
                 />
@@ -238,14 +242,14 @@ function Withdraw() {
             size="lg"
             value={to}
             onChange={setTo}
-            isDisabled={!mine}
+            isDisabled={!canAct}
             status={invalid(wrong.to)}
             autoComplete="off"
             autoCapitalize="characters"
             hasSpellCheck={false}
             width="100%"
           />
-          <Button label="Withdraw" type="submit" variant="primary" size="lg" isDisabled={!mine} isLoading={busy} />
+          <Button label="Withdraw" type="submit" variant="primary" size="lg" isDisabled={!canAct} isLoading={busy} />
           {trouble}
         </Form>
       </Card>
@@ -289,7 +293,7 @@ function Withdraw() {
 }
 
 function Spending() {
-  const { state, mine, gone, refresh } = useTreasury();
+  const { state, canAct, gone, refresh } = useTreasury();
   const { busy, act, trouble } = useAct(refresh);
   const [amount, setAmount] = useState("");
   const [wrong, setWrong] = useState<string>();
@@ -320,17 +324,17 @@ function Spending() {
               size="lg"
               value={amount}
               onChange={setAmount}
-              isDisabled={!mine || !exposure}
+              isDisabled={!canAct || !exposure}
               status={invalid(wrong)}
             />
-            {mine && gone > 0n && (
+            {canAct && gone > 0n && (
               <HStack gap={3} align="center" wrap="wrap">
                 <Text>It looks like {exact(gone)} has left your Base wallet.</Text>
                 <Button label="Use this amount" size="sm" onClick={() => setAmount(plain(gone))} />
               </HStack>
             )}
           </VStack>
-          <Button label="Record" type="submit" variant="primary" size="lg" isDisabled={!mine || !exposure} isLoading={busy} />
+          <Button label="Record" type="submit" variant="primary" size="lg" isDisabled={!canAct || !exposure} isLoading={busy} />
           {trouble}
         </Form>
       </Card>
@@ -357,7 +361,7 @@ const FIELDS = [
 type Limit = (typeof FIELDS)[number][0];
 
 export function Rules() {
-  const { state, mine, refresh } = useTreasury();
+  const { state, canAct, refresh } = useTreasury();
   const wallet = useAct(refresh), limits = useAct(refresh);
   const { policy } = state.status;
   // Only what was typed. The rest shows what is saved.
@@ -397,12 +401,12 @@ export function Rules() {
               description={hint}
               value={value(name)}
               onChange={(typed) => setDraft({ ...draft, [name]: typed })}
-              isDisabled={!mine}
+              isDisabled={!canAct}
               status={invalid(wrong[name])}
             />
           ))}
           <HStack gap={2} wrap="wrap">
-            <Button label="Save limits" type="submit" variant="primary" isDisabled={!mine || !edited} isLoading={limits.busy} />
+            <Button label="Save limits" type="submit" variant="primary" isDisabled={!canAct || !edited} isLoading={limits.busy} />
             {edited && <Button label="Discard changes" variant="ghost" onClick={clear} />}
           </HStack>
           {limits.trouble}
@@ -413,10 +417,19 @@ export function Rules() {
         <Badge variant={state.approved ? "success" : "warning"} label={state.approved ? "Approved" : "Not approved"} />
         <Button
           label={state.approved ? "Remove this wallet" : "Approve this wallet"}
-          isDisabled={!mine}
+          isDisabled={!canAct}
           isLoading={wallet.busy}
           onClick={() => wallet.act(() => setApproved(state, !state.approved), state.approved ? "Base wallet removed." : "Base wallet approved.")}
         />
+        {state.oldWallets!.length > 0 && (
+          <About>The agent no longer uses these wallets, but the treasury still lets it pay them:</About>
+        )}
+        {state.oldWallets!.map((old) => (
+          <VStack key={old} gap={2} hAlign="start">
+            <Address value={old} />
+            <Button label="Remove this old wallet" size="sm" isDisabled={!canAct} isLoading={wallet.busy} onClick={() => wallet.act(() => setApproved(state, false, old), "Old wallet removed.")} />
+          </VStack>
+        ))}
         {wallet.trouble}
       </Setting>
     </div>

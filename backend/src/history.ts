@@ -43,7 +43,8 @@ const ledgerOf = (cursor: string) => Number(BigInt(cursor.split("-")[0]) >> 32n)
 /** Reads on from where `known` stopped. The network forgets events after about a week, so the caller keeps them. */
 export async function readHistory(known: History | undefined, usdc: string, treasury: string): Promise<History> {
   const { oldestLedger } = await server.getHealth();
-  const start = oldestLedger + 60; // the oldest ledgers go away while this reads
+  // The oldest ledgers go away while this reads, except on a new network, which still has its first ones.
+  const start = oldestLedger > 60 ? oldestLedger + 60 : oldestLedger;
   // Behind by more than a week: there is a gap, so what came before it no longer adds up.
   const last = known && ledgerOf(known.cursor) >= start ? known : undefined;
   const own = new Address(treasury).toScVal().toXdr("base64");

@@ -1,8 +1,10 @@
 // Drives the whole product on the local network and stops at the first surprise.
 // Start the server first (npm run demo), on a network with no treasury yet.
 import assert from "node:assert/strict";
+import { get } from "node:http";
+import { xdr } from "@stellar/stellar-sdk";
 import {
-  USDC, calls, evmToBytes32, invokeArgs, keyFromSeed, signCall, toHex, type Call, type Key,
+  USDC, calls, evmToBytes32, fromHex, invokeArgs, keyFromSeed, signCall, toHex, type Call, type Key,
 } from "../backend/src/treasury.ts";
 
 const url = process.env.APP_URL ?? "http://127.0.0.1:4000";
@@ -21,6 +23,16 @@ const until = async (what: string, check: (s: any) => boolean) => {
   throw new Error(`timed out waiting for: ${what}`);
 };
 const pass = (what: string, detail = "") => console.log(`ok  ${what}${detail && `  ${detail}`}`);
+
+assert.match((await fetch(url)).headers.get("content-security-policy")!, /frame-ancestors 'none'/);
+pass("no other site can put the page in a frame");
+const strange = await new Promise((done, fail) =>
+  get(`${url}/api/state`, { headers: { host: "evil.example" } }, (res) => done(res.resume().statusCode)).on("error", fail));
+assert.equal(strange, 421);
+pass("no other site's name reaches the server");
+await fetch(`${url}//`);
+assert.ok((await api("state")).ok);
+pass("an odd address does not stop the server");
 
 const owner = keyFromSeed(crypto.getRandomValues(new Uint8Array(32)));
 let s = await api("state");
@@ -68,12 +80,37 @@ for (const [kind, want] of Object.entries({
 const stranger = await as(keyFromSeed(crypto.getRandomValues(new Uint8Array(32))), (t) => calls.setFrozen(t, true));
 assert.equal(stranger.error, "UnknownSigner");
 pass("a stranger's key is refused");
+const free = calls.setFrozen(s.treasury, true);
+const { rootInvocation } = await signCall(owner, s.treasury, free, s);
+const unsigned = new xdr.SorobanAuthorizationEntry({
+  credentials: xdr.SorobanCredentials.sorobanCredentialsSourceAccount(), rootInvocation,
+});
+assert.equal((await api("owner", { call: invokeArgs(free).toXdr("base64"), auth: unsigned.toXdr("base64") })).error, "UnknownSigner");
+pass("a call without a signature is refused");
 
 await must("owner freezes", (t) => calls.setFrozen(t, true));
 assert.ok((await api("demo/spend", { amount: 60 })).ok);
 await until("frozen", (s) => /froze/.test(s.thought));
 pass("agent stops while frozen");
-await must("owner withdraws while frozen", (t, st) => calls.withdraw(t, st.usdc, st.messenger, 5n * USDC));
+s = await api("state");
+const withdraw = calls.withdraw(s.treasury, s.status.usdc, s.status.messenger, 5n * USDC);
+const once = {
+  call: invokeArgs(withdraw).toXdr("base64"), auth: (await signCall(owner, s.treasury, withdraw, s)).toXdr("base64"),
+};
+const first = await api("owner", once);
+assert.ok(first.ok, first.error);
+pass("owner withdraws while frozen", first.hash);
+// Someone who saw an error signs the same withdrawal anew.
+const held = await as(owner, () => withdraw);
+assert.equal(held.code, 409);
+assert.match(held.error, /went through/);
+assert.equal((await api("owner", once)).ok, false);
+assert.equal(BigInt((await api("state")).balance), BigInt(s.balance) - 5n * USDC);
+pass("trying the same withdrawal again does not pay twice", held.error);
+
+const { agent } = await api("agent-key", {});
+await must("owner gives the agent a new key", (t) => calls.setAgent(t, fromHex(agent)));
+assert.equal((await api("state")).status.agent, agent);
 await must("owner unfreezes", (t) => calls.setFrozen(t, false));
 s = await until("second top-up", (s) => s.transfers.length === 2 && s.transfers[0].status === "arrived");
 pass("agent tops up again", `${s.transfers[0].amount} by ${s.transfers[0].by} ${s.transfers[0].hash}`);

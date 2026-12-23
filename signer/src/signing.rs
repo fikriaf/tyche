@@ -1,0 +1,268 @@
+//! What the owner sees and what the owner signs, both taken from the same bytes.
+//! Must match smart-contract/treasury and backend/src/treasury.ts.
+use ml_dsa::{ExpandedSigningKey, MlDsa65};
+use sha2::{Digest, Sha256};
+use sha3::Keccak256;
+use stellar_xdr::{
+    HashIdPreimage, HashIdPreimageSorobanAuthorizationWithAddress, InvokeContractArgs, Limits,
+    ReadXdr, ScAddress, ScBytes, ScMap, ScSymbol, ScVal, SorobanAddressCredentials,
+    SorobanAuthorizationEntry, SorobanAuthorizedFunction, SorobanAuthorizedInvocation,
+    SorobanCredentials, VecM, WriteXdr,
+};
+
+/// How long a signature stays valid: about five minutes.
+pub const VALID_LEDGERS: u32 = 60;
+const AUTH_CONTEXT: &[u8] = b"quantum-safe-treasury-v1/auth";
+const BASE_DOMAIN: u32 = 6;
+
+/// The owner's ML-DSA-65 key.
+pub struct Key {
+    /// The 32-byte seed in hex: all there is to back up.
+    pub code: String,
+    key: ExpandedSigningKey<MlDsa65>,
+}
+
+impl Key {
+    pub fn random() -> Result<Self, String> {
+        let mut seed = [0; 32];
+        getrandom::fill(&mut seed).map_err(|e| e.to_string())?;
+        Self::from_code(&hex::encode(seed))
+    }
+
+    /// Takes a recovery code, or the whole backup file the web page makes.
+    pub fn from_code(text: &str) -> Result<Self, String> {
+        let file: Option<serde_json::Value> = serde_json::from_str(text).ok();
+        let code = file.as_ref().and_then(|f| f["ownerSeed"].as_str()).unwrap_or(text);
+        let code: String = code.split_whitespace().collect::<String>().to_lowercase();
+        let mut seed = [0; 32];
+        hex::decode_to_slice(&code, &mut seed)
+            .map_err(|_| "This is not a recovery code. It has 64 characters, 0-9 and a-f.")?;
+        Ok(Key { code, key: ExpandedSigningKey::from_seed(&seed.into()) })
+    }
+
+    pub fn public(&self) -> Vec<u8> {
+        self.key.verifying_key().encode().to_vec()
+    }
+
+    /// How the treasury knows this key.
+    pub fn hash(&self) -> String {
+        hex::encode(Sha256::digest(self.public()))
+    }
+
+    /// Signs `call` as the treasury account: the payload hash, then the treasury's address.
+    pub fn sign(
+        &self,
+        call: &InvokeContractArgs,
+        treasury: &ScAddress,
+        passphrase: &str,
+        ledger: u32,
+    ) -> Result<String, String> {
+        let mut nonce = [0; 8];
+        getrandom::fill(&mut nonce).map_err(|e| e.to_string())?;
+        let mut credentials = SorobanAddressCredentials {
+            address: treasury.clone(),
+            nonce: i64::from_be_bytes(nonce),
+            signature_expiration_ledger: ledger.saturating_add(VALID_LEDGERS),
+            signature: ScVal::Void,
+        };
+        let root_invocation = SorobanAuthorizedInvocation {
+            function: SorobanAuthorizedFunction::ContractFn(call.clone()),
+            sub_invocations: VecM::default(),
+        };
+        let mut message = Sha256::digest(xdr(&payload(&credentials, &root_invocation, passphrase))?).to_vec();
+        message.extend(xdr(&ScVal::Address(treasury.clone()))?);
+        let signature = self.key.sign_deterministic(&message, AUTH_CONTEXT).map_err(|e| e.to_string())?;
+        let map = ScMap::sorted_from_pairs([
+            (symbol("public_key"), bytes(self.public())?),
+            (symbol("signature"), bytes(signature.encode().to_vec())?),
+        ].into_iter());
+        credentials.signature = ScVal::Map(Some(map.map_err(|e| e.to_string())?));
+        SorobanAuthorizationEntry { credentials: SorobanCredentials::AddressV2(credentials), root_invocation }
+            .to_xdr_base64(Limits::none())
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// What the network hashes and hands to the treasury's `__check_auth`.
+fn payload(
+    credentials: &SorobanAddressCredentials,
+    invocation: &SorobanAuthorizedInvocation,
+    passphrase: &str,
+) -> HashIdPreimage {
+    let network_id: [u8; 32] = Sha256::digest(passphrase).into();
+    HashIdPreimage::SorobanAuthorizationWithAddress(HashIdPreimageSorobanAuthorizationWithAddress {
+        network_id: network_id.into(),
+        nonce: credentials.nonce,
+        signature_expiration_ledger: credentials.signature_expiration_ledger,
+        address: credentials.address.clone(),
+        invocation: invocation.clone(),
+    })
+}
+
+fn xdr(value: &impl WriteXdr) -> Result<Vec<u8>, String> {
+    value.to_xdr(Limits::none()).map_err(|e| e.to_string())
+}
+fn bytes(value: Vec<u8>) -> Result<ScVal, String> {
+    Ok(ScVal::Bytes(ScBytes(value.try_into().map_err(|_| "too long")?)))
+}
+fn symbol(name: &str) -> ScVal {
+    ScVal::Symbol(ScSymbol(name.try_into().expect("a short name")))
+}
+
+/// Calls arrive from the server, so nothing in them is trusted.
+pub fn parse(call: &str) -> Result<InvokeContractArgs, String> {
+    let limits = Limits { depth: 16, len: 4_096 };
+    InvokeContractArgs::from_xdr_base64(call, limits).map_err(|_| "This request is damaged.".into())
+}
+
+/// What signing `call` does. Fails unless the text tells the whole truth about it.
+pub fn describe(call: &InvokeContractArgs, treasury: &ScAddress, usdc: &ScAddress) -> Result<String, String> {
+    let name = call.function_name.to_string();
+    let unknown = || format!("This app does not sign this \"{name}\" request.");
+    if call.contract_address == *usdc && usdc != treasury {
+        let ("transfer", [ScVal::Address(from), ScVal::Address(to), amount]) = (&*name, &call.args[..]) else {
+            return Err(unknown());
+        };
+        if from != treasury {
+            return Err("This request moves money that is not the treasury's.".into());
+        }
+        return Ok(format!("Send {} USDC from the treasury to {to}. This can't be undone.", usd(amount)?));
+    }
+    if call.contract_address != *treasury {
+        return Err("This request is for a contract that is not your treasury.".into());
+    }
+    match (&*name, &call.args[..]) {
+        ("set_policy", [ScVal::Map(Some(map))]) => {
+            let [outside, fee, day, transfer] = &map.0[..] else { return Err(unknown()) };
+            let names = ["max_exposure", "max_fee", "per_day", "per_transfer"].map(symbol);
+            if [outside, fee, day, transfer].map(|e| e.key.clone()) != names {
+                return Err(unknown());
+            }
+            Ok(format!(
+                "Set the limits to {} USDC per transfer, {} USDC per day and {} USDC outside at once, \
+                 with a bridge fee of up to {} USDC.",
+                usd(&transfer.val)?, usd(&day.val)?, usd(&outside.val)?, usd(&fee.val)?
+            ))
+        }
+        ("set_destination", [ScVal::U32(BASE_DOMAIN), ScVal::Bytes(wallet), ScVal::Bool(approved)]) => {
+            let Some((zeros, wallet)) = wallet.split_at_checked(12).filter(|(_, w)| w.len() == 20) else {
+                return Err(unknown());
+            };
+            if zeros != [0; 12] {
+                return Err(unknown());
+            }
+            let wallet = checksummed(wallet);
+            Ok(if *approved {
+                format!("Let the agent send money to {wallet} on Base.")
+            } else {
+                format!("Stop the agent from sending money to {wallet} on Base.")
+            })
+        }
+        ("set_frozen", [ScVal::Bool(true)]) => Ok("Freeze transfers.".into()),
+        ("set_frozen", [ScVal::Bool(false)]) => {
+            Ok("Unfreeze transfers. If someone may have the agent's key, change that key first.".into())
+        }
+        ("set_agent", [ScVal::Bytes(agent)]) if agent.len() == 32 => {
+            Ok(format!("Give the agent a new key, {}. Its old key stops working.", hex::encode(agent.as_slice())))
+        }
+        ("record_return", [total]) => Ok(format!(
+            "Save {} USDC as the total that came back, was spent or went to fees. \
+             You can raise it later, but not lower it.",
+            usd(total)?
+        )),
+        _ => Err(unknown()),
+    }
+}
+
+/// Every digit of an amount in Stellar's 7-decimal units.
+fn usd(amount: &ScVal) -> Result<String, String> {
+    let units: i128 = amount.clone().try_into().map_err(|_| "This request has an amount that is not a number.")?;
+    if units < 0 {
+        return Err("This request has an amount below zero.".into());
+    }
+    let digits = format!("{}.{:07}", units / 10_000_000, units % 10_000_000);
+    Ok(digits.trim_end_matches('0').trim_end_matches('.').into())
+}
+
+/// EIP-55: upper and lower case letters in an EVM address are a checksum.
+fn checksummed(wallet: &[u8]) -> String {
+    let address = hex::encode(wallet);
+    let sum = hex::encode(Keccak256::digest(&address));
+    let letters = address.chars().zip(sum.chars());
+    format!("0x{}", letters.map(|(c, s)| if s > '7' { c.to_ascii_uppercase() } else { c }).collect::<String>())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TREASURY: &str = "CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP";
+    const USDC: &str = "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA";
+
+    fn calls() -> Vec<(InvokeContractArgs, String)> {
+        let all: Vec<(String, String)> = serde_json::from_str(include_str!("calls.json")).unwrap();
+        all.into_iter().map(|(call, text)| (parse(&call).unwrap(), text)).collect()
+    }
+    fn read(call: &InvokeContractArgs) -> Result<String, String> {
+        describe(call, &TREASURY.parse().unwrap(), &USDC.parse().unwrap())
+    }
+
+    #[test]
+    fn says_the_same_as_the_page() {
+        for (call, text) in calls() {
+            assert_eq!(read(&call), Ok(text));
+        }
+    }
+
+    #[test]
+    fn refuses_what_it_cannot_explain() {
+        let all = calls();
+        let refused = |n: usize, change: &dyn Fn(&mut InvokeContractArgs)| {
+            let mut call = all[n].0.clone();
+            change(&mut call);
+            assert!(read(&call).is_err(), "signed {call:?}");
+        };
+        let arg = |call: &mut InvokeContractArgs, n: usize, value: ScVal| {
+            let mut args = call.args.to_vec();
+            args[n] = value;
+            call.args = args.try_into().unwrap();
+        };
+        let other: ScAddress = USDC.parse().unwrap();
+        // Another function, another contract, one argument more.
+        refused(3, &|c| c.function_name = ScSymbol("set_owner".try_into().unwrap()));
+        refused(3, &|c| c.contract_address = other.clone());
+        refused(7, &|c| c.contract_address = TREASURY.parse().unwrap());
+        refused(3, &|c| c.args = vec![ScVal::Bool(true), ScVal::Bool(true)].try_into().unwrap());
+        // A wallet on another chain, or with bytes that would not be shown.
+        refused(1, &|c| arg(c, 0, ScVal::U32(0)));
+        refused(1, &|c| arg(c, 1, ScVal::Bytes(ScBytes([1; 32].try_into().unwrap()))));
+        refused(1, &|c| arg(c, 1, ScVal::Bytes(ScBytes([0; 31].try_into().unwrap()))));
+        refused(5, &|c| arg(c, 0, ScVal::Bytes(ScBytes([7; 31].try_into().unwrap()))));
+        // Money that is not the treasury's, or less than nothing.
+        refused(7, &|c| arg(c, 0, ScVal::Address(other.clone())));
+        refused(7, &|c| arg(c, 2, ScVal::from(-1i128)));
+        // Limits with a missing, an extra or a renamed entry.
+        for name in ["per_day", "zzz"] {
+            refused(0, &|c| {
+                let ScVal::Map(Some(map)) = &c.args[0] else { panic!() };
+                let mut all = map.0.to_vec();
+                match name {
+                    "per_day" => all.retain(|e| e.key != symbol(name)),
+                    _ => all.push(stellar_xdr::ScMapEntry { key: symbol(name), val: ScVal::from(1i128) }),
+                }
+                arg(c, 0, ScVal::Map(Some(ScMap(all.try_into().unwrap()))));
+            });
+        }
+    }
+
+    #[test]
+    fn the_key_is_the_one_the_backup_gives() {
+        let key = Key::from_code(&"01".repeat(32)).unwrap();
+        assert_eq!(key.hash(), "83ee80fcbcaf4872ed023e55cb10d7a2b4f1336a182115ea9c000f7449a7a9b0");
+        // The browser's backup file works as it is, and so do spaces from a paper copy.
+        let file = format!(r#"{{"ownerSeed":"{}","treasury":"{TREASURY}"}}"#, "01".repeat(32));
+        assert_eq!(Key::from_code(&file).unwrap().hash(), key.hash());
+        assert_eq!(Key::from_code(&" 0101".repeat(16)).unwrap().hash(), key.hash());
+        assert!(Key::from_code("01").is_err());
+    }
+}

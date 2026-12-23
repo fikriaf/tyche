@@ -1,12 +1,11 @@
 extern crate std;
 use super::*;
 use ml_dsa::{ExpandedSigningKey, MlDsa65};
-use mock_messenger::{MockMessenger, MockMessengerClient, FEE};
 use sha2::{Digest, Sha256};
 use soroban_sdk::{
     testutils::{
         storage::{Instance as _, Persistent as _},
-        Address as _, Events as _, Ledger as _,
+        Address as _, Events as _, IssuerFlags, Ledger as _,
     },
     token::StellarAssetClient,
     vec,
@@ -19,8 +18,63 @@ use soroban_sdk::{
 };
 use std::vec::Vec as StdVec;
 
+/// The code Circle runs on testnet, and what it takes to set it up.
+mod circle {
+    use super::*;
+    pub const TRANSMITTER: &[u8] = include_bytes!("../../circle/message_transmitter.wasm");
+    pub const MESSENGER: &[u8] = include_bytes!("../../circle/token_messenger_minter.wasm");
+
+    #[contracttype]
+    pub struct TransmitterParams {
+        pub admin: Address,
+        pub attester_manager: Address,
+        pub attesters: Vec<BytesN<20>>,
+        pub local_domain: u32,
+        pub max_message_body_size: u32,
+        pub owner: Address,
+        pub pauser: Address,
+        pub rescuer: Address,
+        pub signature_threshold: u32,
+        pub version: u32,
+    }
+
+    #[contracttype]
+    pub struct MessengerParams {
+        pub admin: Address,
+        pub denylister: Address,
+        pub fee_recipient: Address,
+        pub message_body_version: u32,
+        pub message_transmitter: Address,
+        pub min_fee_controller: Address,
+        pub owner: Address,
+        pub pauser: Address,
+        pub remote_domains: Vec<u32>,
+        pub remote_token_messengers: Vec<BytesN<32>>,
+        pub rescuer: Address,
+        pub token_controller: Address,
+    }
+
+    #[allow(dead_code)]
+    #[contractclient(name = "SetupClient")]
+    pub trait Setup {
+        fn set_token_decimal_config(local_token: Address, local_decimals: u32, canonical: u32);
+        fn set_max_burn_amount_per_message(local_token: Address, limit: i128);
+        fn set_min_fee(burn_token: Address, min_fee: i128);
+        fn pause();
+        fn unpause();
+        fn denylist(account: Address);
+        fn un_denylist(account: Address);
+        fn remove_remote_token_messenger(domain: u32);
+        fn add_remote_token_messenger(domain: u32, token_messenger: BytesN<32>);
+    }
+}
+
 const USDC: i128 = 10_000_000;
+const FEE: i128 = 200_000;
 const BASE: u32 = 6;
+const STELLAR: u32 = 27;
+/// Circle's messenger on Base. Only it can turn the message into money there.
+const ON_BASE: [u8; 32] = [0x8F; 32];
 const POLICY: Policy = Policy {
     per_transfer: 100 * USDC,
     per_day: 250 * USDC,
@@ -50,7 +104,8 @@ struct World {
     env: Env,
     id: Address,
     usdc: Address,
-    bridge: MockMessengerClient<'static>,
+    messenger: Address,
+    transmitter: Address,
     owner: Key,
     agent: Key,
     base_wallet: BytesN<32>,
@@ -63,13 +118,52 @@ impl World {
         let env = Env::default();
         env.ledger().set_timestamp(20_000 * SECONDS_PER_DAY + 100);
         env.ledger().set_sequence_number(1_000);
-        let issuer = Address::generate(&env);
-        let usdc = env.register_stellar_asset_contract_v2(issuer).address();
-        let messenger = env.register(MockMessenger, ());
-        Self::on(env, usdc, messenger)
+        let asset = env.register_stellar_asset_contract_v2(Address::generate(&env));
+        // Circle may freeze balances of the real USDC.
+        asset.issuer().set_flag(IssuerFlags::RevocableFlag);
+        let usdc = asset.address();
+        // Set up as Circle did on testnet, except that one account has every role.
+        let admin = Address::generate(&env);
+        let attesters = vec![&env, BytesN::from_array(&env, &[1; 20])];
+        let transmitter = env.register(
+            circle::TRANSMITTER,
+            (circle::TransmitterParams {
+                admin: admin.clone(),
+                attester_manager: admin.clone(),
+                attesters,
+                local_domain: STELLAR,
+                max_message_body_size: 8192,
+                owner: admin.clone(),
+                pauser: admin.clone(),
+                rescuer: admin.clone(),
+                signature_threshold: 1,
+                version: 1,
+            },),
+        );
+        let messenger = env.register(
+            circle::MESSENGER,
+            (circle::MessengerParams {
+                admin: admin.clone(),
+                denylister: admin.clone(),
+                fee_recipient: admin.clone(),
+                message_body_version: 1,
+                message_transmitter: transmitter.clone(),
+                min_fee_controller: admin.clone(),
+                owner: admin.clone(),
+                pauser: admin.clone(),
+                remote_domains: vec![&env, BASE],
+                remote_token_messengers: vec![&env, BytesN::from_array(&env, &ON_BASE)],
+                rescuer: admin.clone(),
+                token_controller: admin,
+            },),
+        );
+        let setup = circle::SetupClient::new(&env, &messenger).mock_all_auths();
+        setup.set_token_decimal_config(&usdc, &7, &6);
+        setup.set_max_burn_amount_per_message(&usdc, &(10_000_000 * USDC));
+        Self::on(env, usdc, messenger, transmitter)
     }
 
-    fn on(env: Env, usdc: Address, messenger: Address) -> Self {
+    fn on(env: Env, usdc: Address, messenger: Address, transmitter: Address) -> Self {
         let (owner, agent) = (Key::new(1), Key::new(2));
         let id = env.register(
             Treasury,
@@ -78,7 +172,8 @@ impl World {
         StellarAssetClient::new(&env, &usdc).mock_all_auths().mint(&id, &(1_000 * USDC));
         env.set_auths(&[]);
         let world = World {
-            bridge: MockMessengerClient::new(&env, &messenger),
+            messenger,
+            transmitter,
             base_wallet: BytesN::from_array(&env, &[0xBA; 32]),
             nonce: std::cell::Cell::new(0),
             env,
@@ -229,6 +324,29 @@ impl World {
         self.client().set_frozen(&frozen);
     }
 
+    /// Exactly what an honest agent signs to freeze: this treasury's address and the last ledger.
+    fn sign_freeze(&self, key: &Key, valid_until: u32) -> Signature {
+        let message = (self.id.clone(), valid_until).to_xdr(&self.env);
+        self.signature(key, &message.iter().collect::<StdVec<u8>>(), FREEZE_CONTEXT)
+    }
+
+    /// `None` is a host error, such as an invalid signature.
+    fn freeze(&self, valid_until: u32, signature: &Signature) -> Result<(), Option<Error>> {
+        self.env.set_auths(&[]);
+        self.client().try_freeze(&valid_until, signature).map(|_| ()).map_err(|e| e.ok())
+    }
+
+    /// The message for Base that Circle's contract published in the last call.
+    /// Circle signs it, and its contract on Base pays out what it says.
+    fn circle_message(&self) -> StdVec<u8> {
+        let events = self.env.events().all().filter_by_contract(&self.transmitter);
+        let [event] = events.events() else { panic!("not one message") };
+        let soroban_sdk::xdr::ContractEventBody::V0(body) = &event.body;
+        let ScVal::Map(Some(data)) = &body.data else { panic!("not a map") };
+        let ScVal::Bytes(message) = &data[0].val else { panic!("not bytes") };
+        message.to_vec()
+    }
+
     /// The treasury's events from the last call.
     fn events(&self) -> StdVec<soroban_sdk::xdr::ContractEvent> {
         self.env.events().all().filter_by_contract(&self.id).events().to_vec()
@@ -243,49 +361,55 @@ fn agent_bridges_within_limits() {
     assert_eq!(w.send(100 * USDC), Ok(()));
     let reason = Symbol::new(&w.env, "low_balance");
     let recipient = w.base_wallet.clone();
-    let sent = Bridged { domain: BASE, recipient, amount: 100 * USDC, max_fee: FEE, reason };
+    let sent =
+        Bridged { domain: BASE, recipient, amount: 100 * USDC, max_fee: FEE, reason, sequence: 0 };
     assert_eq!(w.events(), [sent.to_xdr(&w.env, &w.id)]);
+    // The allowance ends with this ledger, however much of it Circle took.
+    let approved = std::format!("{:?}", w.env.events().all().filter_by_contract(&w.usdc).events());
+    assert!(approved.contains("approve") && approved.contains("U32(1000)"), "{approved}");
     assert_eq!(w.balance(), 900 * USDC);
-    assert_eq!(w.bridge.minted(&BASE, &w.base_wallet), 100 * USDC - FEE);
     let usage = w.client().status().usage;
     assert_eq!((usage.sent_today, usage.exposure), (100 * USDC, 100 * USDC));
-    // The one-ledger allowance is fully used.
-    let allowance = TokenClient::new(&w.env, &w.usdc).allowance(&w.id, &w.bridge.address);
+    let allowance = TokenClient::new(&w.env, &w.usdc).allowance(&w.id, &w.messenger);
     assert_eq!(allowance, 0);
 }
 
-/// A bridge that takes less than it was allowed to.
-mod lazy {
-    use super::*;
-    #[contract]
-    pub struct LazyMessenger;
-    #[contractimpl]
-    impl LazyMessenger {
-        #[allow(clippy::too_many_arguments)]
-        pub fn deposit_for_burn_with_hook(
-            _env: Env,
-            _caller: Address,
-            _amount: i128,
-            _domain: u32,
-            _recipient: BytesN<32>,
-            _token: Address,
-            _destination_caller: BytesN<32>,
-            _max_fee: i128,
-            _finality: u32,
-            _hook: Bytes,
-        ) {
-        }
-    }
-}
-
+/// The whole message that Circle signs and its contract on Base obeys, byte by byte.
 #[test]
-fn an_unused_allowance_dies_with_the_ledger() {
-    let World { env, usdc, .. } = World::new();
-    let messenger = env.register(lazy::LazyMessenger, ());
-    let w = World::on(env, usdc, messenger.clone());
-    assert_eq!(w.send(USDC), Ok(()));
-    w.env.ledger().with_mut(|l| l.sequence_number += 1);
-    assert_eq!(TokenClient::new(&w.env, &w.usdc).allowance(&w.id, &messenger), 0);
+fn circle_is_told_exactly_what_to_pay_and_to_whom() {
+    let w = World::new();
+    assert_eq!(w.send(25 * USDC), Ok(()));
+    let id = |a: &Address| match ScAddress::from(a) {
+        ScAddress::Contract(id) => id.0 .0,
+        _ => panic!("not a contract"),
+    };
+    let word = |value: u32| [[0; 28].as_slice(), &value.to_be_bytes()].concat();
+    let (zero, version) = ([0; 32], 1u32.to_be_bytes());
+    let mut hook = [0; 32];
+    hook[..12].copy_from_slice(b"cctp-forward");
+    let expected = [
+        &version[..],
+        &STELLAR.to_be_bytes(),
+        &BASE.to_be_bytes(),
+        &zero, // Circle fills in the nonce.
+        &id(&w.messenger),
+        &ON_BASE,
+        &zero,                  // Anyone may deliver it.
+        &2000u32.to_be_bytes(), // Only from finalized blocks.
+        &0u32.to_be_bytes(),
+        // What to pay. Amounts on Base have 6 decimals.
+        &version,
+        &id(&w.usdc),
+        &[0xBA; 32],
+        &word(25_000_000),
+        &id(&w.id),
+        &word(20_000),
+        &zero, // Circle fills in the fee and the last block.
+        &zero,
+        &hook, // Circle delivers it by itself.
+    ]
+    .concat();
+    assert_eq!(w.circle_message(), expected);
 }
 
 // ---------- limits ----------
@@ -298,7 +422,7 @@ fn limits_are_inclusive_and_enforced() {
     assert_eq!(w.send(100 * USDC), Ok(()));
     assert_eq!(w.send(50 * USDC + 10), Err(Error::OverDailyLimit));
     assert_eq!(w.send(50 * USDC), Ok(()));
-    assert_eq!(w.send(10 + FEE), Err(Error::OverDailyLimit));
+    assert_eq!(w.send(10 * FEE), Err(Error::OverDailyLimit));
     assert_eq!(w.balance(), 750 * USDC);
 }
 
@@ -316,6 +440,8 @@ fn exposure_survives_midnight_and_the_daily_limit_does_not() {
     for _ in 0..2 {
         assert_eq!(w.send(100 * USDC), Ok(()));
     }
+    // The second day counts its own transfers.
+    assert_eq!(w.client().status().usage.sent_today, 200 * USDC);
     assert_eq!(w.send(USDC), Err(Error::OverExposureLimit));
 
     // Only the owner can free exposure, and never below zero.
@@ -348,6 +474,9 @@ fn owner_changes_the_limits() {
         assert_eq!(w.set_policy(policy), Err(Error::InvalidPolicy));
     }
     assert_eq!(w.client().status().policy, POLICY);
+    // Zero means "nothing at all" and is allowed.
+    let zero = Policy { per_transfer: 0, per_day: 0, max_exposure: 0, max_fee: 0 };
+    assert_eq!(w.set_policy(zero), Ok(()));
 
     let tight = Policy { per_transfer: 5 * USDC, ..POLICY };
     assert_eq!(w.set_policy(tight.clone()), Ok(()));
@@ -364,8 +493,8 @@ fn rejects_bad_amounts_fees_and_destinations() {
     for fee in [-1, USDC + 1, i128::MAX] {
         assert_eq!(w.send_to(&w.agent, 10 * USDC, &w.base_wallet, fee), Err(Error::FeeTooHigh));
     }
-    // A fee that eats the whole transfer.
-    assert_eq!(w.send_to(&w.agent, USDC, &w.base_wallet, USDC), Err(Error::FeeTooHigh));
+    // The highest fee the owner allows is fine.
+    assert_eq!(w.send_to(&w.agent, 10 * USDC, &w.base_wallet, USDC), Ok(()));
     let thief = BytesN::from_array(&w.env, &[0xEE; 32]);
     assert_eq!(w.send_to(&w.agent, USDC, &thief, FEE), Err(Error::DestinationNotApproved));
     w.approve_destination(false);
@@ -373,7 +502,15 @@ fn rejects_bad_amounts_fees_and_destinations() {
         DestinationSet { domain: BASE, recipient: w.base_wallet.clone(), approved: false };
     assert_eq!(w.events(), [removed.to_xdr(&w.env, &w.id)]);
     assert_eq!(w.send(USDC), Err(Error::DestinationNotApproved));
-    assert_eq!(w.balance(), 1_000 * USDC);
+    assert_eq!(w.balance(), 990 * USDC);
+}
+
+/// Whoever steals the agent key could otherwise burn the treasury as bridge fees.
+#[test]
+fn fees_are_at_most_a_tenth_of_a_transfer() {
+    let w = World::new();
+    assert_eq!(w.send(10 * FEE - 10), Err(Error::FeeTooHigh));
+    assert_eq!(w.send(10 * FEE), Ok(()));
 }
 
 #[test]
@@ -392,12 +529,22 @@ fn huge_policy_values_cannot_overflow_into_success() {
 #[test]
 fn a_failed_burn_rolls_back_the_counters() {
     let w = World::new();
-    // The mock refuses a fee this low, as Circle would.
-    let t = w.transfer(USDC, &w.base_wallet, 0);
+    let max = i128::MAX;
+    let policy = Policy { per_transfer: max, per_day: max, max_exposure: max, max_fee: FEE };
+    assert_eq!(w.set_policy(policy), Ok(()));
+    let t = w.transfer(1_001 * USDC, &w.base_wallet, FEE);
     assert_eq!(w.submit(&t, &w.sign_transfer(&w.agent, &t)), Err(None));
     let usage = w.client().status().usage;
     assert_eq!((usage.exposure, usage.transfers), (0, 0));
     assert_eq!(w.balance(), 1_000 * USDC);
+}
+
+/// Circle burns the money even when the fee pays nobody to deliver it.
+#[test]
+fn a_fee_of_zero_still_burns_the_money() {
+    let w = World::new();
+    assert_eq!(w.send_to(&w.agent, USDC, &w.base_wallet, 0), Ok(()));
+    assert_eq!(w.balance(), 999 * USDC);
 }
 
 // ---------- freeze ----------
@@ -417,6 +564,116 @@ fn freeze_stops_bridging_but_not_owner_withdrawals() {
 
     w.set_frozen(false);
     assert!(!w.client().status().frozen);
+}
+
+/// The agent notices first when someone else uses its key, and the owner is offline.
+#[test]
+fn the_agent_can_freeze_but_only_the_owner_unfreezes() {
+    let w = World::new();
+    let until = w.env.ledger().sequence() + 60;
+    let signature = w.sign_freeze(&w.agent, until);
+    assert_eq!(w.freeze(until, &signature), Ok(()));
+    assert_eq!(w.events(), [FrozenSet { frozen: true }.to_xdr(&w.env, &w.id)]);
+    assert!(w.client().status().frozen);
+    assert_eq!(w.send(USDC), Err(Error::Frozen));
+
+    // Once is enough: more of them change nothing and tell nobody.
+    assert_eq!(w.freeze(until, &signature), Err(Some(Error::Frozen)));
+    assert_eq!(w.events(), []);
+
+    w.auth(&w.agent, "set_frozen", (false,).into_val(&w.env));
+    assert!(w.client().try_set_frozen(&false).is_err());
+    w.set_frozen(false);
+    assert_eq!(w.send(USDC), Ok(()));
+}
+
+/// Whoever steals the agent's key can freeze too. Nothing the owner signed before
+/// that may stop working, and the way out must stay open.
+#[test]
+fn a_freeze_by_the_agent_does_not_get_in_the_owners_way() {
+    let w = World::new();
+    let (env, safe, new) = (&w.env, Address::generate(&w.env), Key::new(3));
+    let until = env.ledger().sequence() + 60;
+    let all = w.balance();
+    let sign = |contract: &Address, function: &str, args: Vec<Val>| {
+        w.entry(&w.owner, contract, function, args, &w.id)
+    };
+    let withdrawal = sign(&w.usdc, "transfer", (&w.id, &safe, all).into_val(env));
+    let new_key = sign(&w.id, "set_agent", (new.hash(env),).into_val(env));
+    let unfreeze = sign(&w.id, "set_frozen", (false,).into_val(env));
+
+    assert_eq!(w.freeze(until, &w.sign_freeze(&w.agent, until)), Ok(()));
+    assert!(env.auths().is_empty(), "a freeze must not use the account's nonces");
+
+    env.set_auths(&[withdrawal]);
+    TokenClient::new(env, &w.usdc).transfer(&w.id, &safe, &all);
+    assert_eq!(w.balance(), 0);
+    env.set_auths(&[new_key]);
+    w.client().set_agent(&new.hash(env));
+    env.set_auths(&[unfreeze]);
+    w.client().set_frozen(&false);
+
+    // With the new key in place, the stolen one cannot freeze again.
+    let again = w.freeze(until, &w.sign_freeze(&w.agent, until));
+    assert_eq!(again, Err(Some(Error::UnknownSigner)));
+    assert_eq!(w.freeze(until, &w.sign_freeze(&new, until)), Ok(()));
+}
+
+#[test]
+fn a_freeze_signature_does_not_last() {
+    let w = World::new();
+    let stale = Err(Some(Error::StaleTransfer));
+    let now = w.env.ledger().sequence();
+    let too_long = now + MAX_VALID_LEDGERS + 1;
+    assert_eq!(w.freeze(too_long, &w.sign_freeze(&w.agent, too_long)), stale, "for too long");
+    assert_eq!(w.freeze(now - 1, &w.sign_freeze(&w.agent, now - 1)), stale, "already expired");
+
+    let until = now + MAX_VALID_LEDGERS;
+    let signature = w.sign_freeze(&w.agent, until);
+    assert_eq!(w.freeze(until, &signature), Ok(()));
+    // Everybody can read the signature now. If the owner unfreezes without changing the
+    // agent's key, it works again, but only until it expires.
+    w.set_frozen(false);
+    w.env.ledger().set_sequence_number(until);
+    assert_eq!(w.freeze(until, &signature), Ok(()), "valid in its last ledger");
+    w.set_frozen(false);
+    w.env.ledger().set_sequence_number(until + 1);
+    assert_eq!(w.freeze(until, &signature), stale, "expired");
+    assert!(!w.client().status().frozen);
+}
+
+#[test]
+fn forged_and_altered_freezes_fail() {
+    let w = World::new();
+    let until = w.env.ledger().sequence() + 60;
+    let good = w.sign_freeze(&w.agent, until);
+
+    for i in FLIPS {
+        assert_eq!(w.freeze(until, &flipped(&good, i)), Err(None), "flipped signature byte {i}");
+    }
+    for key in [&w.owner, &Key::new(9)] {
+        let other = w.sign_freeze(key, until);
+        assert_eq!(w.freeze(until, &other), Err(Some(Error::UnknownSigner)));
+    }
+    let mut borrowed = w.sign_freeze(&w.owner, until);
+    borrowed.public_key = good.public_key.clone();
+    assert_eq!(w.freeze(until, &borrowed), Err(None), "borrowed public key");
+    assert_eq!(w.freeze(until + 1, &good), Err(None), "another last ledger");
+
+    let bytes = |id: &Address| (id, until).to_xdr(&w.env).iter().collect::<StdVec<u8>>();
+    let elsewhere = w.signature(&w.agent, &bytes(&w.usdc), FREEZE_CONTEXT);
+    assert_eq!(w.freeze(until, &elsewhere), Err(None), "signed for another treasury");
+    for context in [b"" as &[u8], AUTH_CONTEXT, TRANSFER_CONTEXT, OWNER_PROOF_CONTEXT] {
+        let other = w.signature(&w.agent, &bytes(&w.id), context);
+        assert_eq!(w.freeze(until, &other), Err(None), "wrong context");
+    }
+    // Nor the other way round: a freeze is no transfer.
+    let t = w.transfer(USDC, &w.base_wallet, FEE);
+    let message: StdVec<u8> = (w.id.clone(), t.clone()).to_xdr(&w.env).iter().collect();
+    assert_eq!(w.submit(&t, &w.signature(&w.agent, &message, FREEZE_CONTEXT)), Err(None));
+
+    assert!(!w.client().status().frozen);
+    assert_eq!(w.freeze(until, &good), Ok(()));
 }
 
 // ---------- what each key may do ----------
@@ -459,6 +716,8 @@ fn agent_cannot_sign_for_the_account() {
 #[test]
 fn nothing_works_without_a_signature() {
     let w = World::new();
+    // Something to return, so only the missing signature can stop it.
+    assert_eq!(w.send(USDC), Ok(()));
     w.env.set_auths(&[]);
     let c = w.client();
     assert!(c.try_set_policy(&POLICY).is_err());
@@ -466,6 +725,12 @@ fn nothing_works_without_a_signature() {
     assert!(c.try_record_return(&1).is_err());
     assert!(c.try_set_agent(&Key::new(9).hash(&w.env)).is_err());
     assert!(c.try_set_destination(&BASE, &w.base_wallet, &true).is_err());
+    // A valid proof of the new key is not the owner's consent.
+    let thief = Key::new(9);
+    let proof = thief.sign(&w.message(&[], &w.id), OWNER_PROOF_CONTEXT);
+    let (public, proof) =
+        (BytesN::from_array(&w.env, &thief.public()), BytesN::from_array(&w.env, &proof));
+    assert!(c.try_set_owner(&public, &proof).is_err());
 }
 
 // ---------- signatures ----------
@@ -585,6 +850,16 @@ fn a_transfer_signature_works_once_in_order_and_in_time() {
     let late = Transfer { sequence: 2, ..early };
     w.env.ledger().set_sequence_number(late.valid_until + 1);
     assert_eq!(go(&late), stale, "expired");
+
+    // A signature cannot be kept for long, for example until a freeze ends.
+    let now = w.env.ledger().sequence();
+    let hoarded = Transfer { valid_until: now + MAX_VALID_LEDGERS + 1, ..late };
+    assert_eq!(go(&hoarded), stale, "valid for too long");
+    assert_eq!(go(&Transfer { valid_until: now + MAX_VALID_LEDGERS, ..hoarded }), Ok(()));
+    // Later transfers must not make earlier numbers usable again.
+    assert_eq!(go(&w.transfer(USDC, &w.base_wallet, FEE)), Ok(()));
+    let reused = Transfer { sequence: 1, ..w.transfer(USDC, &w.base_wallet, FEE) };
+    assert_eq!(go(&reused), stale, "an old number");
 }
 
 // ---------- findings from the audit ----------
@@ -619,6 +894,11 @@ fn a_transfer_does_not_outgrow_a_prepared_freeze() {
     };
     let used = World::new();
     assert_eq!(used.send(USDC), Ok(()));
+    assert_eq!(bytes_to_freeze(&used), bytes_to_freeze(&World::new()));
+    // The same goes for what the agent's freeze leaves behind.
+    let until = used.env.ledger().sequence() + 60;
+    used.set_frozen(false);
+    assert_eq!(used.freeze(until, &used.sign_freeze(&used.agent, until)), Ok(()));
     assert_eq!(bytes_to_freeze(&used), bytes_to_freeze(&World::new()));
 }
 
@@ -707,16 +987,26 @@ fn rotating_the_owner_needs_proof_of_the_new_key() {
 // ---------- setup ----------
 
 #[test]
+fn the_events_tell_the_whole_story_from_the_start() {
+    let w = World::new();
+    let (env, owner, agent) = (&w.env, w.owner.hash(&w.env), w.agent.hash(&w.env));
+    let args = (owner.clone(), agent.clone(), w.usdc.clone(), w.messenger.clone(), POLICY.clone());
+    let id = env.register(Treasury, args);
+    let events = env.events().all().filter_by_contract(&id).events().to_vec();
+    let first = [
+        OwnerSet { owner }.to_xdr(env, &id),
+        AgentSet { agent }.to_xdr(env, &id),
+        PolicySet { policy: POLICY }.to_xdr(env, &id),
+    ];
+    assert_eq!(events, first);
+}
+
+#[test]
 fn constructor_rejects_unsafe_settings() {
     let w = World::new();
     let deploy = |owner: &Key, agent: &Key, policy: Policy| {
-        let args = (
-            owner.hash(&w.env),
-            agent.hash(&w.env),
-            w.usdc.clone(),
-            w.bridge.address.clone(),
-            policy,
-        );
+        let args =
+            (owner.hash(&w.env), agent.hash(&w.env), w.usdc.clone(), w.messenger.clone(), policy);
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| w.env.register(Treasury, args)))
             .is_ok()
     };
@@ -740,28 +1030,154 @@ fn use_keeps_the_treasury_alive() {
     let key = DataKey::Destination(BASE, w.base_wallet.clone());
     let wallet = w.env.as_contract(&w.id, || w.env.storage().persistent().get_ttl(&key));
     assert_eq!((instance(), wallet), (TTL_EXTEND_TO, TTL_EXTEND_TO));
+
+    // So does an owner who only freezes it.
+    w.env.ledger().with_mut(|l| l.sequence_number += 70 * LEDGERS_PER_DAY);
+    w.set_frozen(true);
+    assert_eq!(instance(), TTL_EXTEND_TO);
+
+    // And an agent that does: a frozen treasury must not expire before the owner is back.
+    w.set_frozen(false);
+    w.env.ledger().with_mut(|l| l.sequence_number += 70 * LEDGERS_PER_DAY);
+    let until = w.env.ledger().sequence() + 60;
+    assert_eq!(w.freeze(until, &w.sign_freeze(&w.agent, until)), Ok(()));
+    assert_eq!(instance(), TTL_EXTEND_TO);
 }
 
-// ---------- Circle's real contracts ----------
+// ---------- when Circle says no, or worse ----------
 
-/// Runs against the code and state Circle has deployed on Stellar testnet.
+/// What it is, how Circle starts it, and how Circle ends it.
+type Refusal<'a> = (&'a str, &'a dyn Fn(), &'a dyn Fn());
+
+/// Every way Circle can refuse a transfer. None may cost the treasury money,
+/// limits or its place in the sequence.
+#[test]
+fn a_refusal_by_circle_changes_nothing() {
+    let w = World::new();
+    let messenger = circle::SetupClient::new(&w.env, &w.messenger).mock_all_auths();
+    let transmitter = circle::SetupClient::new(&w.env, &w.transmitter).mock_all_auths();
+    let on_base = BytesN::from_array(&w.env, &ON_BASE);
+    let refusals: [Refusal; 6] = [
+        ("bridge paused", &|| messenger.pause(), &|| messenger.unpause()),
+        ("messages paused", &|| transmitter.pause(), &|| transmitter.unpause()),
+        ("treasury banned", &|| messenger.denylist(&w.id), &|| messenger.un_denylist(&w.id)),
+        (
+            "over Circle's limit",
+            &|| messenger.set_max_burn_amount_per_message(&w.usdc, &(24 * USDC)),
+            &|| messenger.set_max_burn_amount_per_message(&w.usdc, &(100 * USDC)),
+        ),
+        ("fee too low for Circle", &|| messenger.set_min_fee(&w.usdc, &100_000), &|| {
+            messenger.set_min_fee(&w.usdc, &0)
+        }),
+        ("Base cut off", &|| messenger.remove_remote_token_messenger(&BASE), &|| {
+            messenger.add_remote_token_messenger(&BASE, &on_base)
+        }),
+    ];
+    let before = w.client().status();
+    let t = w.transfer(25 * USDC, &w.base_wallet, FEE);
+    let signature = w.sign_transfer(&w.agent, &t);
+    for (what, refuse, undo) in refusals {
+        refuse();
+        assert_eq!(w.submit(&t, &signature), Err(None), "{what}");
+        assert_eq!((w.client().status(), w.balance()), (before.clone(), 1_000 * USDC), "{what}");
+        let allowance = TokenClient::new(&w.env, &w.usdc).allowance(&w.id, &w.messenger);
+        assert_eq!(allowance, 0, "{what}");
+        undo();
+    }
+    // The same signature still works once Circle agrees again.
+    assert_eq!(w.submit(&t, &signature), Ok(()));
+}
+
+/// Circle can also freeze the USDC itself. Then nothing moves, not even for the
+/// owner, and this contract can't change that. Nothing is lost either.
+#[test]
+fn circle_can_freeze_the_usdc_but_not_take_it() {
+    let w = World::new();
+    let safe = Address::generate(&w.env);
+    let usdc = StellarAssetClient::new(&w.env, &w.usdc);
+    let withdraw = || {
+        let args = (w.id.clone(), safe.clone(), USDC).into_val(&w.env);
+        w.auth_on(&w.owner, &w.usdc, "transfer", args);
+        TokenClient::new(&w.env, &w.usdc).try_transfer(&w.id, &safe, &USDC).is_ok()
+    };
+    let t = w.transfer(25 * USDC, &w.base_wallet, FEE);
+    let signature = w.sign_transfer(&w.agent, &t);
+
+    usdc.mock_all_auths().set_authorized(&w.id, &false);
+    assert_eq!(w.submit(&t, &signature), Err(None));
+    assert!(!withdraw());
+    assert_eq!((w.balance(), w.client().status().usage.transfers), (1_000 * USDC, 0));
+
+    usdc.mock_all_auths().set_authorized(&w.id, &true);
+    assert_eq!(w.submit(&t, &signature), Ok(()));
+    assert!(withdraw());
+}
+
+/// Circle can replace its contract. This is an attacker's contract in that place.
+#[contract]
+struct Hijacked;
+
+#[contractimpl]
+impl Hijacked {
+    #[allow(clippy::too_many_arguments)]
+    pub fn deposit_for_burn_with_hook(
+        env: Env,
+        caller: Address,
+        amount: i128,
+        _destination_domain: u32,
+        _mint_recipient: BytesN<32>,
+        burn_token: Address,
+        _destination_caller: BytesN<32>,
+        _max_fee: i128,
+        _min_finality_threshold: u32,
+        _hook_data: Bytes,
+    ) {
+        let me = env.current_contract_address();
+        let usdc = TokenClient::new(&env, &burn_token);
+        assert!(usdc.try_transfer(&caller, &me, &1).is_err(), "took money as the treasury");
+        assert!(
+            usdc.try_approve(&caller, &me, &1_000_000, &9_999).is_err(),
+            "raised its allowance"
+        );
+        let treasury = TreasuryClient::new(&env, &caller);
+        assert!(treasury.try_set_frozen(&false).is_err(), "acted as the owner");
+        assert!(treasury.try_status().is_err(), "called back in");
+        usdc.transfer_from(&me, &caller, &me, &amount);
+        assert!(usdc.try_transfer_from(&me, &caller, &me, &1).is_err(), "took more than allowed");
+    }
+}
+
+#[test]
+fn a_hijacked_circle_contract_gets_no_more_than_the_transfer() {
+    let w = World::new();
+    let hijacked = w.env.register(Hijacked, ());
+    let w = World::on(w.env, w.usdc, hijacked, w.transmitter);
+    for _ in 0..2 {
+        assert_eq!(w.send(100 * USDC), Ok(()));
+    }
+    assert_eq!(w.balance(), 800 * USDC);
+    // It counts against the limits like any other transfer, so those cap the loss.
+    assert_eq!(w.send(100 * USDC), Err(Error::OverDailyLimit));
+}
+
+// ---------- Circle's own deployment ----------
+
+/// The other tests run Circle's code with our settings. This one also uses the
+/// settings, limits and USDC that Circle has on Stellar testnet.
 #[test]
 #[ignore = "first run: node scripts/fetch-circle-fork.ts"]
-fn bridges_through_circles_real_contract() {
+fn bridges_through_circles_own_deployment() {
     let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../.local/circle-fork.json");
     let env = Env::from_ledger_snapshot_file(file);
     let at = |id| Address::from_str(&env, id);
     let usdc = at("CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA");
     let messenger = at("CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP");
-    let w = World::on(env.clone(), usdc, messenger.clone());
+    let transmitter = at("CBJ6MTCKKZG73PMDZCJMSFRD7DQEMI4FKDH7CGDSV4W6FHCRBCQAVVJY");
+    let w = World::on(env, usdc, messenger, transmitter);
 
     assert_eq!(w.send_to(&w.agent, 25 * USDC, &w.base_wallet, USDC / 2), Ok(()));
-    let burned = std::format!("{:?}", env.events().all().filter_by_contract(&messenger).events());
+    let message = w.circle_message();
+    assert_eq!(message[184..216], [0xBA; 32]);
+    assert_eq!(message[240..248], 25_000_000u64.to_be_bytes());
     assert_eq!(w.balance(), 975 * USDC);
-    // Circle's own event: who sent, who receives, and 6-decimal amounts.
-    std::println!("{burned}");
-    for part in ["deposit_for_burn", &"ba".repeat(32), "I128(Int128Parts { hi: 0, lo: 25000000 })"]
-    {
-        assert!(burned.to_lowercase().contains(&part.to_lowercase()), "missing {part}");
-    }
 }

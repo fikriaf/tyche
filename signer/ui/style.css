@@ -1,0 +1,29 @@
+:root {
+  color-scheme: light dark;
+  font: 16px/1.5 system-ui, sans-serif;
+  --line: light-dark(#c9cede, #3a4160);
+  --main: light-dark(#2a3bd0, #a9b6ff);
+  --on-main: light-dark(#fff, #10142a);
+}
+body { margin: 0; background: light-dark(#fff, #10142a); color: light-dark(#10142a, #eceffc); }
+main { max-width: 32rem; margin: auto; padding: 2rem 1.5rem; }
+h1 { font-size: 1.5rem; line-height: 1.25; margin: 0 0 0.75rem; text-wrap: balance; }
+form { margin-block: 1.5rem; }
+label { display: block; }
+input, textarea {
+  box-sizing: border-box; width: 100%; margin-block: 0.5rem; padding: 0.6rem; font: inherit;
+  color: inherit; background: none; border: 1px solid var(--line); border-radius: 6px;
+}
+button {
+  font: inherit; margin: 0.25rem 0.5rem 0.25rem 0; padding: 0.55rem 1rem; color: inherit; background: none;
+  border: 1px solid var(--line); border-radius: 6px; cursor: pointer;
+}
+.main { background: var(--main); color: var(--on-main); border-color: var(--main); }
+button:disabled { opacity: 0.45; cursor: default; }
+:focus-visible { outline: 2px solid var(--main); outline-offset: 2px; }
+.text { font-size: 1.25rem; padding: 1rem; border: 1px solid var(--line); border-radius: 6px; }
+.text, dd, .code { overflow-wrap: anywhere; }
+.code { font: 1.1rem/1.7 ui-monospace, monospace; user-select: all; }
+dl { margin-block: 1.5rem; }
+dt { opacity: 0.7; }
+dd { margin: 0 0 0.75rem; }

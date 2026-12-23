@@ -14,25 +14,25 @@ import { proportional, Table, type TableColumn } from "@astryxdesign/core/Table"
 import { Text } from "@astryxdesign/core/Text";
 import { Timestamp } from "@astryxdesign/core/Timestamp";
 import { VStack } from "@astryxdesign/core/VStack";
-import { usd } from "../../backend/src/agent.ts";
+import { usd } from "../../backend/src/treasury.ts";
 import { BalanceChart } from "./chart.tsx";
 import { ConvertButton } from "./convert.tsx";
-import { agentNews, blockedBy, friendly, OUTSIDE } from "./news.ts";
+import { agentNews, alarm, blockedBy, friendly, OUTSIDE } from "./news.ts";
 import { About, AddUsdc, Address, Local, useAct, useTreasury } from "./parts.tsx";
 import { useSettings } from "./settings.ts";
 import { amount, api, exact, onItsWay, recordSpent, setApproved, units, type Live, type Transfer } from "./treasury.ts";
 import { Vault } from "./vault.tsx";
 
 export function Overview() {
-  const { state, mine, gone } = useTreasury();
+  const { state, canAct, gone } = useTreasury();
   // One step at a time: first the approval, then the money.
-  const next = !mine || state.status.frozen ? null : !state.approved ? "approve" : units(state.balance) ? null : "fund";
+  const next = !canAct || state.status.frozen ? null : !state.approved ? "approve" : units(state.balance) ? null : "fund";
   return (
     <VStack gap={6}>
       {next && <Next step={next} />}
       <Balances hasActions={next !== "fund"} />
-      {/* Less than 1 USDC is mostly bridge fees, and matters only when it stops the refills. */}
-      {mine && gone >= (blockedBy(state) === OUTSIDE ? 1n : 10_000_000n) && <Spent />}
+      {/* Less than 1 USDC is mostly bridge fees, and matters only when it stops the refills. After a theft it was not the owner. */}
+      {canAct && !alarm(state) && gone >= (blockedBy(state) === OUTSIDE ? 1n : 10_000_000n) && <Spent />}
       <BalanceChart />
       <div className="pair">
         <Agent />
@@ -117,6 +117,7 @@ function Balances({ hasActions }: { hasActions: boolean }) {
   const safe = units(state.balance), remote = units(state.remote), known = state.remote !== null;
   const coming = onItsWay(state);
   const note = !known ? "Can't read the Base balance right now."
+    : state.transfers.some((t) => t.status === "undelivered") ? "Circle did not deliver a refill. See Agent below."
     : coming ? `${usd(coming)} on its way.`
     : state.status.frozen ? "No refills while transfers are frozen."
     : !state.approved ? "No refills until you approve it."
@@ -253,6 +254,7 @@ function Meter({ label, used, limit, note, isGold }: { label: string; used: bigi
 const STATUS: Record<string, [words: string, look: StatusDotVariant]> = {
   sending: ["Sending", "neutral"],
   burned: ["On its way to Base", "warning"],
+  undelivered: ["Left Stellar, but Circle did not deliver it", "error"],
   arrived: ["Arrived on Base", "success"],
   failed: ["Failed, nothing moved", "error"],
 };

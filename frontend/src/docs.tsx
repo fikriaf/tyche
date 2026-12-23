@@ -80,8 +80,8 @@ const PARTS: Record<string, [group: string, title: string, body: ReactNode]> = {
       <Banner status="info" title="This runs on test networks" description="The USDC is test money, and nobody has audited the contract. Don't put real money in it." />
       <Facts head={["Word", "What it means"]} rows={[
         ["Treasury", "A contract on Stellar that holds your USDC. Only your owner key can withdraw from it."],
-        ["Owner key", "The key that controls everything. It is made in your browser and stays there, so keep the backup file safe."],
-        ["Agent", "A program that watches your Base wallet and asks for a refill when it runs low. It has its own key, which can't withdraw or change limits."],
+        ["Owner key", "The key that controls everything. It belongs in the signer app. For a demo it can live in your browser instead."],
+        ["Agent", "A program that watches your Base wallet and asks for a refill when it runs low. It has its own key, which can't withdraw or change limits. If someone else uses that key, the agent freezes transfers."],
         ["Outside", "Money that left Stellar and is not recorded as spent yet. The contract stops refills when too much is outside."],
       ]} />
     </>
@@ -89,11 +89,11 @@ const PARTS: Record<string, [group: string, title: string, body: ReactNode]> = {
   first: ["Guide", "First steps", (
     <>
       <ol className="steps">
-        <li><strong>Create your treasury.</strong> Open the <Link href="/dashboard" hasUnderline>dashboard</Link> and press Create treasury. Your browser makes the owner key and downloads a backup file.</li>
+        <li><strong>Create your treasury.</strong> Connect the signer app to <C>{here}</C>. For a quick demo, open the <Link href="/dashboard" hasUnderline>dashboard</Link> and make the key in your browser instead. A backup file downloads.</li>
         <li><strong>Approve your Base wallet.</strong> The agent can only send to a wallet you approved.</li>
         <li><strong>Add USDC.</strong> Send it to your treasury address, or scan the QR code. On testnet you can get free test USDC from Circle.</li>
         <li><strong>Check the limits.</strong> Rules has three: per transfer, per day, and the most that may be outside at once.</li>
-        <li><strong>Set a password.</strong> Settings can lock your key, so moving money takes this browser and your password.</li>
+        <li><strong>Set a password.</strong> If your key is in the browser, Settings can lock it, so moving money takes this browser and your password.</li>
       </ol>
       <P>If something looks wrong, press Freeze transfers at the top of the dashboard. The agent stops at once, and you can still withdraw.</P>
     </>
@@ -128,7 +128,7 @@ const PARTS: Record<string, [group: string, title: string, body: ReactNode]> = {
       </P>
       <Code label="Terminal">{`git clone ${REPO}.git\ncd Stellar\nnpm run demo`}</Code>
       <P>
-        This starts a local Stellar network and the app on <C>http://127.0.0.1:4000</C>. To use testnet instead, copy{" "}
+        This starts a local Stellar network, a local copy of Base Sepolia and the app on <C>http://127.0.0.1:4000</C>. To use testnet instead, copy{" "}
         <C>.env.example</C> to <C>.env.local</C> and set <C>STELLAR_NETWORK=testnet</C>. Keep <C>HOST</C> at{" "}
         <C>127.0.0.1</C>: the server has no login, so don't put it on the internet as it is.
       </P>
@@ -158,6 +158,7 @@ const PARTS: Record<string, [group: string, title: string, body: ReactNode]> = {
         [<C>set_policy(policy)</C>, "Owner. Sets the limits per transfer, per day and outside at once, and the highest bridge fee."],
         [<C>set_destination(domain, recipient, approved)</C>, "Owner. Approves a wallet on another chain, or takes the approval back."],
         [<C>set_frozen(frozen)</C>, "Owner. Stops or allows every agent transfer."],
+        [<C>freeze(valid_until, signature)</C>, "Agent. Stops its own transfers when someone else uses its key. Only the owner can undo it."],
         [<C>record_return(total)</C>, "Owner. Records how much was spent or sent back, as a total since the start. It can't go down."],
         [<C>set_agent(agent)</C>, "Owner. Gives the agent another key."],
         [<C>set_owner(public_key, proof)</C>, "Owner. Moves control to a new owner key, which has to sign too."],
@@ -193,7 +194,10 @@ const PARTS: Record<string, [group: string, title: string, body: ReactNode]> = {
         <Facts head={["Field", "What it holds"]} rows={[
           [<C>balance</C>, "USDC in the treasury."],
           [<C>remote</C>, "USDC in the Base wallet, or null when Base can't be read."],
-          [<C>transfers</C>, "The last 20 refills. The status is sending, burned (it left Stellar), arrived or failed."],
+          [<C>transfers</C>, "The last 20 refills. The status is sending, burned (it left Stellar), undelivered (Circle did not pass it on), arrived or failed."],
+          [<C>onTheWay</C>, "USDC that left Stellar, or may have, and is not on Base yet."],
+          [<C>oldWallets</C>, "Earlier Base wallets that the treasury would still pay."],
+          [<C>request</C>, "What the signer app was last asked to sign, and the answer once there is one."],
           [<C>thought</C>, "Why the agent did or did not act last time, in one sentence."],
         ]} />
       </Endpoint>
@@ -216,7 +220,8 @@ const PARTS: Record<string, [group: string, title: string, body: ReactNode]> = {
       <Endpoint method="POST" path="/api/owner">
         <P>
           Sends a call that the owner already signed, and pays the network fee for it. Both fields are XDR in base64. The
-          server relays only owner functions and USDC withdrawals from this treasury.
+          server relays only owner functions and USDC withdrawals from this treasury. When the same withdrawal was sent
+          before, it answers 409 once and says how that ended, so that nobody pays twice by accident.
         </P>
         <Code label="Body">{`{ "call": "<InvokeContractArgs>", "auth": "<SorobanAuthorizationEntry>" }`}</Code>
         <P>
@@ -234,6 +239,14 @@ await fetch("${here}/api/owner", {
   body: JSON.stringify({ call: invokeArgs(call).toXdr("base64"), auth: auth.toXdr("base64") }),
 });`}</Code>
       </Endpoint>
+      <Endpoint method="POST" path="/api/request">
+        <P>Leaves a call for the owner's signer app, which shows it and signs only after a yes. The answer appears as <C>request</C> in the state.</P>
+        <Code label="Body">{`{ "call": "<InvokeContractArgs>" }`}</Code>
+      </Endpoint>
+      <Endpoint method="POST" path="/api/agent-key">
+        <P>Prepares a new agent key and returns its hash. It works only after the owner signs <C>set_agent</C> with that hash.</P>
+        <Code label="Answer">{`{ "agent": "<hash in hex>" }`}</Code>
+      </Endpoint>
     </>
   )],
   errors: ["Developers", "Errors", (
@@ -242,7 +255,7 @@ await fetch("${here}/api/owner", {
       <Facts head={["Name", "What happened"]} rows={[
         [<C>UnknownSigner</C>, "This key may not sign for that."],
         [<C>StaleTransfer</C>, "The signature was used before, or it has expired."],
-        [<C>Frozen</C>, "The owner froze transfers."],
+        [<C>Frozen</C>, "Transfers are frozen."],
         [<C>InvalidAmount</C>, "The amount or total makes no sense, for example more than what went out."],
         [<C>DestinationNotApproved</C>, "The owner never approved this wallet."],
         [<C>FeeTooHigh</C>, "The bridge asks for more than the owner allows."],
@@ -250,11 +263,12 @@ await fetch("${here}/api/owner", {
         [<C>OverDailyLimit</C>, "More than one day may move."],
         [<C>OverExposureLimit</C>, "Too much money would be outside."],
         [<C>InvalidPolicy</C>, "A limit is negative."],
+        [<C>KeysMustDiffer</C>, "The agent and the owner need different keys."],
         [<C>InvalidSignature</C>, "The signature does not match."],
       ]} />
       <Facts head={["Status", "What it means"]} rows={[
         ["400, 413, 415", "The request is not right: bad JSON, too large, or not sent as application/json."],
-        ["409", "There is no treasury yet, or there is one already."],
+        ["409", "There is no treasury yet, there is one already, or this withdrawal was sent before."],
         ["421", "The server was reached under a name it does not know."],
         ["500", "Something broke on the server. Its log says what."],
       ]} />

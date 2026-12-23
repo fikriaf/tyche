@@ -1,29 +1,24 @@
 // The other side of the bridge: the Base wallet's balance, fees and arrivals.
-import { nativeToScVal, type Keypair } from "@stellar/stellar-sdk";
-import { view } from "./chain.ts";
 import { config } from "./config.ts";
-import { BASE_DOMAIN, bytes, evmToBytes32 } from "./treasury.ts";
+import { BASE_DOMAIN } from "./treasury.ts";
 
 export interface Remote {
-  balance(): Promise<bigint>;
+  /**
+   * The wallet's balance and what became of these burns, all at one moment, so
+   * money is never missing from both. `undelivered` needs someone to finish it.
+   */
+  read(burns: string[]): Promise<{ balance: bigint; minted: string[]; undelivered: string[] }>;
   fee(amount: bigint): Promise<bigint>;
-  arrived(burnHash: string): Promise<boolean>;
 }
 
-/** Localnet: the mock bridge contract also plays the part of Base. */
-export const mockRemote = (source: Keypair, messenger: string): Remote => ({
-  balance: () =>
-    view(source, {
-      contract: messenger,
-      fn: "minted",
-      args: [nativeToScVal(BASE_DOMAIN, { type: "u32" }), bytes(evmToBytes32(config.baseWallet))],
-    }),
-  fee: async () => 200_000n,
-  arrived: async () => true,
-});
+/** On its own, fetch only says "fetch failed". */
+const reach = (url: string, init?: RequestInit) =>
+  fetch(url, { ...init, signal: AbortSignal.timeout(15_000) }).catch((e) => {
+    throw new Error(`${new URL(url).host} did not answer: ${e.cause?.code ?? e.message}`);
+  });
 
 const json = async (url: string, init?: RequestInit) => {
-  const res = await fetch(url, { ...init, signal: AbortSignal.timeout(15_000) });
+  const res = await reach(url, init);
   if (!res.ok) throw new Error(`${new URL(url).host} returned ${res.status}`);
   return res.json();
 };
@@ -36,29 +31,45 @@ export function feeFromQuote(quotes: any[], amount: bigint): bigint {
   return (amount * BigInt(Math.ceil(quote.minimumFee * 100))) / 1_000_000n + BigInt(forward) * 10n;
 }
 
-/** Testnet: Base Sepolia and Circle's sandbox. */
+async function base(method: string, params: unknown[]): Promise<bigint> {
+  const { result, error } = await json(config.circle.baseRpc, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+  });
+  if (error || !/^0x[0-9a-f]+$/i.test(result)) throw new Error(`Base did not answer ${method}`);
+  return BigInt(result);
+}
+
+/** Circle's message for a burn, or undefined while it has not seen the burn. */
+async function messageOf(burnHash: string) {
+  const res = await reach(`${config.circle.iris}/v2/messages/27?transactionHash=${burnHash}`);
+  if (res.status === 404) return undefined;
+  if (!res.ok) throw new Error(`Circle returned ${res.status}`);
+  return (await res.json()).messages?.[0];
+}
+
+/** On testnet Base Sepolia and Circle's sandbox, on the local network local.ts. */
 export const circleRemote: Remote = {
-  async balance() {
-    const data = "0x70a08231" + config.baseWallet.slice(2).padStart(64, "0"); // balanceOf(address)
-    const { result, error } = await json(config.circle.baseRpc, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        jsonrpc: "2.0", id: 1, method: "eth_call", params: [{ to: config.circle.baseUsdc, data }, "latest"],
-      }),
-    });
-    if (error || !/^0x[0-9a-f]+$/i.test(result)) throw new Error("Base Sepolia did not return a balance");
-    return BigInt(result) * 10n;
+  async read(burns) {
+    const messages = await Promise.all(burns.map(messageOf));
+    // One block for every question. A server that does not have it yet fails, and we ask again later.
+    const block = `0x${(await base("eth_blockNumber", [])).toString(16)}`;
+    const ask = (to: string, data: string) => base("eth_call", [{ to, data }, block]);
+    const used = await Promise.all(messages.map(async (m) => {
+      // Bytes 12 to 44 of an attested message are its nonce. usedNonces(bytes32) is 1 once it was minted.
+      // It is zero until Circle attests the message, and Circle's contract counts zero as minted.
+      const nonce = /^0x[0-9a-f]{24}([0-9a-f]{64})/i.exec(m?.message ?? "")?.[1];
+      return nonce !== undefined && !/^0+$/.test(nonce) && (await ask(config.circle.baseTransmitter, `0xfeb61724${nonce}`)) === 1n;
+    }));
+    return {
+      // balanceOf(address)
+      balance: (await ask(config.circle.baseUsdc, `0x70a08231${config.baseWallet.slice(2).padStart(64, "0")}`)) * 10n,
+      minted: burns.filter((_, i) => used[i]),
+      undelivered: burns.filter((_, i) => !used[i] && messages[i]?.forwardState === "FAILED"),
+    };
   },
   async fee(amount) {
     return feeFromQuote(await json(`${config.circle.iris}/v2/burn/USDC/fees/27/${BASE_DOMAIN}?forward=true`), amount);
-  },
-  async arrived(burnHash) {
-    const res = await fetch(`${config.circle.iris}/v2/messages/27?transactionHash=${burnHash}`, {
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (res.status === 404) return false; // not indexed yet
-    if (!res.ok) throw new Error(`Circle returned ${res.status}`);
-    return Boolean((await res.json()).messages?.[0]?.forwardTxHash);
   },
 };

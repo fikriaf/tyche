@@ -1,5 +1,5 @@
 // What the agent is doing and why, in plain words. The Agent card and the chat both read it from here.
-import { usd } from "../../backend/src/agent.ts";
+import { usd } from "../../backend/src/treasury.ts";
 import { amount, exact, onItsWay, units, type Live } from "./treasury.ts";
 
 /** The server says "exposure" and "floor". This page says "outside at once" and just the amount. */
@@ -11,6 +11,10 @@ export const OUTSIDE = "the limit for money outside at once";
 export const blockedBy = ({ thought, status, approved }: Live) =>
   status.frozen || !approved ? undefined : friendly(thought).match(/^Base needs money but (.+) leaves only/)?.[1];
 
+/** Someone else used the agent's key. The server's words, until the owner has unfrozen transfers. */
+export const alarm = ({ thought }: Pick<Live, "thought">) =>
+  /^(Someone else used the agent's key|The agent has a new key, so the stolen one)/.test(thought) ? thought : undefined;
+
 export function agentNews(state: Live) {
   const { thought, approved, transfers, status: { frozen } } = state;
   const floor = units(state.floor), remote = units(state.remote), coming = onItsWay(state), empty = !units(state.balance);
@@ -21,7 +25,9 @@ export function agentNews(state: Live) {
   return {
     blocked,
     last: transfers.find((t) => t.status !== "failed"),
-    says: frozen ? "Stopped while transfers are frozen."
+    says: alarm(state) ? `${alarm(state)}.`
+      : /^Circle did not deliver/.test(thought) ? `${thought}.`
+      : frozen ? "Stopped while transfers are frozen."
       : !approved ? "Waiting for an approved wallet."
       : coming ? `Sending ${usd(coming)} to Base.`
       : empty ? "Your treasury is empty. Add USDC and the agent can start."
@@ -63,7 +69,9 @@ export const TOPICS: Topic[] = [
     answer: (state) => {
       const { last } = agentNews(state);
       return last
-        ? `I sent ${usd(units(last.amount))} on ${moment(last.at)}. The reason: ${friendly(last.why)}. ${last.by === "ai" ? "The AI model" : "A fixed rule"} picked the amount, inside your limits.`
+        ? `I sent ${usd(units(last.amount))} on ${moment(last.at)}. ${last.by === "ai"
+          ? `The AI model picked the amount, inside your limits. It wrote: "${last.why}"`
+          : `A fixed rule picked the amount, inside your limits. The reason: ${friendly(last.why)}.`}`
         : "I haven't sent a refill yet.";
     },
   },

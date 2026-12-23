@@ -1,0 +1,38 @@
+# The whole demo in Docker: a private Stellar network, a private copy of Base Sepolia, and the app.
+name: quantum-safe-treasury
+services:
+  stellar:
+    image: stellar/quickstart:latest
+    command: --local --enable rpc,horizon
+    # The other two share this container's network, so the app's port is published here.
+    # Both networks stay private.
+    ports: ["127.0.0.1:${PORT:-4000}:4000"]
+    healthcheck:
+      # Ready when the RPC is healthy and friendbot answers (400: no address given).
+      test: >-
+        curl -s -m 5 -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' localhost:8000/rpc | grep -q '"healthy"'
+        && curl -s -m 5 -o /dev/null -w '%{http_code}' localhost:8000/friendbot | grep -q 400
+      interval: 3s
+      timeout: 15s
+      retries: 100
+  base:
+    image: ghcr.io/foundry-rs/foundry:v1.11.0
+    entrypoint: [anvil, --fork-url, "https://sepolia.base.org", --auto-impersonate]
+    network_mode: service:stellar
+    healthcheck:
+      test: ["CMD", "cast", "chain-id"]
+      interval: 2s
+      timeout: 10s
+      retries: 60
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+  app:
+    build: .
+    network_mode: service:stellar
+    depends_on:
+      stellar: { condition: service_healthy }
+      base: { condition: service_healthy }
+    env_file: [{ path: .env.local, required: false }]
+    environment: { STELLAR_NETWORK: local, HOST: 0.0.0.0, PORT: "4000" }
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]

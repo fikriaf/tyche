@@ -352,8 +352,8 @@ function Spending() {
         ["Room after this", back > exposure ? "More than is outside" : room(exposure - back)],
       ]}>
         <About>
-          Refills stop when {usd(limit)} is outside. Recording moves no money, it only changes what your treasury counts. You sign
-          the new total of all you ever recorded: {exact(returned)} until now, {exact(back > exposure ? returned : totalWith(state, back))} after this.
+          Recording moves no money. It only changes what your treasury counts. You sign the total of all you recorded:{" "}
+          {exact(returned)} so far, {exact(back > exposure ? returned : totalWith(state, back))} after this.
         </About>
       </Sums>
     </>

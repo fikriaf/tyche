@@ -38,7 +38,8 @@ html { background: #141213; color-scheme: dark; scrollbar-gutter: stable; word-s
 .money { display: grid; grid-template-columns: 1fr minmax(0, 1.4fr) 1fr; gap: 1rem 1.5rem; }
 .money > :is(:first-child, .base) { padding-top: 2.5rem; } /* the two balances stay level */
 .money > .base { text-align: end; }
-.money .actions { display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 0.5rem; width: fit-content; margin-top: 0.75rem; }
+.money .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.75rem; }
+.money .actions > * { flex: none; min-width: 8.5rem; }
 .balance { white-space: nowrap; }
 .wallets { display: grid; gap: 0.5rem; margin: 0.75rem 0 0; padding: 0; list-style: none; text-align: start; }
 .wallets li { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 0.75rem; }

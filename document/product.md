@@ -40,10 +40,18 @@ What we have not seen elsewhere is the combination, and one rule that follows fr
 
 [How to run](../README.md#how-to-run) starts it with one command.
 
-1. Sign up with the code from the server's log and create the treasury. On the local network it starts with 1,000 test USDC.
-2. Approve the wallets on Base and Ethereum. The agent sends its first transfers within seconds.
-3. Spend 40 USDC on Base, twice. The wallet falls under its floor and the agent fills it up again.
-4. Run `SETUP_CODE=<code> node scripts/e2e-local.ts` against a fresh demo. It attacks the two contracts seven times with the agent's real key, and they refuse each time.
+Before the audience comes, on a machine with internet and without an AI key, so that the fixed rule picks the amounts:
+
+1. Start the demo, sign up with the code from the server's log and create the treasury. It starts with 1,000 test USDC. Creating it took a minute on a busy laptop.
+2. In **Rules**, set **Outside at once** to 100 and save. This is only for the demo: it makes the agent stop early.
+
+Live. The steps themselves take about a minute, so there is time to talk. The menu says "Local network, test money" the whole time. The times are from a rehearsal on December 24, 2026:
+
+1. **The agent refills.** Approve the wallet on Base. The agent sends 100 USDC by itself, and 14 seconds later 99.98 are there: Circle's fee is 0.02 on the local network. **Outside Stellar** shows 100 of 100.
+2. **The limit stops it.** Press **Spend 40 USDC on Base** twice, and wait for the balance in between. Base falls to 19.98, and within 5 seconds the agent says that the wallet is low and which limit stops it. It sends nothing more.
+3. **Only the owner can let it go on.** Press **Review it**. The page shows what left the wallet, the room for refills before and after, and the total the owner signs. Press **Record**. Exactly one new transfer of 80.02 USDC arrives within 10 seconds, and **Outside Stellar** is at 100 again.
+
+To show the attacks, use a second, fresh demo, never the prepared one. Run `SETUP_CODE=<code> node scripts/e2e-local.ts`. It attacks the two contracts seven times with the agent's real key, and they refuse each time.
 
 ## Status
 

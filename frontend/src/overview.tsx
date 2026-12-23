@@ -217,7 +217,7 @@ function Agent() {
           return (w.approved || canSpend) && (
             <Button
               key={w.domain}
-              label={`Spend 40 USDC from the ${w.name} wallet`}
+              label={`Spend 40 USDC${wallets.length > 1 ? ` on ${w.name}` : ""}`}
               isLoading={busy}
               isDisabled={!canSpend}
               tooltip="Only on the local network, to see a refill."

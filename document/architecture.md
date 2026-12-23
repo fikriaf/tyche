@@ -6,7 +6,7 @@ A treasury on Stellar holds USDC. An agent keeps one wallet on Base filled from 
 |---|---|
 | What the parts are and who talks to whom | [Overview](#overview), [Code map](#code-map) |
 | How money leaves, and who has to sign | [The contract](#the-contract) |
-| What happens, step by step | [Setup](#setup), [Owner actions](#owner-actions), [Agent loop](#agent-loop), [Withdrawals](#withdrawals) |
+| What happens, step by step | [Signing in](#signing-in), [Setup](#setup), [Owner actions](#owner-actions), [Agent loop](#agent-loop), [Withdrawals](#withdrawals) |
 | What each part may do, and what happens when one fails | [Trust boundaries](#trust-boundaries) |
 | Why it is built this way | [Decisions](#decisions) |
 
@@ -116,6 +116,8 @@ flowchart TD
         server --> remote["remote.ts<br/>Base and Circle's API"]
         server --> history["history.ts<br/>money in and out"]
         server --> guard["guard.ts<br/>what to refuse"]
+        server --> account["account.ts<br/>account, sessions, guessing"]
+        account --> shared
         server --> local["local.ts<br/>local network only"]
         server --> rates["rates.ts<br/>exchange rates"]
         history --> chain
@@ -207,6 +209,28 @@ The contract can't see Base. It counts what left, and relies on the owner to say
 
 So `exposure + returned` is always the sum of all transfers. The [proofs](../smart-contract/verify/README.md) show this for any sequence of calls, and the server uses it to [notice a theft](#when-someone-else-uses-the-agents-key).
 
+## Signing in
+
+One server has one treasury and one account. The session opens the API; the owner's signature moves the money, and the contract knows nothing of sessions.
+
+```mermaid
+flowchart TD
+    ask(["Request to /api"]) --> site{"Known name, and not<br/>from another site?"}
+    site -->|no| refused["421 or 403"]
+    site -->|yes| open{"A route that<br/>opens a session?"}
+    open -->|yes| run["Run the route"]
+    open -->|no| session{"Session cookie<br/>that has not ended?"}
+    session -->|yes| run
+    session -->|no| freeze{"A freeze that the owner signed<br/>and Stellar still takes?"}
+    freeze -->|yes| run
+    freeze -->|no| signin["401"]
+```
+
+- **The first sign up** takes a one-time code that the server prints when it has no account. A server that already had a treasury prints one too, and keeps the treasury.
+- **The dashboard** signs in with the password. **The signer app and the scripts that hold the owner's key** sign a challenge with it, and do so again by themselves when the session has ended.
+- **A server without a treasury knows no owner key,** so the signer app also needs the name and password for that one step.
+- **The check stands in front of all routes,** in `handle` in `server.ts`. A new route needs a session unless `OPEN` in `account.ts` lists it.
+
 ## Setup
 
 The server deploys the treasury, because the constructor needs the hashes of both keys. The signer app starts this when it connects to a server without a treasury. The dashboard can too, and then keeps the owner's key in the browser.
@@ -218,6 +242,7 @@ sequenceDiagram
     participant Stellar
     participant Base as Local copy of Base
     Client->>Client: Create the owner's key
+    Client->>Server: Sign in with name and password
     Client->>Server: POST /api/setup with the public key
     Server->>Stellar: Get test XLM for the fee payer
     opt Local network
@@ -261,7 +286,7 @@ sequenceDiagram
         Page->>Page: Signs with ML-DSA-65
         Page->>Server: POST /api/owner with call and signature
     end
-    Server->>Server: Is the call on the list? Did the owner sign exactly this?
+    Server->>Server: Is there a session, or is it a freeze? Is the call on the list? Did the owner sign exactly this?
     Server->>Stellar: Simulate with the signature
     Server->>Stellar: Send, signed by the fee payer
     Stellar->>Stellar: __check_auth, then the call
@@ -390,6 +415,8 @@ Mainnet is refused in `config.ts`.
 | Owner's key | System keychain, or the browser's `localStorage` (encrypted if the owner set a password) | Only the recovery code or the backup file brings it back |
 | Which treasury the signer app is connected to | `treasury.json` in the app's config folder | Connect again |
 | Agent's key, fee payer, transfers, withdrawals, theft alarm, money history | `.local/<network>.json` on the server | The agent stops. A new server doesn't know the treasury: see [SECURITY.md](../SECURITY.md#in-an-emergency) |
+| Name, password hash | `.local/<network>-account.json` on the server | Sign up again with a new code. Deleting it on purpose [resets the password](../README.md#signing-in) |
+| Sessions, wrong passwords, the setup code | The server's memory, sessions only as hashes | Sign in again |
 | The request that waits for the signer app | The server's memory | Choose the action again |
 | Name, picture, currency, alerts | `localStorage` | Set them again |
 
@@ -404,6 +431,8 @@ The dashboard reads `/api/state` every 2 seconds and keeps no treasury state of 
 | Owner (ML-DSA-65) | Signer app, in the system's keychain. For demos, in the browser | Everything |
 | Agent (ML-DSA-65) | Server, in `.local/<network>.json` | Send to approved wallets inside the limits, and freeze |
 | Fee payer (Ed25519) | Server, same file | Pay network fees. It has no rights in the treasury |
+
+**What a session can do:** read, ask the signer app for something, prepare an agent key and create the first treasury. It can't make anything happen that the owner did not sign.
 
 **What the backend can do without the owner's approval:** send USDC to a wallet the owner approved, inside the contract's limits, and freeze the treasury. It cannot withdraw, raise a limit, approve a wallet, unfreeze or change a key. [SECURITY.md](../SECURITY.md#who-can-do-what) lists the worst case for each part.
 
@@ -430,6 +459,11 @@ All from December 2026.
 | `max_exposure` limits the money outside Stellar | Money on Base is not quantum-safe, and the contract can't see it | Daily limits alone, which let the total outside grow without end |
 | The owner records returns as a lifetime total | Signing the same return twice then counts once | Recording each amount, which counted a retry twice |
 | The fixed rule sets a range, and the model only picks a number in it | The model can't choose an address or go over the range, whatever it reads | Letting the model build transactions |
+| One account per server, in a file of its own | One server holds one treasury. Deleting the file resets the password and touches nothing else | Many accounts with roles: nothing in the app differs per person yet |
+| A setup code from the server's log | Only whoever runs the server may claim it, also when it already has a treasury | The first visitor claims it. A code in a file or in the settings: one more secret to clean up |
+| Sessions in memory | A restart ends them all, and no file holds them | Sessions on disk, or signed tokens that can't be ended |
+| Without a session only an unused freeze is passed on | A lost password must not delay it. Any other call can wait for the key to sign in | Every call that the owner signed: used signatures are public, and one sent again could mark a new freeze as done or let a withdrawal be paid twice |
+| Node's scrypt | It is built in and needs much memory per guess | Argon2 from a package: one more dependency for the same job |
 | No upgrade function | Nobody can change the rules later, not even with the owner's key | An upgradable contract. The price: a new treasury when Circle moves its bridge |
 | Circle's CCTP only | It burns and mints real USDC, and works on Stellar | LayerZero and Axelar: more parties to trust |
 | Tests and the local network run Circle's real contract code | A stand-in would only prove that it fits our own idea of Circle | Our own mock contracts. Only the Kani proofs use a stand-in, for the Stellar host |

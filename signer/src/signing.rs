@@ -13,6 +13,7 @@ use stellar_xdr::{
 /// How long a signature stays valid: about five minutes.
 pub const VALID_LEDGERS: u32 = 60;
 const AUTH_CONTEXT: &[u8] = b"quantum-safe-treasury-v1/auth";
+const SIGN_IN_CONTEXT: &[u8] = b"quantum-safe-treasury-v1/sign-in";
 const BASE_DOMAIN: u32 = 6;
 
 /// The owner's ML-DSA-65 key.
@@ -47,6 +48,14 @@ impl Key {
     /// How the treasury knows this key.
     pub fn hash(&self) -> String {
         hex::encode(Sha256::digest(self.public()))
+    }
+
+    /// Opens a session on the server at `host`. It names the server, so that no other one can use it, and its
+    /// context is its own, so that it can't move money.
+    pub fn sign_in(&self, host: &str, challenge: &str) -> Result<String, String> {
+        let message = format!("{host}\n{challenge}");
+        let signature = self.key.sign_deterministic(message.as_bytes(), SIGN_IN_CONTEXT);
+        Ok(hex::encode(signature.map_err(|e| e.to_string())?.encode()))
     }
 
     /// Signs `call` as the treasury account: the payload hash, then the treasury's address.
@@ -97,6 +106,14 @@ fn payload(
         address: credentials.address.clone(),
         invocation: invocation.clone(),
     })
+}
+
+/// The one request that this app makes by itself.
+pub fn freeze(treasury: &ScAddress) -> Result<String, String> {
+    let args = vec![ScVal::Bool(true)].try_into().map_err(|_| "too long")?;
+    let function_name = ScSymbol("set_frozen".try_into().expect("a short name"));
+    let call = InvokeContractArgs { contract_address: treasury.clone(), function_name, args };
+    call.to_xdr_base64(Limits::none()).map_err(|e| e.to_string())
 }
 
 fn xdr(value: &impl WriteXdr) -> Result<Vec<u8>, String> {
@@ -268,6 +285,16 @@ mod tests {
                 arg(c, 0, ScVal::Map(Some(ScMap(all.try_into().unwrap()))));
             });
         }
+    }
+
+    #[test]
+    fn signs_in_and_freezes_like_the_server_expects() {
+        let key = Key::from_code(&"01".repeat(32)).unwrap();
+        let signature = hex::decode(key.sign_in("127.0.0.1:4000", "abc").unwrap()).unwrap();
+        // From signIn in backend/src/treasury.ts, without its extra randomness.
+        let theirs = "de4de83dd663bea14710daae95e9f50968cf3392f6dcf98df9738c55eeb5adfb";
+        assert_eq!(hex::encode(Sha256::digest(signature)), theirs);
+        assert_eq!(parse(&freeze(&TREASURY.parse().unwrap()).unwrap()).unwrap(), calls()[3].0);
     }
 
     #[test]

@@ -85,15 +85,9 @@ type Choice = keyof typeof LANGS;
 /** One choice of language for every example on the page. */
 export const Language = createContext<[Choice, (next: Choice) => void]>(["curl", () => {}]);
 
-/** How to read an address of the API, in the language of your choice. */
-export function Request({ path }: { path: string }) {
+/** The same thing in the language of your choice. */
+function Example({ code }: { code: Record<Choice, string> }) {
   const [choice, choose] = use(Language);
-  const url = HERE + path;
-  const code: Record<Choice, string> = {
-    curl: `curl ${url}`,
-    JavaScript: `const answer = await fetch("${url}");\nconsole.log(await answer.json());`,
-    Python: `import json, urllib.request\n\nwith urllib.request.urlopen("${url}") as answer:\n    print(json.load(answer))`,
-  };
   return (
     <Code lang={LANGS[choice]} label={`Request with ${choice}`} top={
       <SegmentedControl label="Language" size="sm" value={choice} onChange={(next) => choose(next as Choice)}>
@@ -103,6 +97,37 @@ export function Request({ path }: { path: string }) {
       {code[choice]}
     </Code>
   );
+}
+
+/** How to read an address of the API, after `SignIn`. */
+export function Request({ path }: { path: string }) {
+  const url = HERE + path;
+  return <Example code={{
+    curl: `curl -b cookies.txt ${url}`,
+    JavaScript: `const answer = await fetch("${url}", { headers: { cookie } });\nconsole.log(await answer.json());`,
+    Python: `import json, urllib.request\n\nask = urllib.request.Request("${url}", headers={"cookie": cookie})\nwith urllib.request.urlopen(ask) as answer:\n    print(json.load(answer))`,
+  }} />;
+}
+
+/** How to get the cookie that `Request` sends. */
+export function SignIn() {
+  const url = `${HERE}/api/account/sign-in`;
+  return <Example code={{
+    curl: `# sign-in.json holds {"name": "…", "password": "…"}\ncurl -c cookies.txt -H "content-type: application/json" -d @sign-in.json ${url}`,
+    JavaScript: `const { TYCHE_NAME: name, TYCHE_PASSWORD: password } = process.env;
+const reply = await fetch("${url}", {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ name, password }),
+});
+const cookie = reply.headers.getSetCookie()[0].split(";")[0];`,
+    Python: `import json, os, urllib.request
+
+me = {"name": os.environ["TYCHE_NAME"], "password": os.environ["TYCHE_PASSWORD"]}
+ask = urllib.request.Request("${url}", json.dumps(me).encode(), {"content-type": "application/json"})
+with urllib.request.urlopen(ask) as reply:
+    cookie = reply.headers["set-cookie"].split(";")[0]`,
+  }} />;
 }
 
 /** Sends the request for real and shows what this server says. Only for reading. */
@@ -115,7 +140,8 @@ export function Try({ path }: { path: string }) {
     try {
       const res = await fetch(path);
       const text = JSON.stringify(await res.json(), null, 2);
-      setAnswer({ note: `Status ${res.status}, ${Math.round(performance.now() - start)} ms`, text });
+      const time = `Status ${res.status}, ${Math.round(performance.now() - start)} ms`;
+      setAnswer({ note: res.status === 401 ? `${time}. Sign in on the dashboard, then send it again.` : time, text });
     } catch {
       setAnswer({ note: "This server did not answer. Is it running?" });
     } finally {

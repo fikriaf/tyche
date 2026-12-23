@@ -2,6 +2,14 @@
 import { isIP } from "node:net";
 import type { Call } from "./treasury.ts";
 
+export class BadRequest extends Error {
+  status: number;
+  constructor(message: string, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
 /** Any other name could be another site's that now points here (DNS rebinding). An address can't. */
 export const knownHost = (header = "", own: string) => {
   const name = header.replace(/:\d+$/, "").replace(/^\[(.*)\]$/, "$1");

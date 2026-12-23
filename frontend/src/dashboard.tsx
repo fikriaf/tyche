@@ -26,6 +26,7 @@ import {
   ArrowLeftRight, BookOpen, ChevronRight, ExternalLink, LayoutDashboard, Settings, SlidersHorizontal, UserRound, UsersRound, Waypoints,
 } from "lucide-react";
 import { describe, readCall } from "../../backend/src/treasury.ts";
+import { SignedOut, SignOut } from "./account.tsx";
 import { useAlerts } from "./alerts.ts";
 import { Chat } from "./chat.tsx";
 import { Crash } from "./crash.tsx";
@@ -72,7 +73,8 @@ const onRoute = (changed: () => void) => {
 function useServer() {
   const [state, setState] = useState<State>();
   const [failure, setFailure] = useState("");
-  const asked = useRef(0), shown = useRef(0);
+  const [door, setDoor] = useState<{ isNew: boolean; isExpired: boolean }>(); // only without a session
+  const asked = useRef(0), shown = useRef(0), wasIn = useRef(false);
   const [, redraw] = useState(0);
   const look = useCallback(async () => {
     const turn = ++asked.current;
@@ -80,10 +82,19 @@ function useServer() {
       const next = await api<State>("state");
       if (turn < shown.current) return; // a newer answer is already on screen
       shown.current = turn;
+      wasIn.current = true;
       setState(next);
+      setDoor(undefined);
       setFailure("");
     } catch (error) {
-      setFailure((error as Error).message);
+      if ((error as { status?: number }).status !== 401) return setFailure((error as Error).message);
+      const account = await api<{ exists: boolean; name?: string }>("account").catch(() => null);
+      // With a name there is a session by now, and the next look finds it.
+      if (!account || account.name !== undefined || turn < shown.current) return;
+      shown.current = turn;
+      setState(undefined);
+      setDoor({ isNew: !account.exists, isExpired: wasIn.current });
+      setFailure("");
     }
   }, []);
   /** After an action. The key may have changed even when the server does not answer. */
@@ -102,18 +113,18 @@ function useServer() {
       clearTimeout(timer);
     };
   }, [look]);
-  return { state, failure, refresh };
+  return { state, door, failure, refresh };
 }
 
 function App() {
-  const { state, failure, refresh } = useServer();
+  const { state, door, failure, refresh } = useServer();
   const here = useSyncExternalStore(onRoute, readRoute);
   const [name, tab = ""] = here.split("/") as [Name, string?];
   const live = state && isLive(state);
   const gone = useSettled(live ? spent(state) : 0n);
   useAlerts(state, gone);
   useAutoLock(refresh);
-  const title = live ? PAGES[name].title : "Dashboard";
+  const title = live ? PAGES[name].title : door ? (door.isNew ? "Create your account" : "Sign in") : "Dashboard";
   useEffect(() => void (document.title = `${title} | Tyche Treasury`), [title]);
   const [isMenuOpen, setMenuOpen] = useState(false); // on a phone
   const first = useRef(true);
@@ -133,8 +144,8 @@ function App() {
   );
   if (!live)
     return (
-      <AppShell height="auto" banner={banner} contentPadding={0} topNav={<TopNav heading={<Home />} />}>
-        <div className="page">{state ? <Setup state={state} refresh={refresh} /> : !failure && <Loading />}</div>
+      <AppShell height="auto" banner={banner} contentPadding={0} topNav={<TopNav heading={<Home />} endContent={state && <SignOut />} />}>
+        <div className="page">{state ? <Setup state={state} refresh={refresh} /> : door ? <SignedOut key={String(door.isNew)} {...door} refresh={refresh} /> : !failure && <Loading />}</div>
       </AppShell>
     );
   return (

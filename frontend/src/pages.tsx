@@ -62,8 +62,8 @@ export function Setup({ state, refresh }: { state: State; refresh: () => Promise
           topped up, inside limits you set.
         </Text>
         <Text as="p" display="block">
-          The safest place for that key is the signer app. Open it and connect it to <strong>{location.origin}</strong>.
-          That creates your treasury.
+          The safest place for that key is the signer app. Open it, connect it to <strong>{location.origin}</strong> and
+          enter the name and password you signed in with. That creates your treasury.
         </Text>
         <Banner
           status="warning"

@@ -1,5 +1,5 @@
 // The reference: every route, contract function, error and address.
-import { A, C, Code, Endpoint, Facts, Fields, HERE, P, Place, REPO, Request, Try, type Page } from "./pieces.tsx";
+import { A, C, Code, Endpoint, Facts, Fields, HERE, P, Place, REPO, Request, SignIn, Try, type Page } from "./pieces.tsx";
 
 const amount = "string of digits";
 
@@ -7,18 +7,45 @@ export const reference: Record<string, Page> = {
   api: {
     group: "Reference",
     title: "API reference",
-    about: "Seven routes, all JSON. Three read, four change something or ask for it. The dashboard uses the same ones.",
+    about: "Seven routes for the treasury and seven for signing in, all JSON. The dashboard uses the same ones.",
     parts: [
       { id: "basics", title: "Basics", body: (
         <Facts head={["Topic", "How it works"]} rows={[
           ["Address", <>Where your server runs. For this page that is <C>{HERE}</C>.</>],
-          ["Access", "No API key. Whoever reaches the server can read. Changing a treasury needs a signature from its owner key."],
+          ["Access", <>Every route needs a session, except the ones that open it. See <A href="#api/account">Sign in</A>. Changing a treasury also needs a signature from its owner key, which no session replaces.</>],
           ["Amounts", <>Strings of digits in units of 0.0000001 USDC, so <C>"10000000"</C> is 1 USDC. Read them as big integers.</>],
           ["Times", "Milliseconds since 1970, in UTC."],
           ["Changes", <>Send <C>content-type: application/json</C>, or the server answers 415.</>],
           ["Browsers", "Pages from another site can't read the answers. Call the API from a server or a script."],
-          ["How often", "There is no limit. The dashboard asks every 2 seconds."],
+          ["How often", "Only wrong passwords are slowed down. The dashboard asks every 2 seconds."],
         ]} />
+      ) },
+      { id: "account", title: "Sign in", body: (
+        <>
+          <Endpoint method="POST" path="/api/account/sign-in" />
+          <P>
+            Opens a session and answers with a cookie. Send that cookie with every other request. A session ends a day
+            after its last use, a week after you signed in, or when the server restarts. Then the answer is 401.
+          </P>
+          <SignIn />
+          <Fields title="Send" rows={[
+            ["name", "string", "The name you signed up with. Capitals don't matter."],
+            ["password", "string", "The password."],
+          ]} />
+          <Facts head={["Route", "Session", "What it does"]} rows={[
+            [<C>GET /api/account</C>, "No", <>Tells whether the server has an account, as <C>exists</C>. With a session also its <C>name</C>.</>],
+            [<C>POST /api/account/sign-up</C>, "No", <>Creates the one account. Takes <C>code</C> from the server's log, <C>name</C> and <C>password</C>.</>],
+            [<C>GET /api/account/challenge</C>, "No", <>A <C>challenge</C> for signing in with the owner key. Good for one minute and one use.</>],
+            [<C>POST /api/account/key</C>, "No", <>Signs in with that key. Takes <C>challenge</C>, <C>key</C> (the public key) and <C>signature</C>, both in hex.</>],
+            [<C>POST /api/account/password</C>, "Yes", <>Changes the password. Takes <C>password</C> and <C>next</C>, and ends every other session.</>],
+            [<C>POST /api/account/sign-out</C>, "Yes", "Ends this session."],
+          ]} />
+          <P>
+            To sign in with the owner key, sign the server's address as in the <C>Host</C> header, a line break and the
+            challenge, with ML-DSA-65 and the context <C>quantum-safe-treasury-v1/sign-in</C>. That signature opens a
+            session and can't move money. <A href="#scripts/ready">Example scripts</A> has the code.
+          </P>
+        </>
       ) },
       { id: "state", title: "Read the treasury", body: (
         <>
@@ -110,6 +137,9 @@ export const reference: Record<string, Page> = {
           <Fields title="Get" rows={[["treasury", "string", "The new treasury's address."]]} />
           <Code label="create.ts, in the folder of the repository" lang="ts">{`import { writeFileSync } from "node:fs";
 import { keyFromSeed, toHex } from "./backend/src/treasury.ts";
+import { withPassword } from "./examples/session.ts";
+
+const session = await withPassword("${HERE}");
 
 // Save the key first. "wx" stops here if a backup is already there.
 const seed = crypto.getRandomValues(new Uint8Array(32));
@@ -117,7 +147,7 @@ writeFileSync("treasury-owner-key.json", JSON.stringify({ ownerSeed: toHex(seed)
 
 const answer = await fetch("${HERE}/api/setup", {
   method: "POST",
-  headers: { "content-type": "application/json" },
+  headers: { "content-type": "application/json", ...session },
   body: JSON.stringify({ owner: toHex(keyFromSeed(seed).publicKey) }),
 });
 console.log(await answer.json());`}</Code>
@@ -129,7 +159,8 @@ console.log(await answer.json());`}</Code>
           <P>
             Passes on a call that the owner already signed, waits for the network and pays the fee. It accepts the{" "}
             <A href="#contract/functions">owner functions</A> of this treasury and USDC transfers out of it. Everything
-            else gets status 400.
+            else gets status 400. A freeze is the one call that works without a session, so that an emergency doesn't
+            wait for a password.
           </P>
           <Fields title="Send" rows={[
             ["call", "string", "The contract call: InvokeContractArgs as XDR in base64."],
@@ -146,8 +177,7 @@ console.log(await answer.json());`}</Code>
         <>
           <Endpoint method="POST" path="/api/request" />
           <P>
-            Leaves a call for the owner's signer app, which shows it in plain words and signs only after a yes. Anyone may
-            ask. A new request replaces the last one. The answer appears as <C>request.answer</C> in the state.
+            Leaves a call for the owner's signer app, which shows it in plain words and signs only after a yes. A new request replaces the last one. The answer appears as <C>request.answer</C> in the state.
           </P>
           <Fields title="Send" rows={[["call", "string", "The contract call: InvokeContractArgs as XDR in base64."]]} />
           <P>You get an empty object. A call that the app doesn't sign gets status 400.</P>
@@ -257,6 +287,7 @@ pub struct Signature {
             [<C>quantum-safe-treasury-v1/transfer</C>, "Agent", "A refill."],
             [<C>quantum-safe-treasury-v1/freeze</C>, "Agent", "The treasury's address and the last ledger, to freeze refills."],
             [<C>quantum-safe-treasury-v1/new-owner</C>, "The new owner key", "The treasury's address, as proof for set_owner."],
+            [<C>quantum-safe-treasury-v1/sign-in</C>, "Owner", "Opening a session on a server. The contract never accepts it."],
           ]} />
         </>
       ) },
@@ -292,11 +323,14 @@ pub struct Signature {
       { id: "status", title: "Status codes", body: (
         <Facts head={["Status", "What it means"]} rows={[
           ["400", "The request is not right: bad JSON, bad XDR, or a call the server doesn't pass on."],
+          ["401", "There is no session, or it has ended. Sign in."],
+          ["403", "The password, the setup code or the key is wrong, or the request came from another site."],
           ["404", "There is no such route."],
-          ["409", "There is no treasury yet, there is one already, or this withdrawal was sent before."],
+          ["409", "There is no treasury or account yet, there is one already, or this withdrawal was sent before."],
           ["413, 415", "The body is over 64,000 characters, or not sent as application/json."],
           ["421", <>The server was reached under a name it doesn't know. Use its IP address, <C>localhost</C> or the name in <C>HOST</C>.</>],
           ["422", "The network or the contract refused the call. Nothing changed."],
+          ["429", "Too many wrong passwords. The text says how long to wait."],
           ["500", "Something broke on the server or the network. Its log says what. An owner call may still go through."],
         ]} />
       ) },

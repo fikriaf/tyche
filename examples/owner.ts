@@ -3,6 +3,7 @@
 // The backup file controls all the money, so keep it off shared computers.
 import { readFileSync } from "node:fs";
 import { calls, evmToBytes32, fromHex, invokeArgs, keyFromSeed, signCall, toUnits, type Call } from "../backend/src/treasury.ts";
+import { withKey } from "./session.ts";
 
 const url = process.env.TYCHE_URL ?? "http://127.0.0.1:4000";
 const [file, action = "", ...rest] = process.argv.slice(2);
@@ -12,7 +13,10 @@ const stop = (why: string): never => {
 };
 process.on("uncaughtException", (error) => stop(error.message));
 
-const state = await (await fetch(`${url}/api/state`)).json();
+if (!file) stop("Use: owner.ts <backup file> <action>");
+const key = keyFromSeed(fromHex(JSON.parse(readFileSync(file, "utf8")).ownerSeed));
+const session = await withKey(url, key);
+const state = await (await fetch(`${url}/api/state`, { headers: session })).json();
 const { treasury, baseWallet, status } = state;
 if (!treasury) stop(state.error ?? "This server has no treasury yet.");
 
@@ -32,14 +36,13 @@ const actions: Record<string, () => Call> = {
   // withdraw-all <Stellar address>
   "withdraw-all": () => calls.withdrawAll(treasury, rest[0]),
 };
-if (!file || !Object.hasOwn(actions, action)) stop(`Use: owner.ts <backup file> ${Object.keys(actions).join("|")}`);
+if (!Object.hasOwn(actions, action)) stop(`Use: owner.ts <backup file> ${Object.keys(actions).join("|")}`);
 
-const key = keyFromSeed(fromHex(JSON.parse(readFileSync(file, "utf8")).ownerSeed));
 const call = actions[action]();
 const auth = await signCall(key, treasury, call, state);
 const answer = await fetch(`${url}/api/owner`, {
   method: "POST",
-  headers: { "content-type": "application/json" },
+  headers: { "content-type": "application/json", ...session },
   body: JSON.stringify({ call: invokeArgs(call).toXdr("base64"), auth: auth.toXdr("base64") }),
 });
 const { hash, error } = await answer.json();

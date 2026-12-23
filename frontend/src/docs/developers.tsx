@@ -2,9 +2,10 @@
 import { Banner } from "@astryxdesign/core/Banner";
 import { ArrowLeftRight, KeyRound, Landmark, Server, Wallet } from "lucide-react";
 import owner from "../../../examples/owner.ts?raw";
+import session from "../../../examples/session.ts?raw";
 import table from "../../../examples/export.ts?raw";
 import watch from "../../../examples/watch.ts?raw";
-import { A, C, Code, Facts, HERE, P, REPO, Request, Way, type Page } from "./pieces.tsx";
+import { A, C, Code, Facts, HERE, P, REPO, Request, SignIn, Way, type Page } from "./pieces.tsx";
 
 export const developers: Record<string, Page> = {
   developers: {
@@ -29,7 +30,9 @@ export const developers: Record<string, Page> = {
       ) },
       { id: "first", title: "Your first request", body: (
         <>
-          <P>Reading needs no key and no account. This asks the server you are on right now:</P>
+          <P>Reading needs no key, but you have to sign in, with the name and password of the dashboard:</P>
+          <SignIn />
+          <P>Then ask the server you are on right now:</P>
           <Request path="/api/state" />
           <P>The <A href="#api/state">API reference</A> explains every field, and you can send the request from there.</P>
         </>
@@ -51,7 +54,8 @@ export const developers: Record<string, Page> = {
             ["Signer app", "Works on macOS. Nobody has tried the Windows build yet."],
             ["Automatic freeze", "Works on a local network, 2 to 6 seconds after a theft with the agent's key."],
             ["AI that picks the amount", "Optional. Without a model key, or when the model fails, a fixed rule picks it."],
-            ["Accounts, email, several owners", "Not built."],
+            ["Sign in", "One account per server, with a password or the owner key."],
+            ["Email, several accounts, several owners", "Not built."],
             ["Mainnet", "Not supported. The contract has had no professional audit."],
           ]} />
           <P>
@@ -80,7 +84,8 @@ export const developers: Record<string, Page> = {
           <P>Docker builds everything and runs it. The first start downloads several gigabytes.</P>
           <Code label="Terminal">{`git clone ${REPO}.git\ncd tyche\ndocker compose up --build`}</Code>
           <P>
-            Then open <C>http://127.0.0.1:4000/dashboard</C>. If port 4000 is taken, put <C>PORT=4001</C> in front. To start
+            Then open <C>http://127.0.0.1:4000/dashboard</C> and sign up with the setup code that the server printed.{" "}
+            <C>docker compose logs app</C> shows it again. If port 4000 is taken, put <C>PORT=4001</C> in front. To start
             over, run <C>docker compose down</C>.
           </P>
         </>
@@ -98,10 +103,22 @@ export const developers: Record<string, Page> = {
         <>
           <Code label="Terminal">{`git clone ${REPO}.git\ncd tyche\nnpm run demo`}</Code>
           <P>
-            Open <C>http://127.0.0.1:4000/dashboard</C> and create the treasury, with the signer app or with a key in the
+            Open <C>http://127.0.0.1:4000/dashboard</C>, sign up with the setup code from the terminal and create the treasury, with the signer app or with a key in the
             browser. It starts with 1,000 USDC of test money. To start over, stop the server and delete{" "}
             <C>.local/local.json</C>.
           </P>
+        </>
+      ) },
+      { id: "password", title: "Reset the sign-in password", body: (
+        <>
+          <P>
+            Whoever controls the server's files can do this. Stop the server, delete the account's file and start the
+            server again. It prints a new setup code for signing up. The treasury, the agent and your owner key stay as
+            they are, and every open session ends.
+          </P>
+          <Code label="Terminal">rm .local/local-account.json    # on testnet: .local/testnet-account.json</Code>
+          <Code label="With Docker">{`docker compose exec app rm .local/local-account.json\ndocker compose restart app\ndocker compose logs app`}</Code>
+          <P>You don't need this for an emergency: the signer app freezes transfers without the password.</P>
         </>
       ) },
       { id: "signer", title: "Build the signer app", body: (
@@ -142,15 +159,15 @@ export const developers: Record<string, Page> = {
             [<C>OPENROUTER_MODEL</C>, "Which model.", <C>deepseek/deepseek-v4.1-flash-1214</C>],
             [<><C>HOST</C>, <C>PORT</C></>, "Where the server listens.", <><C>127.0.0.1</C>, <C>4000</C></>],
           ]} />
-          <Banner status="warning" title="Keep the server on your own computer" description="It has no login, and whoever opens a new one first creates its treasury. Leave HOST at 127.0.0.1." />
+          <Banner status="warning" title="Keep the server on your own computer" description="Leave HOST at 127.0.0.1. Over plain http, others on the network could read your password. If you must reach it from elsewhere, put https in front." />
         </>
       ) },
       { id: "test", title: "Run the tests", body: (
         <>
           <Code label="Terminal" lang="bash">{`npm run check            # types, server and page tests\nnpm run check:contract   # the contract, with real signatures\n(cd signer && cargo test)  # the signer app`}</Code>
           <P>
-            To test everything together, start the demo without creating a treasury and run{" "}
-            <C>node scripts/e2e-local.ts</C> in a second terminal. <C>node scripts/e2e-testnet.ts --new</C> tests a new
+            To test everything together, start the demo without signing up and run{" "}
+            <C>SETUP_CODE=… node scripts/e2e-local.ts</C> in a second terminal, with the code that the demo printed. <C>node scripts/e2e-testnet.ts --new</C> tests a new
             treasury on testnet in about two minutes.
           </P>
         </>
@@ -177,20 +194,22 @@ export const developers: Record<string, Page> = {
         <>
           <P>
             Run this from the folder of the repository, with your key backup beside it. The helpers in{" "}
-            <C>backend/src/treasury.ts</C> build the call and sign it.
+            <C>backend/src/treasury.ts</C> build the call and sign it. The key also signs you in, so it needs no password.
           </P>
           <Code label="freeze.ts" lang="ts">{`import { readFileSync } from "node:fs";
 import { calls, fromHex, invokeArgs, keyFromSeed, signCall } from "./backend/src/treasury.ts";
+import { withKey } from "./examples/session.ts";
 
-const { ownerSeed } = JSON.parse(readFileSync("treasury-owner-key.json", "utf8"));
-const state = await (await fetch("${HERE}/api/state")).json();
+const key = keyFromSeed(fromHex(JSON.parse(readFileSync("treasury-owner-key.json", "utf8")).ownerSeed));
+const session = await withKey("${HERE}", key);
+const state = await (await fetch("${HERE}/api/state", { headers: session })).json();
 
 const call = calls.setFrozen(state.treasury, true);
-const auth = await signCall(keyFromSeed(fromHex(ownerSeed)), state.treasury, call, state);
+const auth = await signCall(key, state.treasury, call, state);
 
 const answer = await fetch("${HERE}/api/owner", {
   method: "POST",
-  headers: { "content-type": "application/json" },
+  headers: { "content-type": "application/json", ...session },
   body: JSON.stringify({ call: invokeArgs(call).toXdr("base64"), auth: auth.toXdr("base64") }),
 });
 console.log(await answer.json());`}</Code>
@@ -254,19 +273,24 @@ console.log(await answer.json());`}</Code>
           <P>
             The scripts talk to <C>http://127.0.0.1:4000</C>. Set <C>TYCHE_URL</C> if your server is somewhere else.
           </P>
+          <P>
+            All three sign in with this helper. The two that only read take the name and password of the dashboard from{" "}
+            <C>TYCHE_NAME</C> and <C>TYCHE_PASSWORD</C>, so that you never give them the owner key.
+          </P>
+          <Code label="examples/session.ts" lang="ts">{session.trimEnd()}</Code>
         </>
       ) },
       { id: "watch", title: "Watch a treasury", body: (
         <>
           <P>Prints each refill as it moves and tells you why the agent acts or waits. Send the lines to Telegram or Slack instead, and you have a warning system.</P>
-          <Code label="Terminal">node examples/watch.ts</Code>
+          <Code label="Terminal">TYCHE_NAME=… TYCHE_PASSWORD=… node examples/watch.ts</Code>
           <Code label="examples/watch.ts" lang="ts">{watch.trimEnd()}</Code>
         </>
       ) },
       { id: "export", title: "Export payments", body: (
         <>
           <P>Saves deposits, refills and withdrawals as a CSV file that Excel and Google Sheets open. The network forgets payments after about a week, and the server keeps the ones it has seen.</P>
-          <Code label="Terminal">node examples/export.ts payments.csv</Code>
+          <Code label="Terminal">TYCHE_NAME=… TYCHE_PASSWORD=… node examples/export.ts payments.csv</Code>
           <Code label="examples/export.ts" lang="ts">{table.trimEnd()}</Code>
         </>
       ) },

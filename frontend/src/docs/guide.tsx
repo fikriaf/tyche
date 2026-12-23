@@ -50,8 +50,9 @@ export const guide: Record<string, Page> = {
     parts: [
       { id: "setup", title: "Set up your treasury", body: (
         <ol className="steps">
+          <li><strong>Sign up.</strong> Open the <A href="/dashboard">dashboard</A> and enter the setup code that the server printed in its terminal or log. Pick a name and a password. There is one account per server.</li>
           <li><strong>Make your owner key.</strong> Open the <A href="#run/signer">signer app</A> and press Create a key. Write down the recovery code it shows. Nobody can make a new one for you.</li>
-          <li><strong>Create the treasury.</strong> Connect the signer app to <C>{HERE}</C>. That takes about half a minute.</li>
+          <li><strong>Create the treasury.</strong> Connect the signer app to <C>{HERE}</C>, with the name and password from the first step. That takes about half a minute.</li>
           <li><strong>Approve your Base wallet.</strong> The <A href="/dashboard">dashboard</A> shows its address. Compare it with your own, press Approve this wallet, then sign it in the app.</li>
           <li><strong>Add USDC.</strong> Send it to the treasury address, or scan the code with your Stellar wallet. On testnet you get free test USDC from <A href="https://faucet.circle.com">Circle's faucet</A>.</li>
         </ol>
@@ -132,7 +133,7 @@ export const guide: Record<string, Page> = {
   safety: {
     group: "Guide",
     title: "Keep your key safe",
-    about: "Whoever holds the owner key controls the money. Tyche has no accounts and no way to reset it.",
+    about: "Whoever holds the owner key controls the money. Tyche has no copy of it and no way to reset it. Signing in does not replace it.",
     parts: [
       { id: "app", title: "The signer app is the safest place", body: (
         <>
@@ -174,7 +175,9 @@ export const guide: Record<string, Page> = {
           ["Money left your Base wallet and it wasn't you", "Press Freeze transfers. No more refills go there, and the treasury stays yours."],
           ["The dashboard says someone else used the agent's key", "Transfers are frozen already. Find out how they got into the server and clean it. Then press Change the agent's key, and unfreeze after that."],
           ["Someone may have your owner key, backup file or recovery code", "Press Freeze transfers, then withdraw everything to a wallet with another key now. Freezing alone doesn't stop someone who holds the owner key."],
-          ["You lost the computer or forgot the password", "Put the recovery code into the signer app on another computer, or use the backup file on the Profile page."],
+          ["You can't sign in and need to stop the agent", "Press Freeze transfers in the signer app. It needs no password."],
+          ["You forgot the password you sign in with", <>Whoever runs the server can <A href="#run/password">reset it</A>. The treasury stays as it is.</>],
+          ["You lost the computer or forgot the key's password", "Put the recovery code into the signer app on another computer, or use the backup file on the Profile page."],
           ["You lost the code and the file too", "If the key is still in the app or open in a browser, save it again right away. If it isn't, nobody can get the money out."],
         ]} />
       ) },
@@ -197,7 +200,8 @@ export const guide: Record<string, Page> = {
         <>
           <P>
             The team keeps 5,000 USDC on Stellar and pays hosting and tools from Base. One person holds the owner key in
-            the signer app. The others can open the dashboard and ask for changes, and nothing happens until the owner signs.
+            the signer app. The others share the account's password. They can look at the dashboard and ask for changes, and nothing
+            happens until the owner signs.
           </P>
           <Facts head={["Limit", "Set to", "Why"]} rows={[
             ["Per transfer", "100", "Covers the biggest single bill."],
@@ -271,13 +275,14 @@ export const guide: Record<string, Page> = {
       ) },
       { id: "people", title: "Can several people control one treasury?", body: (
         <P>
-          Not yet. A treasury has one owner key and one agent. Everyone else who can open the dashboard can look and ask,
-          but only the owner signs. The Access page shows what each role may do.
+          Not yet. A treasury has one owner key and one agent. Everyone who has the account's password can look and
+          ask, but only the owner signs. The Access page shows what each role may do.
         </P>
       ) },
       { id: "data", title: "What does Tyche know about me?", body: (
         <P>
-          Your name, photo, links and settings stay in your browser. The treasury's address, payments and limits are on a
+          The name you sign in with and a scrambled form of your password are on the server. Your profile's name, photo,
+          links and settings stay in your browser. The treasury's address, payments and limits are on a
           public network, where everyone can read them.
         </P>
       ) },

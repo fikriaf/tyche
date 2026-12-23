@@ -31,18 +31,18 @@ What we have not seen elsewhere is the combination, and one rule that follows fr
 | Must work for the demo | Later | Not doing |
 |---|---|---|
 | Treasury contract with ML-DSA keys and limits | Bringing money back from Base | LayerZero and Axelar |
-| Agent that tops up one Base wallet over Circle's CCTP | Several users per treasury, email alerts | An upgrade function in the contract |
-| Dashboard, and a signer app for the owner's key | A button that changes the owner's key | Hosting it for others: there is no login |
+| Agent that tops up one Base wallet over Circle's CCTP | Several accounts per server, email alerts | An upgrade function in the contract |
+| Dashboard, and a signer app for the owner's key | A button that changes the owner's key | Hosting it for others: a server has one account and one treasury |
 | Freeze by the owner, and by the agent after a theft | A professional audit, then mainnet | Letting the AI model choose an address |
 
 ## Demo flow
 
 [How to run](../README.md#how-to-run) starts it with one command.
 
-1. Create the treasury. On the local network it starts with 1,000 test USDC.
+1. Sign up with the code from the server's log and create the treasury. On the local network it starts with 1,000 test USDC.
 2. Approve the Base wallet. The agent sends its first transfer within seconds.
 3. Spend 40 USDC on Base, twice. The wallet falls under its floor and the agent fills it up again.
-4. Run `node scripts/e2e-local.ts` against a fresh demo. It attacks the contract five times with the agent's real key, and the contract refuses each time.
+4. Run `SETUP_CODE=<code> node scripts/e2e-local.ts` against a fresh demo. It attacks the contract five times with the agent's real key, and the contract refuses each time.
 
 ## Status
 

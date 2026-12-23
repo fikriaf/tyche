@@ -15,6 +15,7 @@ import {
   ERRORS, USDC, calls, evmToBytes32, exact, fromHex, invokeArgs, keyFromSeed, keyHash, signCall, signFreeze, signTransfer, toHex,
   type Call, type Key,
 } from "../backend/src/treasury.ts";
+import { withKey } from "../examples/session.ts";
 
 const AMOUNT = 10n * USDC;
 /** Circle keeps all of it, whatever its quote was. In December 2026 others paid 0.053 to 0.1 USDC. */
@@ -39,8 +40,12 @@ const baseWallet = `0x${toHex(keccak_256(secp256k1.getPublicKey(fromHex(keys.bas
 
 const stateFile = local("testnet.json");
 const saved = () => JSON.parse(readFileSync(stateFile, "utf8"));
-if (process.argv.includes("--new") && existsSync(stateFile))
-  renameSync(stateFile, local(`testnet-${saved().treasury ?? Date.now()}.json`));
+const accountFile = local("testnet-account.json");
+if (process.argv.includes("--new") && existsSync(stateFile)) {
+  const old = `testnet-${saved().treasury ?? Date.now()}`;
+  renameSync(stateFile, local(`${old}.json`));
+  if (existsSync(accountFile)) renameSync(accountFile, local(`${old}-account.json`));
+}
 
 // Set before the backend's modules are loaded, because they read it then.
 Object.assign(process.env, { STELLAR_NETWORK: "testnet", BASE_WALLET: baseWallet, HOST: "127.0.0.1", PORT: process.env.PORT ?? "4100" });
@@ -48,15 +53,18 @@ delete process.env.OPENROUTER_API_KEY;
 const chain = await import("../backend/src/chain.ts");
 const { circleRemote } = await import("../backend/src/remote.ts");
 
-const log = openSync(local("testnet-server.log"), "a", 0o600);
+const logFile = local("testnet-server.log");
+const log = openSync(logFile, "a", 0o600);
 const server = spawn(process.execPath, ["backend/src/server.ts"], { cwd: root, stdio: ["ignore", log, log] });
 process.on("exit", () => server.kill());
 
 const url = `http://127.0.0.1:${process.env.PORT}`;
+let session = { cookie: "" };
 const api = async (path: string, body?: unknown) => {
-  const res = await fetch(`${url}/api/${path}`, body === undefined ? {} : {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  const res = await fetch(`${url}/api/${path}`, body === undefined ? { headers: session } : {
+    method: "POST", headers: { "content-type": "application/json", ...session }, body: JSON.stringify(body),
   });
+  if (path === "account/sign-up" && res.ok) session = { cookie: res.headers.getSetCookie()[0].split(";")[0] };
   return { ok: res.ok, code: res.status, ...(await res.json()) };
 };
 const until = async <T>(what: string, seconds: number, look: () => Promise<T | undefined | false>): Promise<T> => {
@@ -69,7 +77,19 @@ const until = async <T>(what: string, seconds: number, look: () => Promise<T | u
   throw new Error(`timed out waiting for: ${what}`);
 };
 
-let s = await until("server", 60, async () => { const s = await api("state"); return s.ok && s; });
+await until("server", 60, async () => (await api("account")).ok);
+assert.equal((await api("state")).code, 401);
+if (saved().treasury) session = await withKey(url, owner);
+else {
+  // Nobody needs this account again: with a treasury, the owner's key opens the server.
+  if (existsSync(accountFile)) throw new Error("there is an account but no treasury yet, run this with --new");
+  const code = readFileSync(logFile, "utf8").match(/one-time code: ([0-9a-f-]+)/g)?.at(-1)?.split(": ")[1];
+  const made = await api("account/sign-up", { name: "e2e", password: random(), code });
+  assert.ok(made.ok, made.error);
+}
+pass("signed in");
+let s = await api("state");
+assert.ok(s.ok, s.error);
 assert.equal(s.network, "testnet");
 assert.equal(s.baseWallet, baseWallet, `something else answers on ${url}`);
 const start: number = s.ledger;

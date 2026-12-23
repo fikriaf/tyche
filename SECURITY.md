@@ -17,7 +17,8 @@ The money is USDC, held by the treasury contract on Stellar. This is the worst c
 | Owner's key | Everything is gone | Nothing. Keep it in the signer app |
 | Computer with the signer app | Everything is gone | The system's keychain, as long as the computer itself is clean |
 | Agent's key | Up to 250 USDC a day and 400 in total goes to a wallet the owner approved, a tenth of it at most as bridge fees. Around midnight UTC that can be all 400 at once | The contract. This key can't add a wallet, raise a limit or sign for the account. The server freezes the treasury when it sees a transfer that it did not make. That took 2 to 6 seconds in tests, so it stops the following days, but not a thief who takes the whole day's limit at once |
-| Server | The same, because it holds the agent's key, and without the automatic freeze. The key that pays the fees is there too. Without fees neither the server nor the page can freeze. It can also hold back what the owner signed and show wrong numbers | The signer app builds its text from the bytes it signs, so the server can't disguise a request. A signature pays at most once. But a server that lies about a failed withdrawal can make you sign a second one, so look up the address first |
+| Sign-in password | Someone sees the balances and payments, can put a request into the signer app and can prepare a new agent key. They can also change the password, which locks you out of the dashboard until you [reset it](README.md#signing-in) | The contract. Every request still needs the owner's signature, and the signer app says what it does before you sign. The signer app keeps working and can freeze |
+| Server | The same as the agent's key, because it holds the agent's key, and without the automatic freeze. The key that pays the fees is there too. Without fees neither the server nor the page can freeze. It can also hold back what the owner signed and show wrong numbers | The signer app builds its text from the bytes it signs, so the server can't disguise a request. A signature pays at most once. But a server that lies about a failed withdrawal can make you sign a second one, so look up the address first |
 | AI model that picks the amount | A lower or higher amount, inside a range that the server's fixed rule works out. It can also write a false reason, which the page shows | It has three tools and none takes an address. The run ends when it asks for anything else or for too much, and then the fixed rule decides |
 | Web page, with the owner's key in the browser | Everything is gone | Nothing. That mode is for demos |
 | Circle's bridge contract | Each transfer the agent makes, inside the limits | The allowance covers one transfer and ends with the same ledger. One that you give it by hand is not covered by that |
@@ -59,6 +60,20 @@ The server keeps one more. A withdrawal is written down before it is sent. The s
 
 The model was also attacked on purpose ([`injection.test.ts`](backend/test/injection.test.ts)). With the real `deepseek/deepseek-v4.1-flash-1214`, instructions planted in its data or in a message were followed 0 of 46 times. A false system prompt, which only a hacked server can send, made it lie in 2 of 5 tries. No USDC could go to another wallet in any of them.
 
+## Signing in
+
+Signing in decides who may look and ask. It is no part of what protects the money: the contract does not know about it.
+
+- **Every route needs a session** except the five that open one. One check in front of all of them says so, and [`account.test.ts`](backend/test/account.test.ts) goes through every route.
+- **The first sign up takes a one-time code** of 80 random bits that only the server's log shows. After that there is no second sign up.
+- **Passwords** are stored with scrypt (64 MB, a salt of their own), in `.local/<network>-account.json`, which only the server's user can read. They have 12 to 256 characters.
+- **A session** is a random 256-bit token in a cookie that scripts can't read and other sites can't send. The server keeps only its hash, in memory. It ends after a day without use, after a week, at sign out, when the server restarts, and in every other browser when the password changes.
+- **Guessing:** after five wrong passwords an address waits a minute per try. A browser that signed in before has a count of its own, and the owner key none, so a stranger's guesses don't lock you out there. A new browser behind the same address does wait.
+- **The owner key signs in** with a context string of its own (`quantum-safe-treasury-v1/sign-in`), over a challenge that works once, for a minute and only for that server's address. The contract refuses such a signature, and an owner's order does not sign in.
+- **A freeze needs no session,** so that a lost password never delays it. The server passes on a freeze that the owner signed and that Stellar still takes. It passes on nothing else without a session: signatures that were used are public, and sending an old one again could make a new freeze look done.
+
+What it does not protect against: someone who controls the server or its files, someone who reads your traffic because the server is reached over plain http, and a page that was tampered with.
+
 ## Known limits
 
 - **The contract can't see Base.** `max_exposure` is only right if the owner records returns from their own books. A total that is too high can't be lowered: reduce `max_exposure` by the difference. A total the contract refused as too high can still count within five minutes, if the agent sends enough in between.
@@ -75,20 +90,21 @@ The model was also attacked on purpose ([`injection.test.ts`](backend/test/injec
 - **A burn that Circle does not deliver** stays unpaid until someone delivers it on Base. If Circle bans the wallet on Base, nobody can.
 - **Approve wallets only with the page or the signer app.** They check the address. The contract accepts any 32 bytes, because it does not know every chain's format.
 - **Changing the owner's key needs a script.** The contract can do it, but neither app has a button.
-- **The app is for one person on one machine.** Whoever opens a new server first creates its treasury.
+- **There is one account, without roles or a second factor.** People who share it can't be told apart. Wrong passwords are counted in memory, so a restart forgets them.
+- **The server does not speak https.** If you must reach it from another computer, put a proxy with https in front that keeps the `Host` header, and set `HOST` to its name, which is also where the server then listens. All visitors then share the proxy's address, and with it one count of wrong passwords.
 
 ## In an emergency
 
 **You don't recognise a transfer, or the server may be hacked:**
 
-1. Freeze transfers, unless the page says that the server already did.
+1. Freeze transfers, unless the page says that the server already did. If you can't sign in, press **Freeze transfers** in the signer app: it needs no password.
 2. Clean the server first. A new agent key made on a hacked server is stolen too. A new one has to be given the treasury's address by hand, in `.local/<network>.json`.
 3. Change the agent's key. Signatures by the old key stop working at once.
 4. Unfreeze.
 
 An owner signature that was never used works for about five minutes, even if sending it failed. So if you signed an unfreeze or new limits just before you froze, whoever has that signature can undo the freeze. Changing the agent's key makes that harmless. Look at the page again after five minutes.
 
-If the page can't freeze because the account that pays the fees is empty, send XLM to that account. Its address is `sponsor` in `/api/state`.
+If the page can't freeze because the account that pays the fees is empty, send XLM to that account. Its address is `sponsor` in `/api/state`, which opens in a browser that is signed in.
 
 **You may have lost control of the owner's key:** freeze, then withdraw everything to an account with a new key, before someone else does. The treasury can't be saved by waiting.
 

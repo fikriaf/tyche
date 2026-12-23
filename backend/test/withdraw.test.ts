@@ -8,7 +8,7 @@ import type { AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
 import { after, before, test } from "node:test";
 import { Address, Keypair, Networks, SorobanDataBuilder, StrKey, TransactionBuilder, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
-import { USDC, calls, invokeArgs, keyFromSeed, keyHash, readCall, signCall, toHex, type Call } from "../src/treasury.ts";
+import { USDC, calls, invokeArgs, keyFromSeed, keyHash, readCall, signCall, signIn, toHex, type Call } from "../src/treasury.ts";
 
 const passphrase = Networks.STANDALONE;
 const contract = (n: number) => StrKey.encodeContract(new Uint8Array(32).fill(n));
@@ -131,11 +131,13 @@ const folder = resolve(import.meta.dirname, "../../.local");
 const src = new URL("../src/", import.meta.url);
 let app: ChildProcess;
 let port = 0;
+let session = "";
 
-const api = async (path: string, body?: unknown) => {
-  const res = await fetch(`http://127.0.0.1:${port}/api/${path}`, body === undefined ? {} : {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+const api = async (path: string, body?: unknown, cookie = session) => {
+  const res = await fetch(`http://127.0.0.1:${port}/api/${path}`, body === undefined ? { headers: { cookie } } : {
+    method: "POST", headers: { "content-type": "application/json", cookie }, body: JSON.stringify(body),
   });
+  if (path === "account/key" && res.ok) session = res.headers.getSetCookie()[0].split(";")[0];
   return { ok: res.ok, code: res.status, ...(await res.json()) };
 };
 async function start() {
@@ -151,6 +153,8 @@ async function start() {
     app.stdout!.once("data", () => ready());
     app.once("exit", (code) => fail(new Error(`the server stopped: ${code}`)));
   });
+  const opened = await api("account/key", signIn(key, `127.0.0.1:${port}`, (await api("account/challenge")).challenge));
+  assert.ok(opened.ok, opened.error);
 }
 /** Ends the server that crashed, or this one, and starts it again. */
 async function restart() {
@@ -388,6 +392,29 @@ test("a mistyped BASE_WALLET stops the server, and correcting it is enough", asy
   await start();
   assert.equal((await api("state")).code, 200);
   delete process.env.BASE_WALLET;
+});
+
+// Every signature that landed can be read on the chain, so anyone can send it here again.
+test("without a session a freeze works, but nobody can replay an old one or touch a withdrawal", async () => {
+  const freeze = invokeArgs(calls.setFrozen(treasury, true)).toXdr("base64");
+  const signed = async () => ({
+    call: freeze, auth: (await signCall(key, treasury, calls.setFrozen(treasury, true), { passphrase, ledger: stellar.ledger })).toXdr("base64"),
+  });
+  const old = await signed();
+  assert.ok((await api("owner", old, "")).ok);
+
+  await api("request", { call: freeze });
+  assert.equal((await api("owner", old, "")).code, 401);
+  assert.equal((await api("state")).request.answer, undefined, "a new freeze looks done, and is not");
+  assert.ok((await api("owner", await signed(), "")).ok);
+
+  const to = address(), lost = await sign(to);
+  assert.equal((await api("owner", lost, "")).code, 401);
+  assert.equal(stellar.paid(to), 0);
+  await crashed(to, "lands", lost);
+  assert.equal((await api("owner", lost, "")).code, 401);
+  held(await withdraw(to), /went through/); // still the first time that the owner hears it
+  assert.equal(stellar.paid(to), 1);
 });
 
 test("harmless calls can be repeated as before", async () => {

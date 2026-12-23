@@ -89,8 +89,13 @@ $("restore").onsubmit = (e) => {
 };
 $("connect").onsubmit = (e) => {
   e.preventDefault();
-  run(e.submitter, "Connecting. A new treasury takes about half a minute.", () => invoke("connect", { server: $("server").value }));
+  const [server, name, password] = ["server", "name", "password"].map((id) => $(id).value);
+  run(e.submitter, "Connecting. A new treasury takes about half a minute.", async () => {
+    await invoke("connect", { server, name, password });
+    $("password").value = "";
+  });
 };
+$("freeze").onclick = (e) => run(e.target, "Signing and sending…", () => invoke("freeze"));
 $("disconnect").onclick = (e) => run(e.target, "", () => invoke("disconnect"));
 
 async function answer(button, note, action) {

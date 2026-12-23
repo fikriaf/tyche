@@ -9,6 +9,7 @@ import {
 const AUTH_CONTEXT = new TextEncoder().encode("quantum-safe-treasury-v1/auth");
 const TRANSFER_CONTEXT = new TextEncoder().encode("quantum-safe-treasury-v1/transfer");
 const FREEZE_CONTEXT = new TextEncoder().encode("quantum-safe-treasury-v1/freeze");
+const SIGN_IN_CONTEXT = new TextEncoder().encode("quantum-safe-treasury-v1/sign-in");
 /** How long a signature stays valid: about five minutes. */
 export const VALID_LEDGERS = 60;
 
@@ -264,6 +265,21 @@ export function ownerSigned(
       entry.rootInvocation.toXdr("hex") === invocation(call).toXdr("hex") &&
       toHex(keyHash(by.public_key)) === toHex(owner) &&
       ml_dsa65.verify(by.signature, authMessage(payload, treasury), by.public_key, { context: AUTH_CONTEXT });
+  } catch {
+    return false; // malformed
+  }
+}
+
+/** Names the server, so that another one can't pass on its challenge and use the answer. */
+const signInMessage = (host: string, challenge: string) => new TextEncoder().encode(`${host}\n${challenge}`);
+/** Opens a session on the server at `host` with the owner key. It has a context of its own, so it can never move money. */
+export const signIn = (key: Key, host: string, challenge: string) => ({
+  challenge, key: toHex(key.publicKey),
+  signature: toHex(ml_dsa65.sign(signInMessage(host, challenge), key.secretKey, { context: SIGN_IN_CONTEXT })),
+});
+export function signedIn({ challenge, key, signature }: ReturnType<typeof signIn>, host: string): boolean {
+  try {
+    return ml_dsa65.verify(fromHex(signature), signInMessage(host, challenge), fromHex(key), { context: SIGN_IN_CONTEXT });
   } catch {
     return false; // malformed
   }

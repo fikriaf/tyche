@@ -33,6 +33,10 @@ export function useAlerts(state: State | undefined, gone: bigint) {
   const { alerts, alertOn } = useSettings();
   const before = useRef<{ moving: string[]; blocked?: string; out: bigint }>(undefined);
   useEffect(() => {
+    if (!state && before.current) {
+      before.current = undefined;
+      if (alerts && document.hidden) tell("You are signed out", "Sign in again to get alerts about your treasury.");
+    }
     if (!state || !isLive(state)) return;
     const was = before.current;
     const blocked = blockedBy(state);

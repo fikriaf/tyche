@@ -29,6 +29,7 @@ Everything works on a local network that runs Circle's own contracts. On testnet
 | Agent tops up the wallet, stops at every limit | Working on the local network | [Run the whole product](#test) |
 | Automatic freeze: when a transfer lands that the agent did not make, the agent freezes the treasury | Working on the local network: about 2 to 6 seconds after a theft with the agent's real key. The freeze itself also ran on testnet | `npm run check` |
 | Dashboard with owner controls | Working on the local network, with the key in the browser or in the signer app | [How to run](#how-to-run) |
+| Signing in with a password or the owner key | Working on the local network. It opens the dashboard and moves no money | `npm run check` |
 | Money flow map, balance chart, other currencies, password for a key in the browser | Working on the local network. The code that reads the history was also run against testnet | `npm run check` |
 | Chat with the agent | Partial: it answers five kinds of questions from the numbers on screen, with fixed rules and no AI. It cannot sign or send | `npm run check` |
 | Email alerts, several users per treasury | Not built | |
@@ -104,11 +105,33 @@ To start over, stop the demo and delete `.local/local.json`.
 
 The landing page explains the product. **Open dashboard** leads to the app.
 
-1. **Create the treasury** by connecting the [signer app](#the-signer-app) to `http://127.0.0.1:4000`. For a quick demo, the page can make a key in the browser instead.
-2. **Approve the Base wallet** on the page, then in the signer app. The agent sends its first transfer within seconds.
-3. **Spend 40 USDC**, twice, to pull the wallet under its floor and watch the agent refill it.
+1. **Sign up** with the one-time code that the server printed when it started, a name and a password. With Docker, `docker compose logs app` shows the code.
+2. **Create the treasury** by connecting the [signer app](#the-signer-app) to `http://127.0.0.1:4000`, with the same name and password. For a quick demo, the page can make a key in the browser instead.
+3. **Approve the Base wallet** on the page, then in the signer app. The agent sends its first transfer within seconds.
+4. **Spend 40 USDC**, twice, to pull the wallet under its floor and watch the agent refill it.
 
-To see the contract refuse a stolen agent key, run `node scripts/e2e-local.ts` against a fresh demo: it makes five real attempts.
+To see the contract refuse a stolen agent key, run the [test of the whole product](#test) against a fresh demo: it makes five real attempts.
+
+### Signing in
+
+A server has one account, for its one treasury. Signing in shows the dashboard and lets you ask for changes. **It moves no money:** that still takes the owner key's ML-DSA signature, which the contract checks.
+
+- **A password** opens the dashboard. **The owner key** opens a session for the signer app and for scripts, with a signature that is good for nothing else.
+- **A session** ends a day after its last use, after a week, or when the server restarts.
+- **An older server that already has a treasury** asks for a sign up after the update. Nothing else changes. Build the signer app again too: the old one can't sign in.
+- **To freeze in an emergency** you need no password. Press **Freeze transfers** in the signer app.
+
+**Forgot the password?** Whoever controls the server's files can reset it. Stop the server, delete the account's file, start the server and sign up again with the new code. The treasury, the agent and the owner key stay as they are.
+
+```bash
+rm .local/local-account.json
+```
+
+On testnet the file is `.local/testnet-account.json`. With Docker:
+
+```bash
+docker compose exec app rm .local/local-account.json && docker compose restart app && docker compose logs app
+```
 
 ### The signer app
 
@@ -127,7 +150,7 @@ open "target/release/bundle/macos/Treasury Signer.app"
 On Windows, use `--bundles nsis` to make an installer. The app is not signed by Apple or Microsoft, so build it on the computer that will use it.
 
 1. **Create a key** and write down the recovery code. If you lose both, nobody can move the money any more.
-2. **Connect** to the server's address. If it has no treasury yet, this creates one that only your key controls.
+2. **Connect** to the server's address. If it has no treasury yet, enter the name and password you signed up with too. This creates a treasury that only your key controls. After that the key signs the app in by itself.
 3. Choose something on the page, then approve or refuse it in the app.
 
 ### Settings
@@ -143,7 +166,7 @@ All optional. To change one, copy `.env.example` to `.env.local`, which git igno
 | `AGENT_INTERVAL_MS` | How often the agent looks | `5000` |
 | `OPENROUTER_API_KEY` | **Secret.** Lets a deep agent pick the amount. `npm run demo` prefers a key your shell already exports | empty |
 | `OPENROUTER_MODEL` | Which model | `deepseek/deepseek-v4.1-flash-1214` |
-| `HOST`, `PORT` | Where the app listens. Keep `127.0.0.1`: there is no login | `127.0.0.1`, `4000` |
+| `HOST`, `PORT` | Where the app listens. Keep `127.0.0.1`, or put https in front: over plain http others on the network can read your password | `127.0.0.1`, `4000` |
 
 ## Test
 
@@ -167,10 +190,10 @@ The signer app:
 cd signer && cargo test
 ```
 
-The whole product on the local network. Start the demo without creating a treasury, then in a second terminal:
+The whole product on the local network. Start the demo without signing up, then in a second terminal, with the code that the demo printed:
 
 ```bash
-node scripts/e2e-local.ts
+SETUP_CODE=<code> node scripts/e2e-local.ts
 ```
 
 The product on Stellar testnet, with a new treasury. It needs the internet and about two minutes. Without USDC it tests everything but the bridge:
@@ -258,7 +281,8 @@ Each fix rated Medium or High has a test that failed before it.
 - **The server's memory of withdrawals is a file in `.local/`.** If it is lost, look up the address before you repeat a withdrawal.
 - **Circle may fail to deliver a transfer.** The dashboard says so. The money is not lost: anyone can finish it by passing Circle's message and attestation to `receiveMessage` on Circle's contract on Base. There is no button for that.
 - **The dashboard sends owner actions through the app's server,** which also pays the fees. A server that is down cannot pass on a freeze. One that is taken over can also change the page and steal an owner key that is in the browser. The signature works from any Stellar account, but the app offers no second route yet.
-- **The app is for one person on one machine.** Whoever opens a new instance first creates its treasury. A password can encrypt an owner key in the browser. It does not help against a page that was tampered with, because that page sees the password too.
+- **A server has one account, for one person or a team that shares its password.** There are no roles, no second factor and no email to reset it. [SECURITY.md](SECURITY.md#signing-in) says what signing in protects and what it does not.
+- **There are two passwords.** One signs you in. The other, optional one can encrypt an owner key in the browser. It does not help against a page that was tampered with, because that page sees the password too.
 - **Test tools have known flaws.** The simulator that runs the contract tests pulls in [curve25519-dalek](https://rustsec.org/advisories/RUSTSEC-2026-0620.html) and [crypto-bigint](https://rustsec.org/advisories/RUSTSEC-2026-0387.html) versions with open advisories. The deployed contract does not contain them.
 - **npm packages wait two weeks.** `.npmrc` refuses releases younger than 14 days and never runs install scripts. The Stellar SDK pins an axios with a [known crash bug](https://github.com/advisories/GHSA-6746-99mh-37fc), so `package.json` overrides it with a fixed one.
 - **Money history starts about a week back at most.** Stellar's servers forget older events, so the app saves what it has read.

@@ -155,6 +155,10 @@ button.spot:focus-visible { outline: 2px solid var(--color-accent); outline-offs
 .setup .vault { height: min(32rem, 65svh); }
 .flat .setup { grid-template-columns: minmax(0, 40rem); }
 
+/* ---------- signing in ---------- */
+
+.door { max-width: 30rem; margin: 2rem auto; }
+
 .narrow { display: none; }
 @media (max-width: 60rem) {
   .wide { display: none; }

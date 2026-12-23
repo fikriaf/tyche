@@ -1,10 +1,10 @@
 //! Talks to the treasury server. The server is not trusted: it can hold back or
 //! ask for things, but it can't get a signature for something the owner did not read.
-use crate::signing::{Key, VALID_LEDGERS, describe, parse};
+use crate::signing::{Key, VALID_LEDGERS, describe, freeze, parse};
 use reqwest::{Client, Url, redirect::Policy};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{sync::Mutex, time::Duration};
 use stellar_xdr::ScAddress;
 
 const TESTNET: &str = "Test SDF Network ; September 2015";
@@ -47,39 +47,86 @@ struct Request {
     answer: Option<String>,
 }
 
-/// `Err` holds the server's own reason.
-async fn ask<T: DeserializeOwned>(url: &str, body: Option<Value>) -> Result<T, String> {
+/// The server that let us in, and its cookie. Kept together, so that no other server gets it.
+static SESSION: Mutex<Option<(String, String)>> = Mutex::new(None);
+
+/// What the server says to a key that is not its owner's.
+const NOT_THE_OWNER: &str = "This key did not open the server.";
+
+/// One question and its answer, with the first cookie that came along. `Err` holds the server's own reason.
+async fn send(url: &str, body: Option<&Value>, cookie: Option<String>) -> Result<(Value, Option<String>), String> {
     let client = Client::builder().redirect(Policy::none()).timeout(Duration::from_secs(90)).build();
     let client = client.map_err(|e| e.to_string())?;
-    let request = match body {
-        Some(body) => client.post(url).json(&body),
+    let mut request = match body {
+        Some(body) => client.post(url).json(body),
         None => client.get(url),
     };
+    if let Some(cookie) = cookie {
+        request = request.header("cookie", cookie);
+    }
     let reply = request.send().await.map_err(|_| format!("Can't reach {url}."))?;
     let ok = reply.status().is_success();
+    let cookie = reply.headers().get("set-cookie").and_then(|c| c.to_str().ok()?.split(';').next().map(String::from));
     let reply: Value = reply.json().await.map_err(|_| format!("{url} is not a treasury server."))?;
     if !ok {
         return Err(reply["error"].as_str().unwrap_or("The server refused.").into());
     }
-    serde_json::from_value(reply).map_err(|_| format!("{url} is not a treasury server."))
+    Ok((reply, cookie))
 }
 
-async fn state(server: &str) -> Result<State, String> {
-    ask(&format!("{server}/api/state"), None).await
+/// `way` is "key" or "sign-in", which takes a name and a password.
+async fn sign_in(server: &str, way: &str, proof: Value) -> Result<(), String> {
+    let (_, cookie) = send(&format!("{server}/api/account/{way}"), Some(&proof), None).await?;
+    *SESSION.lock().map_err(|e| e.to_string())? = cookie.map(|c| (server.into(), c));
+    Ok(())
+}
+async fn sign_in_with(server: &str, key: &Key) -> Result<(), String> {
+    let (reply, _) = send(&format!("{server}/api/account/challenge"), None, None).await?;
+    let challenge = reply["challenge"].as_str().ok_or("This server is too old for this app.")?;
+    let host = server.split_once("://").map_or(server, |(_, host)| host);
+    let signature = key.sign_in(host, challenge)?;
+    let proof = json!({ "challenge": challenge, "key": hex::encode(key.public()), "signature": signature });
+    sign_in(server, "key", proof).await
 }
 
-/// Joins the treasury on `server` that `key` owns, or creates it if there is none.
-pub async fn connect(server: &str, key: &Key) -> Result<Pairing, String> {
+/// Asks the treasury server, and signs in first when it wants that.
+async fn ask<T: DeserializeOwned>(server: &str, path: &str, body: Option<Value>, key: &Key) -> Result<T, String> {
+    let url = format!("{server}/api/{path}");
+    let session = || SESSION.lock().ok()?.clone().filter(|(of, _)| of == server).map(|(_, cookie)| cookie);
+    let mut reply = send(&url, body.as_ref(), session()).await;
+    if reply.as_ref().is_err_and(|e| e == "Sign in first.") {
+        sign_in_with(server, key).await?;
+        reply = send(&url, body.as_ref(), session()).await;
+    }
+    serde_json::from_value(reply?.0).map_err(|_| format!("{url} is not a treasury server."))
+}
+
+async fn state(server: &str, key: &Key) -> Result<State, String> {
+    ask(server, "state", None, key).await
+}
+
+/// Joins the treasury on `server` that `key` owns, or creates it if there is none. A server without a treasury
+/// knows no owner key yet, so that takes the name and password of its account.
+pub async fn connect(server: &str, key: &Key, name: &str, password: &str) -> Result<Pairing, String> {
     let url = Url::parse(server.trim()).map_err(|_| "Enter an address like http://127.0.0.1:4000.")?;
     let here = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
     if url.scheme() != "https" && !(here && url.scheme() == "http") {
         return Err("Use https for a server that is not on this computer.".into());
     }
     let server = url.origin().ascii_serialization();
-    let mut now = state(&server).await?;
+    match sign_in_with(&server, key).await {
+        Err(why) if why.starts_with(NOT_THE_OWNER) && password.is_empty() => {
+            return Err(format!("{why} To create one, enter the name and password you signed up with."));
+        }
+        Err(why) if why.starts_with(NOT_THE_OWNER) => {
+            sign_in(&server, "sign-in", json!({ "name": name, "password": password })).await?;
+        }
+        other => other?,
+    }
+    let mut now = state(&server, key).await?;
     if now.treasury.is_none() {
-        let _: Value = ask(&format!("{server}/api/setup"), Some(json!({ "owner": hex::encode(key.public()) }))).await?;
-        now = state(&server).await?;
+        let _: Value = ask(&server, "setup", Some(json!({ "owner": hex::encode(key.public()) })), key).await?;
+        now = state(&server, key).await?;
     }
     let (Some(treasury), Some(status)) = (now.treasury, now.status) else {
         return Err("The server has no treasury yet. Try again.".into());
@@ -94,8 +141,8 @@ pub async fn connect(server: &str, key: &Key) -> Result<Pairing, String> {
 }
 
 impl Pairing {
-    async fn state(&self) -> Result<State, String> {
-        let now = state(&self.server).await?;
+    async fn state(&self, key: &Key) -> Result<State, String> {
+        let now = state(&self.server, key).await?;
         if now.treasury.as_ref() != Some(&self.treasury) || now.passphrase != self.passphrase {
             return Err("This server now has a different treasury. Disconnect to use that one.".into());
         }
@@ -104,12 +151,12 @@ impl Pairing {
 
     /// The network's own number where it has a known address, so that the server
     /// can't stretch how long a signature lives. A local network only has test money.
-    async fn ledger(&self) -> Result<u32, String> {
+    async fn ledger(&self, key: &Key) -> Result<u32, String> {
         if self.passphrase != TESTNET {
-            return Ok(self.state().await?.ledger);
+            return Ok(self.state(key).await?.ledger);
         }
         let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "getLatestLedger" });
-        let reply: Value = ask(TESTNET_RPC, Some(body)).await?;
+        let (reply, _) = send(TESTNET_RPC, Some(&body), None).await?;
         let ledger = reply["result"]["sequence"].as_u64().and_then(|n| n.try_into().ok());
         ledger.ok_or("Stellar did not say which ledger it is at.".into())
     }
@@ -120,19 +167,25 @@ impl Pairing {
     }
 
     /// What the page asks for and nobody answered yet.
-    pub async fn request(&self) -> Result<Option<String>, String> {
-        Ok(self.state().await?.request.filter(|r| r.answer.is_none()).map(|r| r.call))
+    pub async fn request(&self, key: &Key) -> Result<Option<String>, String> {
+        Ok(self.state(key).await?.request.filter(|r| r.answer.is_none()).map(|r| r.call))
     }
 
-    pub async fn reject(&self, call: &str) -> Result<(), String> {
+    pub async fn reject(&self, key: &Key, call: &str) -> Result<(), String> {
         let body = json!({ "call": call, "rejected": true });
-        ask::<Value>(&format!("{}/api/request", self.server), Some(body)).await.map(|_| ())
+        ask::<Value>(&self.server, "request", Some(body), key).await.map(|_| ())
+    }
+
+    /// Without a request from the page, so that no lost password gets in the way.
+    pub async fn freeze(&self, key: &Key) -> Result<String, String> {
+        let treasury = self.treasury.parse().map_err(|_| "The saved treasury is damaged.")?;
+        self.approve(key, &freeze(&treasury)?, &mut None).await
     }
 
     /// Signs and sends. `sent` is what an earlier try left behind.
     pub async fn approve(&self, key: &Key, call: &str, sent: &mut Option<Sent>) -> Result<String, String> {
         self.read(call)?; // never sign what could not be shown
-        let ledger = self.ledger().await?;
+        let ledger = self.ledger(key).await?;
         if !sent.as_ref().is_some_and(|s| s.call == call && ledger <= s.until) {
             let treasury = self.treasury.parse().map_err(|_| "The saved treasury is damaged.")?;
             let auth = key.sign(&parse(call)?, &treasury, &self.passphrase, ledger)?;
@@ -140,7 +193,7 @@ impl Pairing {
         }
         let auth = &sent.as_ref().expect("set above").auth;
         let body = json!({ "call": call, "auth": auth });
-        let reply = ask::<Value>(&format!("{}/api/owner", self.server), Some(body)).await;
+        let reply = ask::<Value>(&self.server, "owner", Some(body), key).await;
         let done = match reply {
             Ok(_) => "Signed and done.".into(),
             Err(e) if e == "nonce already exists for address" => {
@@ -164,7 +217,7 @@ mod tests {
     fn only_a_safe_address_is_used() {
         let key = Key::random().unwrap();
         for server in ["http://example.com", "ftp://127.0.0.1", "http://127.0.0.1.example.com", "4000"] {
-            let error = block_on(connect(server, &key)).err().unwrap();
+            let error = block_on(connect(server, &key, "", "")).err().unwrap();
             assert!(error.starts_with("Use https") || error.starts_with("Enter an address"), "{server}: {error}");
         }
     }
@@ -192,12 +245,16 @@ mod tests {
                 stream.read_exact(&mut body).unwrap();
                 let (code, reply) = if head.starts_with("GET /api/state") {
                     (200, json!({ "passphrase": "local", "ledger": 1_000, "treasury": treasury }))
+                } else if head.starts_with("GET /api/account/challenge") {
+                    (200, json!({ "challenge": "abc" }))
                 } else {
-                    got.send(serde_json::from_slice(&body).unwrap()).unwrap();
+                    let mut body: Value = serde_json::from_slice(&body).unwrap();
+                    body["cookie"] = head.lines().find_map(|l| l.strip_prefix("cookie: ")).into();
+                    got.send(body).unwrap();
                     answers.next().unwrap()
                 };
                 let reply = reply.to_string();
-                let head = format!("HTTP/1.1 {code} x\r\nconnection: close\r\ncontent-length: {}\r\n\r\n", reply.len());
+                let head = format!("HTTP/1.1 {code} x\r\nconnection: close\r\nset-cookie: tyche=new; HttpOnly\r\ncontent-length: {}\r\n\r\n", reply.len());
                 stream.get_mut().write_all((head + &reply).as_bytes()).unwrap();
             }
         });
@@ -229,16 +286,42 @@ mod tests {
         assert_eq!(end.unwrap(), "Signed and done.");
     }
 
+    #[test]
+    fn signs_in_with_the_key_when_the_session_is_over() {
+        let ended = || (401, json!({ "error": "Sign in first." }));
+        let (pairing, got) = liar(vec![ended(), (200, json!({})), (200, json!({}))]);
+        let key = Key::random().unwrap();
+        block_on(pairing.reject(&key, "call")).unwrap();
+        let [first, proof, again] = [(); 3].map(|_| got.recv().unwrap());
+        assert_eq!(first["cookie"], Value::Null);
+        // Bound to the address that this app was given, not to anything the server says.
+        let host = pairing.server.strip_prefix("http://").unwrap();
+        assert_eq!(proof["signature"], key.sign_in(host, "abc").unwrap());
+        assert_eq!((&again["call"], &again["cookie"]), (&first["call"], &json!("tyche=new")));
+
+        // Another server never sees that cookie.
+        let (other, got) = liar(vec![(200, json!({}))]);
+        block_on(other.reject(&key, "call")).unwrap();
+        assert_eq!(got.recv().unwrap()["cookie"], Value::Null);
+    }
+
     /// The whole way through a running server and the real contract.
     #[test]
-    #[ignore = "needs a server without a treasury: APP_URL=http://127.0.0.1:4000"]
+    #[ignore = "needs a server without a treasury and an account: APP_URL=http://127.0.0.1:4000 SETUP_CODE=(from its log)"]
     fn the_treasury_accepts_what_the_app_signs() {
         block_on(async {
             let server = std::env::var("APP_URL").unwrap();
             let key = Key::random().unwrap();
-            let pairing = connect(&server, &key).await.unwrap();
-            assert!(connect(&server, &Key::random().unwrap()).await.is_err(), "another key joined");
-            assert_eq!(connect(&server, &key).await.unwrap().treasury, pairing.treasury);
+            let password = Key::random().unwrap().code;
+            let me = json!({ "code": std::env::var("SETUP_CODE").unwrap(), "name": "owner", "password": password });
+            sign_in(&server, "sign-up", me).await.unwrap();
+            assert!(connect(&server, &key, "", "").await.err().unwrap().contains("enter the name and password"));
+            assert!(connect(&server, &key, "owner", "not the password").await.is_err());
+            let pairing = connect(&server, &key, "owner", &password).await.unwrap();
+            let thief = Key::random().unwrap();
+            assert!(connect(&server, &thief, "", "").await.is_err(), "another key joined");
+            assert!(connect(&server, &thief, "owner", &password).await.is_err(), "another key joined");
+            assert_eq!(connect(&server, &key, "", "").await.unwrap().treasury, pairing.treasury);
 
             let treasury: ScAddress = pairing.treasury.parse().unwrap();
             let usdc: ScAddress = pairing.usdc.parse().unwrap();
@@ -249,12 +332,15 @@ mod tests {
                 let mut call = parse(call).unwrap();
                 call.contract_address = treasury.clone();
                 let call = to_base64(&call);
-                let _: Value = ask(&format!("{server}/api/request"), Some(json!({ "call": call }))).await.unwrap();
-                assert_eq!(pairing.request().await.unwrap().as_ref(), Some(&call));
+                let _: Value = ask(&server, "request", Some(json!({ "call": call })), &key).await.unwrap();
+                assert_eq!(pairing.request(&key).await.unwrap().as_ref(), Some(&call));
                 assert_eq!(&pairing.read(&call).unwrap(), text);
                 assert_eq!(pairing.approve(&key, &call, &mut sent).await.unwrap(), "Signed and done.", "{text}");
-                assert_eq!(pairing.request().await.unwrap(), None);
+                assert_eq!(pairing.request(&key).await.unwrap(), None);
             }
+            *SESSION.lock().unwrap() = None;
+            assert_eq!(pairing.freeze(&key).await.unwrap(), "Signed and done.");
+            assert!(SESSION.lock().unwrap().is_some(), "read the ledger without a session");
 
             // A withdrawal back to the treasury itself: allowed, and moves nothing.
             let mut own = parse(&all[8].0).unwrap();
@@ -262,21 +348,20 @@ mod tests {
             let me = stellar_xdr::ScVal::Address(treasury.clone());
             own.args = vec![me.clone(), me, own.args[2].clone()].try_into().unwrap();
             let own = to_base64(&own);
-            let auth = key.sign(&parse(&own).unwrap(), &treasury, &pairing.passphrase, state(&server).await.unwrap().ledger);
+            let auth = key.sign(&parse(&own).unwrap(), &treasury, &pairing.passphrase, state(&server, &key).await.unwrap().ledger);
             let auth = auth.unwrap();
             let body = || Some(json!({ "call": own, "auth": auth }));
-            let _: Value = ask(&format!("{server}/api/owner"), body()).await.unwrap();
+            let _: Value = ask(&server, "owner", body(), &key).await.unwrap();
             // An app that was restarted remembers nothing and signs anew.
             assert!(pairing.approve(&key, &own, &mut None).await.unwrap().contains("went through"));
-            let again = ask::<Value>(&format!("{server}/api/owner"), body()).await;
+            let again = ask::<Value>(&server, "owner", body(), &key).await;
             assert!(again.unwrap_err().contains("went through"));
 
             // A key that does not own the treasury, and a request turned down.
-            let thief = Key::random().unwrap();
             assert!(pairing.approve(&thief, &own, &mut None).await.unwrap_err().contains("UnknownSigner"));
-            let _: Value = ask(&format!("{server}/api/request"), Some(json!({ "call": own }))).await.unwrap();
-            pairing.reject(&own).await.unwrap();
-            assert_eq!(pairing.request().await.unwrap(), None);
+            let _: Value = ask(&server, "request", Some(json!({ "call": own })), &key).await.unwrap();
+            pairing.reject(&key, &own).await.unwrap();
+            assert_eq!(pairing.request(&key).await.unwrap(), None);
         });
     }
 

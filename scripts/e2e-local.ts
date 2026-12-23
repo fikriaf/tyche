@@ -1,17 +1,22 @@
 // Drives the whole product on the local network and stops at the first surprise.
-// Start the server first (npm run demo), on a network with no treasury yet.
+// Start the server first (npm run demo), on a network with no treasury and no account yet. Then, with the code it printed:
+//   SETUP_CODE=... node scripts/e2e-local.ts
 import assert from "node:assert/strict";
 import { get } from "node:http";
 import { xdr } from "@stellar/stellar-sdk";
 import {
   USDC, calls, evmToBytes32, fromHex, invokeArgs, keyFromSeed, signCall, toHex, type Call, type Key,
 } from "../backend/src/treasury.ts";
+import { withKey } from "../examples/session.ts";
 
 const url = process.env.APP_URL ?? "http://127.0.0.1:4000";
-const api = async (path: string, body?: unknown) => {
-  const res = await fetch(`${url}/api/${path}`, body === undefined ? {} : {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+let session = { cookie: "" };
+const api = async (path: string, body?: unknown, headers = session) => {
+  const res = await fetch(`${url}/api/${path}`, body === undefined ? { headers } : {
+    method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body),
   });
+  if (/^account\/(sign-up|sign-in|password)$/.test(path) && res.ok)
+    session = { cookie: res.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ") };
   return { ok: res.ok, code: res.status, ...(await res.json()) };
 };
 const until = async (what: string, check: (s: any) => boolean) => {
@@ -31,8 +36,25 @@ const strange = await new Promise((done, fail) =>
 assert.equal(strange, 421);
 pass("no other site's name reaches the server");
 await fetch(`${url}//`);
-assert.ok((await api("state")).ok);
+assert.ok((await api("account")).ok);
 pass("an odd address does not stop the server");
+
+for (const [path, body] of [["state"], ["money"], ["setup", {}], ["request", {}], ["agent-key", {}]] as [string, object?][])
+  assert.equal((await api(path, body)).code, 401, path);
+pass("without a session the server says and does nothing");
+const me = { name: "e2e", password: toHex(crypto.getRandomValues(new Uint8Array(16))) };
+assert.equal((await api("account/sign-up", { ...me, code: "0000" })).code, 403);
+pass("a wrong setup code is refused");
+const signedUp = await api("account/sign-up", { ...me, code: process.env.SETUP_CODE });
+assert.ok(signedUp.ok, `${signedUp.error} Give the code from the server's log as SETUP_CODE. To start over, stop the server and delete .local/local-account.json.`);
+assert.equal((await api("account/sign-up", { ...me, code: process.env.SETUP_CODE })).code, 409);
+pass("the first sign up claims the server, and there is no second");
+assert.equal((await api("account/sign-in", { ...me, password: "not the password" })).code, 403);
+const before = session;
+assert.ok((await api("account/sign-out", {})).ok);
+assert.equal((await api("state", undefined, before)).code, 401);
+assert.ok((await api("account/sign-in", me)).ok);
+pass("signing out ends the session, and the password opens a new one");
 
 const owner = keyFromSeed(crypto.getRandomValues(new Uint8Array(32)));
 let s = await api("state");
@@ -44,6 +66,9 @@ assert.ok(made.ok, made.error);
 pass("treasury created", made.treasury);
 assert.equal((await api("setup", { owner: toHex(owner.publicKey) })).code, 409);
 pass("a second treasury is refused");
+assert.ok((await api("state", undefined, await withKey(url, owner))).ok);
+await assert.rejects(withKey(url, keyFromSeed(crypto.getRandomValues(new Uint8Array(32)))), /did not open/);
+pass("the owner's key opens a session, and a stranger's does not");
 
 const as = async (key: Key, make: (t: string, s: any) => Call) => {
   const now = await api("state");
@@ -88,7 +113,15 @@ const unsigned = new xdr.SorobanAuthorizationEntry({
 assert.equal((await api("owner", { call: invokeArgs(free).toXdr("base64"), auth: unsigned.toXdr("base64") })).error, "UnknownSigner");
 pass("a call without a signature is refused");
 
-await must("owner freezes", (t) => calls.setFrozen(t, true));
+const freeze = calls.setFrozen(s.treasury, true);
+const signedFreeze = {
+  call: invokeArgs(freeze).toXdr("base64"), auth: (await signCall(owner, s.treasury, freeze, s)).toXdr("base64"),
+};
+const frozen = await api("owner", signedFreeze, { cookie: "" });
+assert.ok(frozen.ok, frozen.error);
+pass("owner freezes without a session", frozen.hash);
+assert.equal((await api("owner", signedFreeze, { cookie: "" })).code, 401);
+pass("the same freeze can't be sent again");
 assert.ok((await api("demo/spend", { amount: 60 })).ok);
 await until("frozen", (s) => /froze/.test(s.thought));
 pass("agent stops while frozen");
@@ -97,6 +130,7 @@ const withdraw = calls.withdraw(s.treasury, s.status.usdc, s.status.messenger, 5
 const once = {
   call: invokeArgs(withdraw).toXdr("base64"), auth: (await signCall(owner, s.treasury, withdraw, s)).toXdr("base64"),
 };
+assert.equal((await api("owner", once, { cookie: "" })).code, 401);
 const first = await api("owner", once);
 assert.ok(first.ok, first.error);
 pass("owner withdraws while frozen", first.hash);

@@ -39,6 +39,8 @@ Each kind of signature has its own FIPS 204 context, so one can never pass for a
 | Agent, `freeze` | Treasury's address and `valid_until`, as XDR | `quantum-safe-treasury-v1/freeze` |
 | New owner, `set_owner` | Treasury's address as XDR | `quantum-safe-treasury-v1/new-owner` |
 
+The owner's key also signs in to a server, with the context `quantum-safe-treasury-v1/sign-in`. The contract has no use for it and refuses such a signature.
+
 ## Storage
 
 | Key | Type | Durability | TTL plan |

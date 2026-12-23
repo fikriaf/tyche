@@ -6,8 +6,9 @@ info:
   description: |
     One server holds one treasury. The dashboard uses this same API.
 
-    There is no login. Whoever reaches the server can read everything it shows, so keep it on `127.0.0.1`.
-    Changing a treasury needs a signature from its owner's key, which the server checks and then the contract.
+    A session decides who may look and ask. Open one with a password or with the owner's key, and send its cookie along.
+    No session moves money: changing a treasury needs a signature from its owner's key, which the server checks and then
+    the contract.
 
     - Amounts are strings of digits in units of 0.0000001 USDC: `"10000000"` is 1 USDC.
     - Times are milliseconds since 1970, in UTC.
@@ -18,8 +19,11 @@ info:
 servers:
   - url: http://127.0.0.1:4000
     description: The default address
-security: []
+security:
+  - session: []
 tags:
+  - name: Session
+    description: Who may use this server.
   - name: Read
     description: Changes nothing.
   - name: Change
@@ -28,6 +32,261 @@ tags:
     description: For this project's own demos and tests. These can change or go away at any time.
 
 paths:
+  /api/account:
+    get:
+      operationId: getAccount
+      tags: [Session]
+      security: [{}]
+      summary: Ask whether there is an account
+      responses:
+        "200":
+          description: Whether someone signed up. With a session also the name.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [exists]
+                properties:
+                  exists: { type: boolean }
+                  name: { type: string }
+        "403": { $ref: "#/components/responses/OtherSite" }
+        "421": { $ref: "#/components/responses/UnknownHost" }
+        "500": { $ref: "#/components/responses/Fault" }
+
+  /api/account/sign-up:
+    post:
+      operationId: signUp
+      tags: [Session]
+      security: [{}]
+      summary: Create the account
+      description: Creates the one account of this server and signs in. It takes the setup code that only the server's log shows.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, name, password]
+              properties:
+                code: { type: string, example: 0000-0000-0000-0000-0000 }
+                name: { type: string, minLength: 1, maxLength: 64 }
+                password: { type: string, format: password, minLength: 12, maxLength: 256 }
+      responses:
+        "200":
+          description: Signed up and signed in.
+          headers:
+            Set-Cookie:
+              description: The session. Scripts in a page can't read it.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { type: object, maxProperties: 0 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403":
+          description: The setup code is wrong, or the request came from another site.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: "This is not the setup code. The newest one is in the server's log." }
+        "409":
+          description: There is an account already.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: "This server already has an account. Sign in instead." }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/NotJson" }
+        "421": { $ref: "#/components/responses/UnknownHost" }
+        "500": { $ref: "#/components/responses/Fault" }
+
+  /api/account/sign-in:
+    post:
+      operationId: signIn
+      tags: [Session]
+      security: [{}]
+      summary: Sign in with the password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, password]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 64 }
+                password: { type: string, format: password }
+      responses:
+        "200":
+          description: Signed in.
+          headers:
+            Set-Cookie:
+              description: The session. Scripts in a page can't read it.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { type: object, maxProperties: 0 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403":
+          description: The name or the password is wrong, or the request came from another site.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: "Wrong name or password." }
+        "409":
+          description: There is no account yet.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: "This server has no account yet. Sign up on its dashboard." }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/NotJson" }
+        "421": { $ref: "#/components/responses/UnknownHost" }
+        "429":
+          description: Five wrong tries from this address or browser, or someone else is signing in at this moment.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: "Too many wrong tries. Wait 60 seconds, then try again." }
+        "500": { $ref: "#/components/responses/Fault" }
+
+  /api/account/challenge:
+    get:
+      operationId: getChallenge
+      tags: [Session]
+      security: [{}]
+      summary: Get something to sign
+      responses:
+        "200":
+          description: Good for one minute and one use.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [challenge]
+                properties:
+                  challenge: { type: string }
+        "403": { $ref: "#/components/responses/OtherSite" }
+        "421": { $ref: "#/components/responses/UnknownHost" }
+        "500": { $ref: "#/components/responses/Fault" }
+
+  /api/account/key:
+    post:
+      operationId: signInWithKey
+      tags: [Session]
+      security: [{}]
+      summary: Sign in with the owner's key
+      description: >-
+        The key signs the `Host` header, a line break and the challenge, with ML-DSA-65 and the context
+        `quantum-safe-treasury-v1/sign-in`. The contract does not accept that signature for anything.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [challenge, key, signature]
+              properties:
+                challenge: { type: string }
+                key: { type: string, pattern: "^[0-9a-fA-F]{3904}$", description: The public key in hex. }
+                signature: { type: string, pattern: "^[0-9a-fA-F]{6618}$", description: In hex. }
+      responses:
+        "200":
+          description: Signed in.
+          headers:
+            Set-Cookie:
+              description: The session. Scripts in a page can't read it.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { type: object, maxProperties: 0 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403":
+          description: This key does not own the treasury, the challenge is over, or the request came from another site.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: "This key did not open the server. Its treasury has another owner key, or there is none yet." }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/NotJson" }
+        "421": { $ref: "#/components/responses/UnknownHost" }
+        "500": { $ref: "#/components/responses/Fault" }
+
+  /api/account/password:
+    post:
+      operationId: changePassword
+      tags: [Session]
+      summary: Change the password
+      description: Ends every other session.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password, next]
+              properties:
+                password: { type: string, format: password }
+                next: { type: string, format: password, minLength: 12, maxLength: 256 }
+      responses:
+        "200":
+          description: Changed, with a new session for this browser.
+          headers:
+            Set-Cookie:
+              description: The session. Scripts in a page can't read it.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { type: object, maxProperties: 0 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/SignInFirst" }
+        "403":
+          description: The current password is wrong, or the request came from another site.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: "Wrong name or password." }
+        "409":
+          description: There is no account yet.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: "This server has no account yet. Sign up on its dashboard." }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/NotJson" }
+        "421": { $ref: "#/components/responses/UnknownHost" }
+        "429":
+          description: Five wrong tries from this address or browser, or someone else is signing in at this moment.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: "Too many wrong tries. Wait 60 seconds, then try again." }
+        "500": { $ref: "#/components/responses/Fault" }
+
+  /api/account/sign-out:
+    post:
+      operationId: signOut
+      tags: [Session]
+      summary: Sign out
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+            example: {}
+      responses:
+        "200":
+          description: This session has ended.
+          content:
+            application/json:
+              schema: { type: object, maxProperties: 0 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/SignInFirst" }
+        "403": { $ref: "#/components/responses/OtherSite" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/NotJson" }
+        "421": { $ref: "#/components/responses/UnknownHost" }
+        "500": { $ref: "#/components/responses/Fault" }
+
   /api/state:
     get:
       operationId: getState
@@ -40,6 +299,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/State" }
+        "401": { $ref: "#/components/responses/SignInFirst" }
+        "403": { $ref: "#/components/responses/OtherSite" }
         "421": { $ref: "#/components/responses/UnknownHost" }
         "500": { $ref: "#/components/responses/Fault" }
 
@@ -57,6 +318,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Money" }
+        "401": { $ref: "#/components/responses/SignInFirst" }
+        "403": { $ref: "#/components/responses/OtherSite" }
         "421": { $ref: "#/components/responses/UnknownHost" }
         "500": { $ref: "#/components/responses/Fault" }
 
@@ -77,6 +340,8 @@ paths:
                 oneOf:
                   - $ref: "#/components/schemas/Rates"
                   - type: "null"
+        "401": { $ref: "#/components/responses/SignInFirst" }
+        "403": { $ref: "#/components/responses/OtherSite" }
         "421": { $ref: "#/components/responses/UnknownHost" }
         "500": { $ref: "#/components/responses/Fault" }
 
@@ -109,6 +374,8 @@ paths:
                 properties:
                   treasury: { $ref: "#/components/schemas/Contract" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/SignInFirst" }
+        "403": { $ref: "#/components/responses/OtherSite" }
         "409":
           description: There is a treasury already, or one is being created.
           content:
@@ -127,8 +394,7 @@ paths:
       tags: [Change]
       summary: Ask the signer app
       description: >-
-        Leaves a call for the owner's signer app, which shows it in plain words and signs only after a yes. Anyone may
-        ask. A new request replaces the last one. The outcome appears as `request.answer` in the state.
+        Leaves a call for the owner's signer app, which shows it in plain words and signs only after a yes. A new request replaces the last one. The outcome appears as `request.answer` in the state.
       requestBody:
         required: true
         content:
@@ -148,6 +414,8 @@ paths:
             application/json:
               schema: { type: object, maxProperties: 0 }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/SignInFirst" }
+        "403": { $ref: "#/components/responses/OtherSite" }
         "409": { $ref: "#/components/responses/NoTreasury" }
         "413": { $ref: "#/components/responses/TooLarge" }
         "415": { $ref: "#/components/responses/NotJson" }
@@ -159,10 +427,15 @@ paths:
       operationId: sendOwnerCall
       tags: [Change]
       summary: Send a call that the owner signed
+      security:
+        - session: []
+        - {}
       description: >-
         Passes on the call, pays the network fee and waits for the result. It accepts the contract's owner functions and
         USDC transfers out of the treasury. A withdrawal, also of everything, must be signed for at most 1,440 ledgers. About
         five minutes is usual.
+
+        A freeze that the owner signed and nobody used yet works without a session, so that a lost password never delays it.
       requestBody:
         required: true
         content:
@@ -187,6 +460,8 @@ paths:
                 properties:
                   hash: { $ref: "#/components/schemas/Hash" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/SignInFirst" }
+        "403": { $ref: "#/components/responses/OtherSite" }
         "409":
           description: >-
             There is no treasury yet, or this much was sent to this address before. The text says how that ended, or that
@@ -229,6 +504,8 @@ paths:
                 properties:
                   agent: { $ref: "#/components/schemas/Hash" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/SignInFirst" }
+        "403": { $ref: "#/components/responses/OtherSite" }
         "409": { $ref: "#/components/responses/NoTreasury" }
         "413": { $ref: "#/components/responses/TooLarge" }
         "415": { $ref: "#/components/responses/NotJson" }
@@ -268,6 +545,8 @@ paths:
                     description: Why it was refused, or null if it was not.
               example: { blocked: true, reason: OverTransferLimit }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/SignInFirst" }
+        "403": { $ref: "#/components/responses/OtherSite" }
         "409": { $ref: "#/components/responses/NoTreasury" }
         "413": { $ref: "#/components/responses/TooLarge" }
         "415": { $ref: "#/components/responses/NotJson" }
@@ -306,6 +585,8 @@ paths:
                     type: string
                     description: The transaction on the local copy of Base.
         "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/SignInFirst" }
+        "403": { $ref: "#/components/responses/OtherSite" }
         "404":
           description: The server does not run on a local network.
           content:
@@ -319,6 +600,12 @@ paths:
         "500": { $ref: "#/components/responses/Fault" }
 
 components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: tyche4000
+      description: The number is the port in the server's address. Without one there, the name is `tyche`.
   responses:
     BadRequest:
       description: Something in the body is wrong, or the server does not pass this call on.
@@ -326,6 +613,18 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
           example: { error: invalid JSON }
+    SignInFirst:
+      description: There is no session, or it has ended.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: Sign in first. }
+    OtherSite:
+      description: The browser says that another site sent this request.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: not from another site }
     NoTreasury:
       description: There is no treasury yet.
       content:

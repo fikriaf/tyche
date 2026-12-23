@@ -168,8 +168,13 @@ export async function removeKey(file: File, state: Live) {
 
 // ---------- server ----------
 
+let touched = Date.now();
+for (const event of ["pointerdown", "keydown"]) globalThis.addEventListener?.(event, () => (touched = Date.now()), true);
+/** Without this the page's own questions would keep the session open after the person has left. */
+const isIdle = () => Date.now() - touched > 60_000;
+
 export async function api<T = unknown>(path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`/api/${path}`, body === undefined ? { signal: AbortSignal.timeout(30_000) } : {
+  const res = await fetch(`/api/${path}${body === undefined && isIdle() ? "?idle" : ""}`, body === undefined ? { signal: AbortSignal.timeout(30_000) } : {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),

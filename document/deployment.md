@@ -18,7 +18,7 @@ The server deploys the treasury itself, because the constructor needs the owner'
 npm ci && npm start
 ```
 
-4. Open <http://127.0.0.1:4000> and create the treasury, best with the [signer app](../README.md#the-signer-app). The server gets free test XLM for the fees.
+4. Open <http://127.0.0.1:4000>, sign up with the code that the server printed and create the treasury, best with the [signer app](../README.md#the-signer-app). The server gets free test XLM for the fees.
 
 5. Give the treasury 20 test USDC:
 
@@ -42,7 +42,7 @@ Contract IDs and transaction hashes are in the [root README](../README.md#on-ste
 
 ## Frontend and backend
 
-- **Hosting:** none. The app has no login and holds the agent's key, so it is made to run on your own computer. `compose.yaml` opens its port only on `127.0.0.1`.
+- **Hosting:** none. The app has one account, speaks plain http and holds the agent's key, so it is made to run on your own computer. `compose.yaml` opens its port only on `127.0.0.1`.
 - **Live URL:** none. [How to run](../README.md#how-to-run) needs one command.
 
 ## Before submitting

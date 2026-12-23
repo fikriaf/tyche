@@ -279,8 +279,8 @@ export function Access() {
         <div className="row member">
           <span className="bubble"><Icon icon={Eye} /></span>
           <VStack gap={0.5}>
-            <Text weight="semibold">{isYou ? "Anyone else who opens this page" : "You, and anyone else who opens this page"}</Text>
-            <Text type="supporting" color="secondary">Has no key. What they choose here only happens if the owner signs it.</Text>
+            <Text weight="semibold">{isYou ? "Anyone else who signs in" : "You, and anyone else who signs in"}</Text>
+            <Text type="supporting" color="secondary">Has the account's password but no key. What they choose here only happens if the owner signs it.</Text>
           </VStack>
           <div className="end"><Badge variant="neutral" label="Viewer" /></div>
         </div>

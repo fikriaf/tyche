@@ -10,6 +10,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import { Eye, EyeOff } from "lucide-react";
 import { useState } from "react";
+import { AccountSettings } from "./account.tsx";
 import { mayAlert, turnOnAlerts } from "./alerts.ts";
 import { ConvertButton, currencies, RateNote } from "./convert.tsx";
 import { useCurrency, useRates } from "./money.ts";
@@ -25,6 +26,7 @@ const Choice = (props: SwitchProps) => (
 export function SettingsPage() {
   return (
     <VStack gap={5}>
+      <AccountSettings />
       <Notifications />
       <Security />
       <Currency />

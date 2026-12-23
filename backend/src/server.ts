@@ -4,10 +4,11 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { extname, join, resolve } from "node:path";
 import { brotliCompressSync, constants } from "node:zlib";
 import { Address, Keypair, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
+import { OPEN, accountRoutes, hasSession, setupCode } from "./account.ts";
 import { LAG, advise, decide, fate, whose, type View } from "./agent.ts";
 import * as chain from "./chain.ts";
 import { config } from "./config.ts";
-import { knownHost, ownerMay } from "./guard.ts";
+import { BadRequest, knownHost, ownerMay } from "./guard.ts";
 import { readHistory, type History } from "./history.ts";
 import { connectBase, deployCircle, spend, startAttesters } from "./local.ts";
 import { readRates } from "./rates.ts";
@@ -365,14 +366,6 @@ const attacks: Record<string, (s: Status) => Promise<{ call: Call; auth?: xdr.So
 
 // ---------- HTTP ----------
 
-class BadRequest extends Error {
-  status: number;
-  constructor(message: string, status = 400) {
-    super(message);
-    this.status = status;
-  }
-}
-
 /** What the page asks the owner's signer app to sign, and how that ended. */
 let request: { call: string; answer?: string } | undefined;
 
@@ -407,7 +400,9 @@ const ENDED = {
     + "Look up the address first. Only if the money is not there, do it again.",
 };
 
-const routes: Record<string, (body: any) => Promise<unknown>> = {
+/** Every route needs a session, unless `OPEN` in account.ts lists it. */
+export const routes: Record<string, (body: any, req: IncomingMessage, res: ServerResponse) => Promise<unknown>> = {
+  ...accountRoutes(async (key) => Boolean(saved.treasury) && toHex((await status()).owner) === toHex(keyHash(fromHex(key)))),
   async "GET /api/state"() {
     const base = {
       network: config.network,
@@ -467,8 +462,8 @@ const routes: Record<string, (body: any) => Promise<unknown>> = {
     return { agent: toHex(keyHash(keyFromSeed(fromHex(saved.nextAgentSeed)).publicKey)) };
   },
   /**
-   * Leaves a call for the owner's signer app. Anyone may ask: the app shows the
-   * owner what it is, and only a signature does anything.
+   * Leaves a call for the owner's signer app. Whoever is signed in may ask: the app
+   * shows the owner what it is, and only a signature does anything.
    */
   async "POST /api/request"(body) {
     needTreasury();
@@ -584,6 +579,25 @@ const routes: Record<string, (body: any) => Promise<unknown>> = {
   },
 };
 
+/**
+ * A freeze that the owner signed needs no session, so that no lost password gets in its way. Only this one, and only
+ * while Stellar still takes it: signatures that were used are public, and sending one again must not mark a new freeze
+ * as done or a withdrawal as seen.
+ */
+async function isFreeze(route: string, body: any) {
+  if (route !== "POST /api/owner" || !saved.treasury) return false;
+  const call = calls.setFrozen(saved.treasury, true);
+  if (body.call !== invokeArgs(call).toXdr("base64")) return false;
+  let entry: xdr.SorobanAuthorizationEntry;
+  try {
+    entry = xdr.SorobanAuthorizationEntry.fromXdr(String(body.auth), "base64");
+  } catch {
+    return false;
+  }
+  return ownerSigned(entry, call, saved.treasury, (await status()).owner, config.passphrase)
+    && !(await chain.refusal(sponsor, call, [entry]));
+}
+
 const types: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
   ".woff2": "font/woff2", ".png": "image/png", ".webmanifest": "application/manifest+json", ".ttl": "text/turtle; charset=utf-8",
@@ -622,7 +636,13 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (!knownHost(req.headers.host, config.host)) throw new BadRequest("open this app by its IP address, localhost or HOST", 421);
     const path = req.url!.split("?")[0];
     const route = `${req.method} ${path}`;
-    if (Object.hasOwn(routes, route)) return reply(200, await routes[route](req.method === "POST" ? await readJson(req) : {}));
+    if (Object.hasOwn(routes, route)) {
+      // Other sites, and other servers on this computer, whose pages the browser counts as the same site.
+      if (["cross-site", "same-site"].includes(String(req.headers["sec-fetch-site"]))) throw new BadRequest("not from another site", 403);
+      const body = req.method === "POST" ? await readJson(req) : {};
+      if (!OPEN.includes(route) && !hasSession(req) && !(await isFreeze(route, body))) throw new BadRequest("Sign in first.", 401);
+      return reply(200, await routes[route](body, req, res));
+    }
     if (req.method !== "GET" || path.startsWith("/api/")) return reply(404, { error: "not found" });
     if (Object.hasOwn(listed, path)) {
       const [type, text] = listed[path](`${req.headers["x-forwarded-proto"] === "https" ? "https" : "http"}://${req.headers.host}`);
@@ -659,5 +679,6 @@ if (config.local) {
 }
 createServer(handle).listen(config.port, config.host, () => {
   console.log(`Quantum-safe treasury (${config.network}) on http://${config.host}:${config.port}`);
+  if (setupCode) console.log(`No account yet. Open the dashboard and sign up with this one-time code: ${setupCode}`);
   loop();
 });

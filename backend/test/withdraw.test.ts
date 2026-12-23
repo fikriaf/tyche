@@ -7,7 +7,9 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
 import { after, before, test } from "node:test";
-import { Address, Keypair, Networks, SorobanDataBuilder, StrKey, TransactionBuilder, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
+import {
+  Account, Address, Keypair, Networks, Operation, SorobanDataBuilder, StrKey, TransactionBuilder, nativeToScVal, scValToNative, xdr,
+} from "@stellar/stellar-sdk";
 import { USDC, calls, invokeArgs, keyFromSeed, keyHash, readCall, signCall, signIn, toHex, type Call } from "../src/treasury.ts";
 
 const passphrase = Networks.STANDALONE;
@@ -26,6 +28,8 @@ const stellar = {
   behind: 0,
   /** What happens to the next transaction: the server crashes, and the transaction lands, waits or is lost. */
   crash: "" as "" | "lands" | "waits" | "lost",
+  /** Somebody saw the next transaction and got the signature in it onto the network first. Ours then fails. */
+  isOvertaken: false, failed: [] as Tx[],
   payments: (to: string) => stellar.landed.filter((t) => t.amount && payee(t) === to).map((t) => t.amount! / USDC),
   paid: (to: string) => stellar.payments(to).length,
   later: () => { stellar.ledger += 200; },
@@ -35,11 +39,36 @@ const payee = ({ call }: Tx) => Address.fromScVal(call.args[call.fn === "transfe
 function read(envelope: string): Tx {
   const tx = TransactionBuilder.fromXdr(envelope, passphrase) as any;
   const { func, auth } = tx.operations[0];
-  const { addressV2 } = auth[0]?.credentials ?? {};
+  const { addressV2 = auth[0]?.credentials.addressWithDelegates?.addressCredentials } = auth[0]?.credentials ?? {};
   return {
     hash: toHex(tx.hash()), envelope, ledger: stellar.ledger, call: readCall(func.invokeContract.toXdr("base64")),
     nonce: String(addressV2?.nonce), until: addressV2?.signatureExpirationLedger,
   };
+}
+/** What anyone can do without a key: the same signature in the other kind of credentials, in a transaction of their own. */
+function rewrapped(envelope: string): Tx {
+  const { func, auth: [{ credentials, rootInvocation }] } = (TransactionBuilder.fromXdr(envelope, passphrase) as any).operations[0];
+  const other = new xdr.SorobanAuthorizationEntry({
+    credentials: xdr.SorobanCredentials.sorobanCredentialsAddressWithDelegates(
+      new xdr.SorobanAddressCredentialsWithDelegates({ addressCredentials: credentials.addressV2, delegates: [] })),
+    rootInvocation,
+  });
+  const theirs = new TransactionBuilder(new Account(Keypair.random().publicKey(), "1"), { fee: "200000", networkPassphrase: passphrase })
+    .addOperation(Operation.invokeHostFunction({ func, auth: [other] })).setTimeout(60).build();
+  return read(theirs.toXdr());
+}
+/** The network's record of a transaction: the nonce of the signature it took. */
+function record({ nonce }: Tx) {
+  const ext = xdr.ExtensionPoint.v0();
+  const data = xdr.LedgerEntryData.contractData(new xdr.ContractDataEntry({
+    ext, contract: new Address(treasury).toScAddress(), key: xdr.ScVal.scvLedgerKeyNonce(new xdr.ScNonceKey({ nonce: BigInt(nonce) })),
+    durability: xdr.ContractDataDurability.temporary, val: xdr.ScVal.scvVoid(),
+  }));
+  const changes = [xdr.LedgerEntryChange.ledgerEntryCreated(new xdr.LedgerEntry({ lastModifiedLedgerSeq: 1, data, ext: xdr.LedgerEntryExt.v0() }))];
+  return xdr.TransactionMeta.v4(new xdr.TransactionMetaV4({
+    ext, txChangesBefore: [], operations: [new xdr.OperationMetaV2({ ext, changes, events: [] })], txChangesAfter: [],
+    sorobanMeta: null, events: [], diagnosticEvents: [],
+  })).toXdr("base64");
 }
 /** Like the network: it takes each signature once, until it expires. */
 const refuses = (t: Tx) =>
@@ -82,16 +111,22 @@ const methods: Record<string, (p: any) => unknown> = {
     const tx = read(transaction);
     const { crash } = stellar;
     stellar.crash = "";
+    if (stellar.isOvertaken) {
+      stellar.isOvertaken = false;
+      land(rewrapped(transaction));
+      stellar.failed.push(tx);
+      return { status: "PENDING", hash: tx.hash, latestLedger: stellar.ledger, latestLedgerCloseTime: 0 };
+    }
     if (crash) app.kill("SIGKILL");
     if (crash === "waits") stellar.held.push(tx);
     else if (crash !== "lost") land(tx);
     return { status: "PENDING", hash: tx.hash, latestLedger: stellar.ledger, latestLedgerCloseTime: 0 };
   },
   getTransaction({ hash }) {
-    const tx = stellar.landed.find((t) => t.hash === hash && t.ledger >= stellar.oldest);
+    const tx = stellar.landed.find((t) => t.hash === hash && t.ledger >= stellar.oldest), lost = stellar.failed.find((t) => t.hash === hash);
     return {
-      latestLedger: stellar.ledger, oldestLedger: stellar.oldest, status: tx ? "SUCCESS" : "NOT_FOUND",
-      ...(tx && { envelopeXdr: tx.envelope, resultXdr: zeros(20), resultMetaXdr: zeros(8) }),
+      latestLedger: stellar.ledger, oldestLedger: stellar.oldest, status: tx ? "SUCCESS" : lost ? "FAILED" : "NOT_FOUND",
+      ...((tx ?? lost) && { envelopeXdr: (tx ?? lost)!.envelope, resultXdr: zeros(20), resultMetaXdr: tx ? record(tx) : zeros(8) }),
     };
   },
   getEvents({ startLedger, endLedger, filters }) {
@@ -230,6 +265,29 @@ test("landed, and the signature has expired since", async () => {
   const retry = await withdraw(to);
   assert.equal(stellar.paid(to), 1);
   held(retry, /went through/);
+});
+
+test("somebody else sent the owner's signature first, in another form", async () => {
+  const to = address();
+  stellar.isOvertaken = true;
+  assert.equal((await withdraw(to)).ok, false);
+  assert.equal(stellar.paid(to), 1);
+  stellar.later();
+  const retry = await withdraw(to);
+  assert.equal(stellar.paid(to), 1);
+  held(retry, /went through/);
+});
+
+test("the bytes of a signature in some other transaction don't count as paid", async () => {
+  const { took } = await import("../src/chain.ts");
+  const mine = await sign(address()), other = await sign(address());
+  const tx = (auth: string) => {
+    const { credentials } = xdr.SorobanAuthorizationEntry.fromXdr(auth, "base64") as any;
+    return { resultMetaXdr: xdr.TransactionMeta.fromXdr(record({ nonce: String(credentials.addressV2.nonce) } as Tx), "base64") };
+  };
+  assert.equal(took(tx(mine.auth), mine.auth), true);
+  assert.equal(took(tx(other.auth), mine.auth), false);
+  assert.throws(() => took({ resultMetaXdr: xdr.TransactionMeta.operations([]) }, mine.auth), /can't be read/);
 });
 
 test("not landed yet: the retry can't be paid next to it", async () => {

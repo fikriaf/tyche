@@ -149,6 +149,14 @@ An owner signature that was never used works for about five minutes, even if sen
 
 If the page can't freeze because the account that pays the fees is empty, send XLM to that account. Its address is `sponsor` in `/api/state`, which opens in a browser that is signed in.
 
+**The server is gone, or you can't trust it:** you don't need it. With the owner key and nothing else, [`examples/alone.ts`](examples/alone.ts) asks Stellar directly:
+
+```bash
+node examples/alone.ts <key file> <treasury> withdraw-all <Stellar address>
+```
+
+`look` and `freeze` work the same way. The key file is the backup from the page, or a text file with the recovery code of the signer app. The treasury's address is in the signer app. Write it down somewhere else too. The receiving account has to be able to take USDC. Money in the purse stays there: this script does not take it back.
+
 **You may have lost control of the owner's key:** freeze, then withdraw everything to an account with a new key, before someone else does. The treasury can't be saved by waiting.
 
 **Circle has frozen the balance:** nobody can move it, the owner included. Only Circle can undo that.

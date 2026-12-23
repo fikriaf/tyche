@@ -254,6 +254,12 @@ The whole product on the local network. Start the demo without signing up, then 
 SETUP_CODE=<code> node scripts/e2e-local.ts
 ```
 
+What happens when the server is lost for good: this deletes it with all its keys and takes the money out with the owner key alone.
+
+```bash
+scripts/e2e-lost.sh
+```
+
 A top-up on Solana. It needs the local Stellar network from `npm run demo`, no treasury in `.local/`, and `solana-test-validator`. Circle's programs come from devnet. The script changes three things in their state, because only Circle has the keys for that: who signs messages, which Stellar contract may send, and which token there is USDC. It delivers the message itself, in Circle's place:
 
 ```bash
@@ -351,7 +357,7 @@ Each fix rated Medium or High has a test that failed before it.
 - **An owner signature stays valid for about five minutes,** even if sending it failed. Anyone who has it can still send it in that time, but only once. An older unfreeze can undo a newer freeze that way: see [SECURITY.md](SECURITY.md#in-an-emergency).
 - **The server's memory of withdrawals is a file in `.local/`.** If it is lost, look up the address before you repeat a withdrawal.
 - **Circle may fail to deliver a transfer.** The dashboard says so. The money is not lost: anyone can finish it by passing Circle's message and attestation to `receiveMessage` on Circle's contract on that chain. There is no button for that.
-- **The dashboard sends owner actions through the app's server,** which also pays the fees. A server that is down cannot pass on a freeze. One that is taken over can also change the page and steal an owner key that is in the browser. The signature works from any Stellar account, but the app offers no second route yet.
+- **The dashboard sends owner actions through the app's server,** which also pays the fees. A server that is down cannot pass on a freeze. One that is taken over can also change the page and steal an owner key that is in the browser. A second way is [a script](SECURITY.md#in-an-emergency) that freezes or withdraws everything with only the owner key. The apps have no button for it.
 - **Signing in has no second factor, and the server sends no email.** Without Supabase there is one account per server. With it, an admin hands over the links for new passwords. [SECURITY.md](SECURITY.md#signing-in) says what signing in protects and what it does not.
 - **There are two passwords.** One signs you in. The other, optional one can encrypt an owner key in the browser. It does not help against a page that was tampered with, because that page sees the password too.
 - **Test tools have known flaws.** The simulator that runs the contract tests pulls in [curve25519-dalek](https://rustsec.org/advisories/RUSTSEC-2026-0620.html) and [crypto-bigint](https://rustsec.org/advisories/RUSTSEC-2026-0387.html) versions with open advisories. The deployed contract does not contain them.
@@ -367,7 +373,7 @@ Each fix rated Medium or High has a test that failed before it.
 | [`smart-contract/verify/`](smart-contract/verify) | Proofs of the treasury's rules, and a random test that compares them with the built contract |
 | [`backend/`](backend) | Agent, API and shared signing code |
 | [`frontend/`](frontend) | Landing page, dashboard, and the documentation at `/docs`: a guide, the developer portal and the API reference |
-| [`examples/`](examples) | Scripts that watch a treasury, export its payments and sign owner actions. The documentation shows the same files |
+| [`examples/`](examples) | Scripts that watch a treasury, export its payments, sign owner actions, and take the money out when the server is gone. The documentation shows the same files |
 | [`signer/`](signer) | Desktop app that holds the owner key |
 | [`scripts/`](scripts) | Demo, end-to-end run, copy of Circle's testnet contracts |
 | [`document/`](document/README.md) | Development documentation: product, architecture, contract, API and deployment |

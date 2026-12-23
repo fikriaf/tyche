@@ -4,6 +4,7 @@ import "@astryxdesign/core/astryx.css";
 import "./theme/tyche.css";
 import "./theme/layers.css";
 import "./dashboard.css";
+import "./offline.ts";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { AppShell } from "@astryxdesign/core/AppShell";
@@ -15,10 +16,10 @@ import { Heading } from "@astryxdesign/core/Heading";
 import { Icon } from "@astryxdesign/core/Icon";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { LayerProvider } from "@astryxdesign/core/Layer";
-import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from "@astryxdesign/core/SideNav";
+import { SideNav, SideNavItem, SideNavSection } from "@astryxdesign/core/SideNav";
 import { Skeleton } from "@astryxdesign/core/Skeleton";
 import { Text } from "@astryxdesign/core/Text";
-import { TopNav, TopNavHeading } from "@astryxdesign/core/TopNav";
+import { TopNav } from "@astryxdesign/core/TopNav";
 import { VStack } from "@astryxdesign/core/VStack";
 import { Theme } from "@astryxdesign/core/theme";
 import {
@@ -32,7 +33,7 @@ import { alarm, blockedBy, isRetrying } from "./news.ts";
 import { SettingsPage } from "./options.tsx";
 import { Overview } from "./overview.tsx";
 import { Funds, Rules, Setup } from "./pages.tsx";
-import { CopyButton, explorer, Face, networkName, RenewAgent, Treasury, useAct, useSettled, useTreasury } from "./parts.tsx";
+import { CopyButton, explorer, Face, Home, networkName, RenewAgent, Treasury, useAct, useSettled, useTreasury } from "./parts.tsx";
 import { Unlock, useAutoLock } from "./password.tsx";
 import { useSettings } from "./settings.ts";
 import { tycheTheme } from "./theme/tyche.js";
@@ -132,7 +133,7 @@ function App() {
   );
   if (!live)
     return (
-      <AppShell height="auto" banner={banner} contentPadding={0} topNav={<TopNav heading={<TopNavHeading heading="Tyche" headingHref="/" logo={<Logo />} />} />}>
+      <AppShell height="auto" banner={banner} contentPadding={0} topNav={<TopNav heading={<Home />} />}>
         <div className="page">{state ? <Setup state={state} refresh={refresh} /> : !failure && <Loading />}</div>
       </AppShell>
     );
@@ -157,15 +158,13 @@ function App() {
   );
 }
 
-const Logo = () => <img src="/icon.svg" alt="" width="32" height="32" />;
-
 function Menu({ here, onLeave }: { here: Name; onLeave: () => void }) {
   const { state, mine, locked } = useTreasury();
   const { name } = useSettings();
   const role = mine ? "Owner" : locked ? "Owner, locked" : "Viewer";
   return (
     <SideNav
-      header={<SideNavHeading heading="Tyche" headingHref="/" icon={<Logo />} />}
+      header={<Home />}
       footer={
         <section className="account" aria-label="You and your treasury">
           <a className="you" href="#profile" onClick={onLeave} aria-current={here === "profile" ? "page" : undefined}>

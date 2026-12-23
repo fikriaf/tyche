@@ -137,6 +137,11 @@ export const networkName = ({ network }: Live) => (network === "local" ? "Local 
 export const explorer = ({ treasury }: Live) => `https://stellar.expert/explorer/testnet/contract/${treasury}`;
 
 /** Copies an address. In the menu it is only an icon. */
+/** The logo at the top of the menu. */
+export const Home = () => (
+  <a className="home" href="/"><img src="/logo.svg" alt="Tyche" width="127" height="32" /></a>
+);
+
 export function CopyButton({ value, isIcon, what = "address" }: { value: string; isIcon?: boolean; what?: string }) {
   const toast = useToast();
   async function copy() {
@@ -144,7 +149,7 @@ export function CopyButton({ value, isIcon, what = "address" }: { value: string;
       await navigator.clipboard.writeText(value); // missing on a plain http address
       toast({ body: "Address copied." });
     } catch {
-      toast({ type: "error", body: "The browser did not allow copying. Select the address in Settings instead." });
+      toast({ type: "error", body: "The browser did not allow copying. Show the address in Settings and select it there." });
     }
   }
   return isIcon

@@ -35,7 +35,7 @@ export const reference: Record<string, Page> = {
             ["floor, target", amount, "The agent acts below the first and fills up to the second."],
             ["ai", "string or null", "The model that picks amounts, or null when the fixed rule does."],
             ["thought", "string", "Why the agent acted or waited last time, in one sentence."],
-            ["transfers", "list", "The last 20 refills, newest first."],
+            ["transfers", "list", "The last 20 refills and older ones that are still open, newest first."],
           ]} />
           <Fields title="With a treasury" rows={[
             ["treasury", "string", "The treasury's address, starting with C."],
@@ -137,7 +137,7 @@ console.log(await answer.json());`}</Code>
           ]} />
           <Fields title="Get" rows={[["hash", "string", "The Stellar transaction. It is final when you get this."]]} />
           <P>
-            When exactly the same withdrawal went through before, or nobody can tell any more, the answer is 409 once and
+            When the same amount went to the same address before, or nobody can tell any more, the answer is 409 once and
             says how it ended. Nothing is sent then. <A href="#sign">Sign as the owner</A> has a complete example.
           </P>
         </>
@@ -185,13 +185,14 @@ console.log(await answer.json());`}</Code>
             [<C>set_destination(domain, recipient, approved)</C>, "Owner", "Approves a wallet on another chain, or removes it."],
             [<C>set_frozen(frozen)</C>, "Owner", "Stops or allows refills. The owner can still withdraw."],
             [<C>record_return(total)</C>, "Owner", "Records how much was spent or sent back since the start. It can't go down."],
+            [<C>withdraw_all(to)</C>, "Owner", "Sends all the USDC that is there when it lands to a Stellar address."],
             [<C>set_agent(agent)</C>, "Owner", "Gives the agent another key."],
             [<C>set_owner(public_key, proof)</C>, "Owner", "Hands control to a new key. The new key signs too, so a typing mistake can't lock the treasury."],
             [<C>status()</C>, "Anyone", "Returns key hashes, limits and usage."],
             [<C>is_approved(domain, recipient)</C>, "Anyone", "Tells whether a wallet is approved."],
           ]} />
           <P>
-            To withdraw, the owner signs a normal <C>transfer</C> on the USDC contract with the treasury as the sender.
+            To withdraw an amount, the owner signs a normal <C>transfer</C> on the USDC contract with the treasury as the sender.
             There is no upgrade function: nobody can change the code later, including us.
           </P>
           <P>Neither the dashboard nor the signer app offers <C>set_owner</C> yet. The server passes it on when a script signs it.</P>
@@ -244,6 +245,7 @@ pub struct Signature {
             <li>The amount is above zero, and the fee is within the limit and at most a tenth of the amount.</li>
             <li>The owner approved this wallet.</li>
             <li>The amount fits the limits per transfer, per day and outside at once.</li>
+            <li>Circle's contract has no allowance left that the owner gave it by hand. The transfer would replace it.</li>
           </ol>
         </>
       ) },
@@ -306,7 +308,7 @@ pub struct Signature {
             [<C>InvalidSignature</C>, "The signature doesn't match.", "Check the signed bytes and the context."],
             [<C>StaleTransfer</C>, "The agent's signature was used before, has expired or is good for too long.", "Read the state and sign again."],
             [<C>Frozen</C>, "Refills are frozen, by the owner or by the agent.", "Unfreeze, if you are the owner."],
-            [<C>InvalidAmount</C>, "The amount is zero or below, or the recorded total is not higher than before, or it is more than went out.", <>Compare it with <C>status.usage</C>.</>],
+            [<C>InvalidAmount</C>, <>The amount is zero or below, or the recorded total is not higher than before, or it is more than went out. For <C>withdraw_all</C>: the treasury is empty.</>, <>Compare it with <C>status.usage</C>.</>],
             [<C>DestinationNotApproved</C>, "The owner never approved this wallet.", "Approve it first."],
             [<C>FeeTooHigh</C>, "The bridge asks for more than the owner allows, or for over a tenth of the amount.", <>Wait, or raise <C>max_fee</C>.</>],
             [<C>OverTransferLimit</C>, "More than one refill may move.", "Send less."],
@@ -314,6 +316,7 @@ pub struct Signature {
             [<C>OverExposureLimit</C>, "Too much money would be outside.", "Record what was spent."],
             [<C>InvalidPolicy</C>, "A limit is negative.", "Use zero or more."],
             [<C>KeysMustDiffer</C>, "Owner and agent would have the same key.", "Make a new key for one of them."],
+            [<C>AllowanceInUse</C>, "Circle's contract still has an allowance that the owner gave it by hand.", "Use it up, let it run out or set it to zero."],
           ]} />
           <P>
             One more comes from Stellar itself: <C>nonce already exists for address</C>. The network took this signature

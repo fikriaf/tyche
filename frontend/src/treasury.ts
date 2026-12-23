@@ -27,6 +27,8 @@ export interface State {
   };
   balance?: string;
   remote?: string | null;
+  /** Refills that left Stellar, or may have, and are not on Base yet. */
+  onTheWay?: string;
   approved?: boolean;
   /** Earlier Base wallets the treasury would still pay. */
   oldWallets?: string[];
@@ -185,7 +187,7 @@ const REASONS: Record<string, string> = {
   UnknownSigner: "This key may not sign for that.",
   StaleTransfer: "This signature was already used or has expired.",
   Frozen: "Transfers are frozen.",
-  InvalidAmount: "This total is already saved, or it is more than what went out.",
+  InvalidAmount: "The treasury is empty, or this total is already saved or more than what went out.",
   DestinationNotApproved: "The owner never approved this wallet.",
   FeeTooHigh: "The bridge fee is over the limit.",
   OverTransferLimit: "This is more than one transfer may move.",
@@ -194,6 +196,7 @@ const REASONS: Record<string, string> = {
   InvalidPolicy: "Limits cannot be negative.",
   InvalidSignature: "The ML-DSA signature is not valid.",
   KeysMustDiffer: "The agent and the owner need different keys.",
+  AllowanceInUse: "Circle's contract still has an allowance that the owner gave it.",
   "nonce already exists for address": "The earlier try did go through. Nothing was done twice.",
 };
 
@@ -235,14 +238,11 @@ export const setFrozen = (state: Live, frozen: boolean) => send(state, calls.set
 export const setLimits = (state: Live, limits: Omit<Policy, "max_fee">) =>
   send(state, calls.setPolicy(state.treasury, { ...limits, max_fee: BigInt(state.status.policy.max_fee) }));
 const recordReturn = (state: Live, total: bigint) => send(state, calls.recordReturn(state.treasury, total));
-/** Refills that left Stellar, or may have, and are not on Base yet. */
-export const onItsWay = ({ transfers }: Pick<State, "transfers">) => transfers
-  .filter((t) => ["sending", "burned", "undelivered"].includes(t.status))
-  .reduce((sum, t) => sum + units(t.amount), 0n);
+export const onItsWay = ({ onTheWay }: Pick<State, "onTheWay">) => units(onTheWay);
 /** Money that counts as outside but is no longer in the Base wallet: spent, or paid in bridge fees. */
-export function spent({ status, remote, transfers }: Pick<Live, "status" | "remote" | "transfers">) {
+export function spent({ status, remote, onTheWay }: Pick<Live, "status" | "remote" | "onTheWay">) {
   if (remote == null) return 0n;
-  const gone = units(status.usage.exposure) - units(remote) - onItsWay({ transfers });
+  const gone = units(status.usage.exposure) - units(remote) - units(onTheWay);
   return gone > 0n ? gone : 0n;
 }
 let unclear: { amount: bigint; total: bigint } | undefined;
@@ -274,7 +274,9 @@ export const withdrawal = (state: Live, to: string, amount: bigint) => {
   if (!/^[GC]/.test(to) || !isAddress(to)) throw new Error("This is not a Stellar address. Check it for missing or wrong characters.");
   if (to === state.treasury) throw new Error("This is the treasury's own address. Enter the address of your wallet.");
   if (to === state.status.usdc) throw new Error("This is the USDC contract. Money sent there is lost.");
-  const call = calls.withdraw(state.treasury, state.status.usdc, to, amount);
+  // A refill can leave in between, so everything must not be a fixed amount.
+  const call = amount === units(state.balance) ? calls.withdrawAll(state.treasury, to)
+    : calls.withdraw(state.treasury, state.status.usdc, to, amount);
   return () => send(state, call);
 };
 
@@ -282,12 +284,6 @@ export const withdrawal = (state: Live, to: string, amount: bigint) => {
 
 /** One USDC on Stellar has 7 decimals. */
 export const units = (value: string | null | undefined) => BigInt(value ?? 0);
-export function toUnits(value: string) {
-  const input = value.trim();
-  if (!/^\d+(\.\d{1,7})?$/.test(input)) throw new Error("Enter an amount like 25 or 25.50.");
-  const [whole, part = ""] = input.split(".");
-  return BigInt(whole + part.padEnd(7, "0"));
-}
 export const plain = (value: bigint | string) => {
   const digits = String(value).padStart(8, "0");
   return `${digits.slice(0, -7)}.${digits.slice(-7)}`.replace(/\.?0+$/, "");

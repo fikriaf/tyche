@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#141213" />
+    <title>Tyche brand kit</title>
+    <meta name="description" content="How Tyche looks and speaks: the logo, colours, type and words, with the files to use them." />
+    <link rel="icon" href="logo/icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="colours.css" />
+    <style>
+      @font-face { font-family: "Plus Jakarta Sans"; src: url("fonts/plus-jakarta-sans-latin-wght-normal.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
+      :root { --gutter: clamp(1.25rem, 4vw, 4rem); --gap: clamp(5rem, 10vw, 9rem); color-scheme: dark; scroll-behavior: smooth; font: 400 1.0625rem/1.6 "Plus Jakarta Sans", system-ui, sans-serif; word-spacing: 0.04em; color: var(--text); background: var(--ground); }
+      * { box-sizing: border-box; }
+      body { margin: 0; overflow-wrap: break-word; }
+      img, svg { display: block; max-width: 100%; height: auto; }
+      a { color: inherit; text-underline-offset: 0.2em; }
+      :focus-visible { outline: 2px solid var(--gold); outline-offset: 4px; }
+      h1, h2, h3, p, dl, dd, ul, figure { margin: 0; }
+      h1, h2 { font-weight: 300; text-wrap: balance; word-spacing: 0.08em; }
+      h1 { text-wrap: wrap; font-size: clamp(2.75rem, 6.4vw, 6rem); line-height: 1.12; letter-spacing: -0.01em; }
+      h2 { font-size: clamp(2rem, 4vw, 3.875rem); line-height: 1.18; letter-spacing: -0.005em; }
+      h3 { font-size: 1.25rem; font-weight: 700; line-height: 1.3; }
+      p, li, dd { text-wrap: pretty; }
+      ul { padding: 0; list-style: none; }
+      .soft { color: var(--soft); }
+      .lead { font-size: clamp(1.1875rem, 1.7vw, 1.4375rem); line-height: 1.45; max-width: 36rem; }
+
+      /* ---------- top ---------- */
+      .hero { position: relative; display: grid; align-content: end; min-height: min(100svh, 60rem); padding: 8rem var(--gutter) clamp(3rem, 6vw, 5.5rem); overflow: hidden; }
+      .hero > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 74% 50%; }
+      .hero::after { content: ""; position: absolute; inset: 0; background: linear-gradient(transparent 70%, var(--ground)), linear-gradient(90deg, #141213b3 30%, transparent 55%); }
+      .hero > div { position: relative; z-index: 1; display: grid; gap: 1.5rem; justify-items: start; max-width: min(48vw, 42rem); }
+      header { position: absolute; z-index: 2; inset: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 1rem 2rem; padding: 1.5rem var(--gutter); }
+      header nav { display: flex; gap: 0 1.75rem; }
+      header nav a { padding-block: 0.5rem; text-decoration: none; }
+      header nav a:hover { text-decoration: underline; }
+      .actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 0.5rem; }
+      .button { padding: 0.85rem 1.75rem; border: 1px solid var(--ember); border-radius: 999px; background: var(--ember); color: var(--ink); font-weight: 600; line-height: 1.3; text-decoration: none; }
+      .button:not(.glass) { box-shadow: inset 0 1px 0 #ffffff80, inset 0 -1px 0 #00000026; }
+      .button:hover { background: var(--gold); border-color: var(--gold); }
+      .button.glass { border-color: #ffffff3d; background: #1d1a1b8c; color: var(--text); backdrop-filter: blur(10px) saturate(1.6); box-shadow: inset 0 1px 0 #ffffff73, inset 0 -1px 0 #ffffff1f; }
+      .button.glass:hover { background: #ffffff33; border-color: #ffffff73; }
+
+      /* ---------- chapters ---------- */
+      main > section { padding: var(--gap) var(--gutter) 0; scroll-margin-top: -3rem; }
+      .open { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 1.5rem clamp(2rem, 6vw, 6rem); align-items: end; margin-bottom: clamp(2.5rem, 5vw, 4.5rem); }
+      .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3rem clamp(2rem, 6vw, 6rem); }
+      .three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2rem clamp(1.5rem, 4vw, 4rem); }
+      .three p, .two p { margin-top: 0.5rem; color: var(--soft); }
+      .after { margin-top: clamp(3rem, 6vw, 5.5rem); }
+
+      .open + .three + .name { margin-inline-start: calc(5 / 11 * (100% - clamp(2rem, 6vw, 6rem)) + clamp(2rem, 6vw, 6rem)); }
+
+      /* The band of grounds leans exactly like the bars of the logo: 0.18 to the side for every 1 down. */
+      .band { --tall: 25rem; --lean: calc(var(--tall) * 0.18); display: flex; margin-inline: calc(var(--gutter) * -1); overflow: hidden; }
+      .band li { flex: 1 1 0; min-width: 0; height: var(--tall); margin-inline-start: calc(var(--lean) * -1); clip-path: polygon(var(--lean) 0, 100% 0, calc(100% - var(--lean)) 100%, 0 100%); display: grid; grid-template-rows: 1fr 4.25rem; align-items: center; justify-items: center; padding-block: 2rem 1.75rem; line-height: 1.35; }
+      .band li:last-child { margin-inline-end: calc(var(--lean) * -1); }
+      .band img { width: min(10.5rem, 46%); }
+      .band p { max-width: calc(100% - var(--lean) - 2rem); margin-inline-start: calc(var(--lean) * -0.9); align-self: start; font-size: 0.9375rem; text-align: center; }
+      .band li:first-child p { margin-inline-start: 0; }
+      .band li:first-child img { translate: calc(var(--lean) * 0.2); }
+      .band li:last-child :is(p, img) { translate: calc(var(--lean) * -0.25); }
+      .band b { display: block; font-weight: 700; }
+
+      .build { padding: clamp(1.25rem, 4vw, 3rem); background: var(--raised); border-radius: 1rem; }
+      .build text { fill: var(--gold); font: 600 150px "Plus Jakarta Sans", sans-serif; word-spacing: 0; }
+      .sizes { display: flex; flex-wrap: wrap; gap: 2rem 3rem; align-items: end; margin-top: 1.75rem; }
+      .sizes figcaption { margin-top: 0.75rem; font-size: 0.9375rem; color: var(--soft); }
+      .donts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2.5rem clamp(1rem, 2.5vw, 2rem); margin-top: 2rem; }
+      .donts div { position: relative; height: 10.5rem; display: grid; place-items: center; overflow: hidden; background: var(--raised); border-radius: 0.625rem; }
+      .donts div::after { content: ""; position: absolute; inset: -10% calc(50% - 2px); background: var(--error); transform: skewX(-60deg); }
+      .donts figcaption { margin-top: 0.75rem; line-height: 1.45; }
+
+      table { width: 100%; border-collapse: collapse; line-height: 1.45; }
+      th, td { padding: 0.9rem 1.5rem 0.9rem 0; text-align: start; vertical-align: top; font-weight: 400; }
+      thead th { color: var(--soft); }
+      tbody tr { border-top: 1px solid var(--line); }
+      tbody th { font-weight: 600; }
+      code { font: inherit; }
+      .chip { display: inline-block; width: 0.85rem; height: 1.5rem; margin-inline-end: 0.9rem; vertical-align: -0.4rem; background: var(--c); transform: skewX(-10.2deg); outline: 1px solid var(--line); }
+      .bars { margin-bottom: 2.5rem; }
+      .bars svg { width: 100%; }
+      .bars figcaption { margin-top: 1rem; }
+
+      .specimen { padding-block: 0 2.5rem; font-size: clamp(3rem, 10.4vw, 11rem); font-weight: 300; line-height: 1.12; letter-spacing: -0.01em; word-spacing: 0.1em; }
+      .word { width: min(100%, 27rem); }
+
+      .wide { margin-inline: calc(var(--gutter) * -1); }
+      .wide img { width: 100%; }
+      .rules { display: grid; gap: 0; }
+      .rules li { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 0.35rem clamp(2rem, 6vw, 6rem); padding-block: 1.25rem; border-top: 1px solid var(--line); }
+      .rules p { color: var(--soft); }
+
+      .said { display: grid; }
+      .said > div { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 0.5rem clamp(2rem, 6vw, 6rem); align-items: baseline; padding-block: 1.75rem; border-top: 1px solid var(--line); }
+      .said dt { color: var(--soft); }
+      .said dd { font-size: clamp(1.375rem, 2.3vw, 2.125rem); font-weight: 400; line-height: 1.25; letter-spacing: -0.01em; }
+      .said .names { padding-block: 0 1rem; border: 0; }
+
+      .files { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3rem clamp(1rem, 2.5vw, 2rem); }
+      .files .show { display: grid; place-items: center; height: 13rem; border-radius: 0.625rem; overflow: hidden; }
+      .files .show img { max-height: 100%; }
+      .files .mark { width: 6rem; } .files .logo { width: 13rem; }
+      .files h3 { margin-top: 1rem; }
+      .files p { display: flex; flex-wrap: wrap; gap: 0 1.25rem; color: var(--soft); }
+      .files a { padding-block: 0.35rem; color: var(--ember-text); }
+      .files a:hover { color: var(--text); }
+
+      /* The page ends at the city wall, like the front page. */
+      footer { --merlon: 5.5rem; --rise: 3rem; position: relative; margin-top: calc(var(--gap) + var(--rise)); padding: clamp(3rem, 6vw, 5rem) var(--gutter) 2.5rem; background: var(--raised); display: grid; gap: 1.25rem; }
+      footer::before, footer::after { content: ""; position: absolute; inset: calc(1px - var(--rise)) 0 auto; height: var(--rise); background-repeat: round no-repeat; }
+      footer::before { background-image: linear-gradient(90deg, var(--line) 62%, transparent 0), linear-gradient(90deg, var(--raised) 62%, transparent 0); background-size: var(--merlon) 1px, var(--merlon) 100%; }
+      footer::after { background-image: linear-gradient(90deg, transparent 28.5%, var(--ember) 0 33.5%, transparent 0); background-size: var(--merlon) 1.125rem; background-position: 0 60%; }
+      footer p { max-width: 40rem; color: var(--soft); }
+
+      @media (max-width: 60rem) {
+        :root { font-size: 1rem; }
+        header nav a:not(:last-child) { display: none; }
+        .hero { min-height: 0; padding-top: 0; }
+        .hero > img { position: static; width: calc(100% + 2 * var(--gutter)); max-width: none; height: 105vw; max-height: 36rem; margin-inline: calc(var(--gutter) * -1); object-position: 94% 50%; }
+        .hero::after { display: none; }
+        .hero > div { max-width: none; margin-top: 1rem; }
+        .open, .two, .three, .rules li, .said > div { grid-template-columns: minmax(0, 1fr); }
+        .open + .three + .name { margin-inline-start: 0; }
+        .band { --lean: 0rem; flex-direction: column; }
+        .band li, .band li:last-child { flex: none; height: auto; margin-inline: 0; clip-path: none; grid-template: none / 9rem minmax(0, 1fr); gap: 1.5rem; padding: 1.75rem var(--gutter); }
+        .band img { width: 9rem; }
+        .band p { max-width: none; margin: 0; align-self: center; justify-self: start; text-align: start; }
+        .donts, .files { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .files > :last-child { grid-column: 1 / -1; }
+        .said .names { display: none; }
+        .said dt::before { content: "Before: "; }
+        footer { --merlon: 4rem; --rise: 2.25rem; }
+        footer::after { background-size: var(--merlon) 0.875rem; }
+      }
+      /* Tables become lists: every row is a small block with its own labels. */
+      @media (max-width: 44rem) {
+        thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+        table, tbody, tr, th, td { display: block; }
+        tr { padding-block: 1rem; }
+        th, td { padding: 0.15rem 0; }
+        #colour th, #colour td:nth-child(2), #colour td[data-is] { display: inline-block; margin-inline-end: 1.25rem; }
+        #colour td:empty { display: none; }
+        #colour td[data-is]::before { content: attr(data-is) " "; }
+        td[data-is]::before { content: attr(data-is) ": "; color: var(--soft); }
+      }
+      @media (max-width: 34rem) {
+        .files { grid-template-columns: minmax(0, 1fr); }
+        .donts div { height: 8rem; }
+        .donts div > * { scale: 0.62; }
+      }
+      @media (prefers-reduced-motion: reduce) { :root { scroll-behavior: auto; } }
+    </style>
+  </head>
+  <body>
+    <header>
+      <a href="#top"><img src="logo/logo.svg" alt="Tyche" width="127" height="32" /></a>
+      <nav aria-label="Main">
+        <a href="#logo">Logo</a>
+        <a href="#colour">Colour</a>
+        <a href="#type">Type</a>
+        <a href="#depth">3D look</a>
+        <a href="#voice">Voice</a>
+        <a href="#claims">Claims</a>
+        <a href="#files">Files</a>
+      </nav>
+    </header>
+
+    <div class="hero" id="top">
+      <img src="images/logo-in-lava.jpg" alt="The three bars of the Tyche logo as cooled lava: dark broken rock with thin fire in the cracks, in front of a ring of red battlements." width="1920" height="960" />
+      <div>
+        <h1>How Tyche looks and speaks</h1>
+        <p class="lead">The logo, colours, type and words, with the files to use them.</p>
+        <div class="actions">
+          <a class="button" href="#files">Get the files</a>
+          <a class="button glass" href="#logo">Read the rules</a>
+        </div>
+      </div>
+    </div>
+
+    <main>
+      <section id="idea">
+        <div class="open">
+          <h2>Keep your digital dollars safe.</h2>
+          <div>
+            <p class="lead">That is the tagline. In one sentence: a vault for your USDC, built with quantum computers in mind.</p>
+          </div>
+        </div>
+        <div class="three">
+          <div>
+            <h3>The owner decides</h3>
+            <p>Your key controls the money. The agent can only ask, inside limits you set. Every picture and sentence should make clear who holds the key.</p>
+          </div>
+          <div>
+            <h3>Calm and clear</h3>
+            <p>Say what happens, then what to do. No alarm and no hype, also when something goes wrong.</p>
+          </div>
+          <div>
+            <h3>Honest about the gaps</h3>
+            <p>Say what isn't safe as clearly as what is. That is a reason to trust the rest.</p>
+          </div>
+        </div>
+        <p class="lead after name">The Greeks had a goddess called Tyche, who looked after the fortune of a city. She is often shown with a city wall as her crown. Our vault wears one too, and our pages end at a wall.</p>
+      </section>
+
+      <section id="logo">
+        <div class="open">
+          <h2>Three bars and a name</h2>
+          <p class="lead">Use the logo with the name wherever there is room for it. Use the bars alone where the name is already there, or where space is tight: a browser tab, an avatar, an app icon.</p>
+        </div>
+
+        <ul class="band">
+          <li style="background: var(--ground)"><img src="logo/logo.svg" alt="Orange Tyche logo" width="127" height="32" /><p><b>Orange on dark</b>First choice. Contrast 6.0</p></li>
+          <li style="background: #3a3738 url(images/machine.jpg) 18% 12% / 420%"><img src="logo/logo-white.svg" alt="White Tyche logo" width="127" height="32" /><p><b>White on pictures</b>Only on a dark, quiet part</p></li>
+          <li style="background: var(--text); color: var(--ink)"><img src="logo/logo-black.svg" alt="Black Tyche logo" width="127" height="32" /><p><b>Black on light</b>Paper, documents. Contrast 18.7</p></li>
+          <li style="background: var(--ember); color: var(--ink)"><img src="logo/logo-black.svg" alt="Black Tyche logo" width="127" height="32" /><p><b>Black on ember</b>Never white here. Contrast 6.8</p></li>
+          <li style="background: var(--gold); color: var(--ink)"><img src="logo/logo-black.svg" alt="Black Tyche logo" width="127" height="32" /><p><b>Black on gold</b>Only about Base. Contrast 13.0</p></li>
+        </ul>
+
+        <div class="two after">
+          <div>
+            <h3>Clear space</h3>
+            <p>Keep one bar's width free on every side. It is about the same space as between the bars and the T, and a fifth of the logo's height.</p>
+          </div>
+          <div>
+            <h3>Smallest size</h3>
+            <p>The bars alone: 16 px high. There, the gap between them is one pixel wide. With the name: 24 px high. Below that, the opening in the e closes.</p>
+          </div>
+        </div>
+        <div class="two" style="margin-top: 2rem; align-items: center">
+          <figure class="build">
+            <svg viewBox="-10 -190 7062 2322" role="img" aria-label="The logo with a dashed frame around it. The frame is one bar's width away from the logo on every side.">
+              <path fill="none" stroke="#ffc14d" stroke-width="14" stroke-dasharray="60 45" d="M24-153H7018V2095H24z" />
+              <g fill="#ffc14d" fill-opacity=".28"><path d="M24 850h317v317H24z" /><path d="M6701 850h317v317H6701z" /><path d="M4980-153h317V164h-317zM3010 1778h317v317h-317z" /></g>
+              <path fill="#ff5a36" d="M509 250h317L613 1435 341 1183zM875 550h317L1006 1585 825 1750 689 1585zM1349 250h317L1498 1183 1136 1435zM1917 520 1966 250H2952L2903 520H2560L2395 1435H2096L2261 520ZM2949 563 2985 521H3233L3295 1186H3305L3607 521H3854L3876 563L3298 1778H3051L3029 1737L3182 1435H3051ZM3903 1146 3964 810Q4016 521 4304 521H4615L4719 611L4691 770H4280Q4258 770 4254 793L4187 1164Q4183 1186 4205 1186H4616L4587 1346L4451 1435H4140Q3851 1435 3903 1146ZM4767 1435 4995 164H5282L5218 521H5443Q5731 521 5680 810L5567 1435H5280L5396 793Q5400 770 5378 770H5173L5054 1435ZM5832 1146 5893 810Q5944 521 6233 521H6456Q6745 521 6693 810L6644 1083H6130L6116 1164Q6112 1186 6134 1186H6591L6562 1346L6426 1435H6069Q5780 1435 5832 1146ZM6169 867H6396L6409 793Q6413 770 6391 770H6209Q6186 770 6182 793Z" />
+            </svg>
+          </figure>
+          <div class="sizes" style="margin: 0">
+            <figure><img src="logo/icon.svg" alt="The bars at 16 pixels" width="16" height="16" /><figcaption>16 px</figcaption></figure>
+            <figure><img src="logo/icon.svg" alt="The bars at 32 pixels" width="32" height="32" /><figcaption>32 px</figcaption></figure>
+            <figure><img src="logo/logo.svg" alt="The logo at 24 pixels" width="95" height="24" /><figcaption>24 px</figcaption></figure>
+            <figure><img src="logo/logo.svg" alt="The logo at 32 pixels" width="127" height="32" /><figcaption>32 px, as on the site</figcaption></figure>
+          </div>
+        </div>
+
+        <h3 class="after">What not to do</h3>
+        <div class="donts">
+          <figure><div><img src="logo/logo.svg" alt="" width="127" height="32" style="transform: scale(1.7, 1)" /></div><figcaption>Don't stretch it or squeeze it.</figcaption></figure>
+          <figure><div><img src="logo/logo.svg" alt="" width="159" height="40" style="transform: skewX(10.2deg)" /></div><figcaption>Don't stand it upright. The bars and the letters lean by the same 10.2 degrees.</figcaption></figure>
+          <figure><div><svg viewBox="200 200 1600 1600" width="80" height="80" aria-hidden="true"><path fill="#ff5a36" d="M509 250h317L613 1435 341 1183z" /><path fill="#ffc14d" d="M875 550h317L1006 1585 825 1750 689 1585z" /><path fill="#a8cbe3" d="M1349 250h317L1498 1183 1136 1435z" /></svg></div><figcaption>Don't give the bars their own colours.</figcaption></figure>
+          <figure><div><img src="logo/logo.svg" alt="" width="159" height="40" style="filter: drop-shadow(0 0 7px #ff5a36) drop-shadow(0 0 16px #ff5a36)" /></div><figcaption>Don't add a glow, a shadow or an outline.</figcaption></figure>
+          <figure><div style="background: url(images/logo-in-lava.jpg) 76% 45% / 330%"><img src="logo/logo.svg" alt="" width="159" height="40" /></div><figcaption>Don't put it on a busy part of a picture.</figcaption></figure>
+          <figure><div><p style="display: flex; align-items: center; gap: 0.5rem; font-size: 2rem; font-weight: 700"><img src="logo/icon.svg" alt="" width="44" height="44" />Tyche</p></div><figcaption>Don't type the name next to the bars. Use the file.</figcaption></figure>
+        </div>
+      </section>
+
+      <section id="colour">
+        <div class="open">
+          <h2>Dark rock, one fire</h2>
+          <p class="lead">Most of a page is dark and quiet. Ember is money in the treasury, gold is money on Base. If neither is there, use neither, except for the logo and the main button.</p>
+        </div>
+        <figure class="bars"><!--bars--><svg viewBox="0 0 1366 570" role="img" aria-label="Ten slanted bars in the brand colours. The two dark grounds are the longest, then off-white, soft grey, ember and gold. Ember text and the state colours are the shortest."><title>How much of each colour</title><path fill="#141213" stroke="#ffffff3d" stroke-width="1.5" d="M108 0 204 0 117 483 7 560z"/><path fill="#1d1a1b" stroke="#ffffff3d" stroke-width="1.5" d="M233 0 329 0 253 423 143 500z"/><path fill="#f6f1ee" d="M358 0 454 0 389 363 279 440z"/><path fill="#b9aeaa" d="M483 0 579 0 524 303 415 380z"/><path fill="#ff5a36" d="M608 0 704 0 654 280 590 330 558 280z"/><path fill="#ffc14d" d="M733 0 829 0 782 260 700 183z"/><path fill="#ff8a6b" d="M858 0 954 0 920 190 838 113z"/><path fill="#7fd6a3" d="M983 0 1079 0 1052 150 970 73z"/><path fill="#a8cbe3" d="M1108 0 1204 0 1177 150 1095 73z"/><path fill="#ff9db4" d="M1233 0 1329 0 1302 150 1220 73z"/></svg><!--/bars--><figcaption class="soft">The longer the bar, the more of it on a page.</figcaption></figure>
+        <table>
+          <thead><tr><th scope="col">Colour</th><th scope="col">Hex</th><th scope="col">What it is for</th><th scope="col">On ground</th><th scope="col">On raised</th></tr></thead>
+          <tbody>
+            <tr><th scope="row"><i class="chip" style="--c: var(--ground)"></i>Ground</th><td><code>#141213</code></td><td>The page</td><td></td><td></td></tr>
+            <tr><th scope="row"><i class="chip" style="--c: var(--raised)"></i>Raised</th><td><code>#1d1a1b</code></td><td>Cards, the menu, the footer</td><td></td><td></td></tr>
+            <tr><th scope="row"><i class="chip" style="--c: var(--popover)"></i>Popover</th><td><code>#262223</code></td><td>What floats above a card</td><td></td><td></td></tr>
+            <tr><th scope="row"><i class="chip" style="--c: var(--text)"></i>Text</th><td><code>#f6f1ee</code></td><td>Headlines and text. The light ground in documents</td><td data-is="On ground">16.6</td><td data-is="On raised">15.4</td></tr>
+            <tr><th scope="row"><i class="chip" style="--c: var(--soft)"></i>Soft</th><td><code>#b9aeaa</code></td><td>Text that comes second</td><td data-is="On ground">8.6</td><td data-is="On raised">8.0</td></tr>
+            <tr><th scope="row"><i class="chip" style="--c: var(--ember)"></i>Ember</th><td><code>#ff5a36</code></td><td>The logo, the main button, money in the treasury</td><td data-is="On ground">6.0</td><td data-is="On raised">5.6</td></tr>
+            <tr><th scope="row"><i class="chip" style="--c: var(--ember-text)"></i>Ember text</th><td><code>#ff8a6b</code></td><td>Links and small icons</td><td data-is="On ground">8.1</td><td data-is="On raised">7.5</td></tr>
+            <tr><th scope="row"><i class="chip" style="--c: var(--gold)"></i>Gold</th><td><code>#ffc14d</code></td><td>Money on Base, warnings, the focus ring</td><td data-is="On ground">11.5</td><td data-is="On raised">10.7</td></tr>
+            <tr><th scope="row"><i class="chip" style="--c: var(--ink)"></i>Ink</th><td><code>#160503</code></td><td>Text on ember (6.4) and on gold (12.3)</td><td></td><td></td></tr>
+            <tr><th scope="row"><i class="chip" style="--c: var(--success)"></i>Success</th><td><code>#7fd6a3</code></td><td>Something worked</td><td data-is="On ground">10.7</td><td data-is="On raised">9.9</td></tr>
+            <tr><th scope="row"><i class="chip" style="--c: var(--frozen)"></i>Frozen</th><td><code>#a8cbe3</code></td><td>Transfers are frozen, and notes</td><td data-is="On ground">10.9</td><td data-is="On raised">10.1</td></tr>
+            <tr><th scope="row"><i class="chip" style="--c: var(--error)"></i>Error</th><td><code>#ff9db4</code></td><td>Something failed. Pink, so it never looks like money</td><td data-is="On ground">9.5</td><td data-is="On raised">8.8</td></tr>
+          </tbody>
+        </table>
+        <p class="soft" style="margin-top: 1.5rem; max-width: 46rem">The numbers are contrast ratios by the WCAG formula. Text needs 4.5, large text and icons 3. White on ember has only 3.1 and orange on off-white 2.8, so we use neither.</p>
+        <p class="soft" style="margin-top: 0.75rem; max-width: 46rem">A single slanted bar with a cut end works as a shape, like above. Never put exactly three together: that is the logo.</p>
+      </section>
+
+      <section id="type">
+        <p class="specimen" aria-hidden="true">Keep your digital dollars safe.</p>
+        <div class="open">
+          <h2>One typeface for everything you read</h2>
+          <p class="lead">Plus Jakarta Sans, in sentence case. Headlines are light and open, text is regular.</p>
+        </div>
+        <table>
+          <thead><tr><th scope="col">Use</th><th scope="col">Weight</th><th scope="col">Size and line</th><th scope="col">Letters and words</th></tr></thead>
+          <tbody>
+            <tr><th scope="row" style="font-weight: 300; font-size: 1.75rem; line-height: 1.18">Headline</th><td data-is="Weight">300, never bold</td><td data-is="Size and line">32 to 62 px, line 1.18. The first one on a page is larger</td><td data-is="Letters and words">Words 0.08em wider</td></tr>
+            <tr><th scope="row" style="font-weight: 400">Text</th><td data-is="Weight">400</td><td data-is="Size and line">16 to 19 px, line 1.6, up to about 75 letters wide</td><td data-is="Letters and words">Words 0.04em wider</td></tr>
+            <tr><th scope="row">Buttons and names</th><td data-is="Weight">600</td><td data-is="Size and line">The size of the text around them</td><td data-is="Letters and words">Never all capitals</td></tr>
+          </tbody>
+        </table>
+        <div class="two after" style="align-items: center">
+          <img class="word" src="logo/wordmark.svg" alt="The word Tyche from the logo, in slanted Oxanium" width="4784" height="1528" />
+          <div>
+            <h3>The logo's own font</h3>
+            <p>The name in the logo is Oxanium ExtraBold, leaned by the same slant as the bars. It belongs to the logo only: don't set headlines or buttons in it. The files hold shapes, so you don't need the font.</p>
+            <p>Both fonts are free under the SIL Open Font License 1.1: <a href="https://github.com/tokotype/PlusJakartaSans">Plus Jakarta Sans</a> and <a href="https://github.com/sevmeyer/oxanium">Oxanium</a>. If you pass on the font file, <a href="fonts/OFL-plus-jakarta-sans.txt">its licence</a> goes with it.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="depth">
+        <div class="open">
+          <h2>Cold outside, fire inside</h2>
+          <p class="lead">In 3D, Tyche is a vault built like a castle: dark metal, worn edges, a crown of battlements. The heat is always inside.</p>
+        </div>
+        <figure class="wide"><img src="images/machine.jpg" alt="The vault taken apart: two steel keys, a crown with battlements, a lock ring, a glowing cage full of orange plates and a dark body with a valve." width="1600" height="900" loading="lazy" /></figure>
+        <ul class="rules after" style="margin-top: 2.5rem">
+          <li><h3>The logo is cooled lava</h3><p>Dark broken rock, thin fire in the cracks and a cold light on the outline. The fire stays in the cracks: no drips and no sparks.</p></li>
+          <li><h3>The glow stays restrained</h3><p>The outline must stay readable. If you half close your eyes and lose the three bars, turn the glow down.</p></li>
+          <li><h3>Light tells the story</h3><p>Orange light is money in the treasury and gold is money on Base. When transfers freeze, the vault goes dark and cold blue.</p></li>
+          <li><h3>Metal needs something to reflect</h3><p>One large warm light above, a tall cool strip on one side, a thin warm one on the other, and ember from behind.</p></li>
+          <li><h3>Leave a quiet side</h3><p>The object takes one side, the text the other. Text never runs over the bright part.</p></li>
+          <li><h3>Buttons are liquid glass</h3><p>A see-through surface that slightly bends what is behind it, with a bright edge. The label must stay readable on anything that scrolls past.</p></li>
+          <li><h3>Flat comes first</h3><p>The 3D logo is a picture. Headers, icons and documents use the flat files.</p></li>
+        </ul>
+      </section>
+
+      <section id="voice">
+        <div class="open">
+          <h2>Say it like you would to a friend</h2>
+          <p class="lead">Short words, one thought per sentence. Talk to "you". Say what happened, then what to do. A number beats an adjective.</p>
+        </div>
+        <dl class="said">
+          <div class="names soft" aria-hidden="true"><span>Before</span><span>After</span></div>
+          <div><dt>A post-quantum smart account for stablecoin custody</dt><dd>Keep your digital dollars safe.</dd></div>
+          <div><dt>Automated cross-chain liquidity rebalancing</dt><dd>Running low on Base? It tops you up.</dd></div>
+          <div><dt>Compromised agent credentials are mitigated by on-chain policy enforcement</dt><dd>What if someone steals the agent's key? They can only send to wallets you approved, up to the limits you set.</dd></div>
+          <div><dt>Error: insufficient balance, operation aborted</dt><dd>Your treasury is empty. Add USDC and the agent can start.</dd></div>
+          <div><dt>Warning! Suspicious activity detected! Act now!</dt><dd>If it wasn't you, freeze transfers.</dd></div>
+        </dl>
+        <div class="two after">
+          <div>
+            <h3>One name for each thing</h3>
+            <p>Treasury, owner key, agent, Base wallet, refill, limits, freeze. Pick the word once and keep it, on the page, in the app and in the docs. Say "digital dollars" to someone new and "USDC" where money moves.</p>
+          </div>
+          <div>
+            <h3>How we write it</h3>
+            <p>Tyche, with one capital. Sentence case for titles and buttons. A button says what it does: "Freeze transfers", not "Submit". No long dashes, no exclamation marks, no words in all capitals.</p>
+          </div>
+        </div>
+      </section>
+
+      <section id="claims">
+        <div class="open">
+          <h2>What we never claim</h2>
+          <p class="lead">Tyche is a hackathon project on test money. Wherever the tagline stands on a page that offers the product, that page also says: it runs on test money for now.</p>
+        </div>
+        <table>
+          <thead><tr><th scope="col">Don't say</th><th scope="col">Because</th><th scope="col">Say</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Audited, certified, proven secure</th><td data-is="Because">There was no professional audit. The proofs cover the contract's rules and are no replacement for one</td><td data-is="Say">This has had no professional audit. Do not put real money in it.</td></tr>
+            <tr><th scope="row">Unhackable, nobody can steal it</th><td data-is="Because">Whoever takes the owner's key can take everything</td><td data-is="Say">Someone who steals the agent's key can only send to wallets you approved, up to your limits.</td></tr>
+            <tr><th scope="row">Fully quantum-safe, quantum-proof</th><td data-is="Because">Only the orders to the treasury on Stellar are. The Base wallet, Circle's bridge signatures, Stellar's validators and the account that pays the fees are not</td><td data-is="Say">The treasury only opens for keys made to resist quantum computers.</td></tr>
+            <tr><th scope="row">Nobody can freeze your money</th><td data-is="Because">Circle can freeze any USDC balance, this one too</td><td data-is="Say">Only your owner key can withdraw. Circle, which issues USDC, can still freeze a balance.</td></tr>
+            <tr><th scope="row">Live, ready for your savings</th><td data-is="Because">It runs on a local network and on testnet. On testnet the agent has not yet run by itself</td><td data-is="Say">Early preview. It runs on test money for now.</td></tr>
+            <tr><th scope="row">Trusted by, in partnership with</th><td data-is="Because">There are no customers or partners. Stellar, Circle and Base are what we build on</td><td data-is="Say">Built on Stellar. Uses Circle's bridge to reach Base.</td></tr>
+          </tbody>
+        </table>
+        <p class="soft" style="margin-top: 1.5rem; max-width: 46rem">The facts are in the project's <a href="../../README.md#security">README</a> and <a href="../../SECURITY.md">SECURITY.md</a>. If they change, change this list too.</p>
+      </section>
+
+      <section id="files">
+        <div class="open">
+          <h2>Take what you need</h2>
+          <p class="lead">SVG for the web and for print, PNG where SVG doesn't work. All PNGs of the logo have a transparent ground.</p>
+        </div>
+        <div class="files">
+          <div><div class="show" style="background: var(--raised)"><img class="logo" src="logo/logo.svg" alt="Orange logo with the name" width="127" height="32" loading="lazy" /></div><h3>Logo, orange</h3><p><a href="logo/logo.svg" download>SVG</a><a href="logo/logo-2000.png" download>PNG, 2000 px wide</a></p></div>
+          <div><div class="show" style="background: var(--raised)"><img class="logo" src="logo/logo-white.svg" alt="White logo with the name" width="127" height="32" loading="lazy" /></div><h3>Logo, white</h3><p><a href="logo/logo-white.svg" download>SVG</a><a href="logo/logo-white-2000.png" download>PNG, 2000 px wide</a></p></div>
+          <div><div class="show" style="background: var(--text)"><img class="logo" src="logo/logo-black.svg" alt="Black logo with the name" width="127" height="32" loading="lazy" /></div><h3>Logo, black</h3><p><a href="logo/logo-black.svg" download>SVG</a><a href="logo/logo-black-2000.png" download>PNG, 2000 px wide</a></p></div>
+          <div><div class="show" style="background: var(--raised)"><img class="mark" src="logo/icon.svg" alt="Orange bars" width="96" height="96" loading="lazy" /></div><h3>Bars, orange</h3><p><a href="logo/icon.svg" download>SVG</a><a href="logo/icon-512.png" download>PNG, 512 px</a><a href="logo/icon-1024.png" download>PNG, 1024 px</a></p></div>
+          <div><div class="show" style="background: var(--raised)"><img class="mark" src="logo/icon-white.svg" alt="White bars" width="96" height="96" loading="lazy" /></div><h3>Bars, white</h3><p><a href="logo/icon-white.svg" download>SVG</a><a href="logo/icon-white-512.png" download>PNG, 512 px</a><a href="logo/icon-white-1024.png" download>PNG, 1024 px</a></p></div>
+          <div><div class="show" style="background: var(--text)"><img class="mark" src="logo/icon-black.svg" alt="Black bars" width="96" height="96" loading="lazy" /></div><h3>Bars, black</h3><p><a href="logo/icon-black.svg" download>SVG</a><a href="logo/icon-black-512.png" download>PNG, 512 px</a><a href="logo/icon-black-1024.png" download>PNG, 1024 px</a></p></div>
+          <div><div class="show" style="background: var(--raised)"><img src="images/avatar.png" alt="Avatar: orange bars on the dark ground" width="1024" height="1024" loading="lazy" style="width: 9rem; border-radius: 50%; outline: 1px solid var(--line)" /></div><h3>Avatar</h3><p><a href="images/avatar.png" download>PNG, 1024 px, fits a circle</a></p></div>
+          <div><div class="show" style="background: var(--raised)"><img src="images/social-preview.jpg" alt="Link preview: the logo and the tagline next to the lava logo" width="1280" height="640" loading="lazy" style="width: 88%" /></div><h3>Link preview</h3><p><a href="images/social-preview.jpg" download>JPG, 1280 x 640 px</a></p></div>
+          <div><div class="show" style="background: var(--raised)"><img class="logo" src="logo/wordmark.svg" alt="The name alone" width="4784" height="1528" loading="lazy" style="width: 10rem" /></div><h3>Name alone</h3><p><a href="logo/wordmark.svg" download>SVG, only next to large bars</a></p></div>
+        </div>
+        <ul class="rules after">
+          <li><h3>Colours</h3><p><a href="colours.css" download>colours.css</a>, as CSS variables. This page uses them too.</p></li>
+          <li><h3>Font</h3><p><a href="fonts/plus-jakarta-sans-latin-wght-normal.woff2" download>Plus Jakarta Sans</a>, all weights, Latin letters, with <a href="fonts/OFL-plus-jakarta-sans.txt">its licence</a>.</p></li>
+          <li><h3>Pictures</h3><p><a href="images/logo-in-lava.jpg" download>The logo in lava</a> and <a href="images/machine.jpg" download>the open vault</a>, both from the front page.</p></li>
+        </ul>
+      </section>
+    </main>
+
+    <footer>
+      <img src="logo/logo.svg" alt="Tyche" width="223" height="56" />
+      <p>Keep your digital dollars safe.</p>
+      <p>Early preview. It runs on test money for now. The same guide as text: <a href="README.md">README.md</a>.</p>
+    </footer>
+  </body>
+</html>

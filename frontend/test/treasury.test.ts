@@ -1,31 +1,28 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { StrKey } from "@stellar/stellar-sdk";
-import { describe, keyFromSeed, keyHash, readCall, toHex } from "../../backend/src/treasury.ts";
+import { describe, keyFromSeed, keyHash, readCall, toHex, toUnits } from "../../backend/src/treasury.ts";
 
 // treasury.ts opens the owner key it finds in the browser as it loads.
 const seed = "5a".repeat(32);
 Object.assign(globalThis, { localStorage: { getItem: (key: string) => (key === "owner-seed" ? seed : null) } });
-const { ASKED, exact, plain, recordSpent, spent, toUnits, withdrawal } = await import("../src/treasury.ts");
+const { ASKED, exact, plain, recordSpent, spent, withdrawal } = await import("../src/treasury.ts");
 const { blockedBy } = await import("../src/news.ts");
 type Live = Parameters<typeof recordSpent>[0];
 
 const USDC = 10_000_000;
-const refill = (amount: number, status: string) => ({ hash: "", amount: String(amount * USDC), why: "", by: "rule", at: 0, status });
-const left = (exposure: number, remote: number | null, ...transfers: ReturnType<typeof refill>[]) =>
+const left = (exposure: number, remote: number | null, onTheWay = 0) =>
   Number(spent({
     status: { usage: { exposure: String(exposure * USDC), sent_today: "0", returned: "0" } },
     remote: remote === null ? null : String(remote * USDC),
-    transfers,
+    onTheWay: String(onTheWay * USDC),
   } as unknown as Live)) / USDC;
 
 test("money counts as spent only when it is neither on Base nor on its way", () => {
-  assert.equal(left(100, 60, refill(100, "arrived")), 40);
-  assert.equal(left(200, 60, refill(100, "burned"), refill(100, "arrived")), 40);
-  assert.equal(left(100, 0, refill(100, "burned")), 0);
-  assert.equal(left(100, 0, refill(100, "sending")), 0);
-  assert.equal(left(100, 0, refill(100, "undelivered")), 0);
-  assert.equal(left(100, 100, refill(50, "failed"), refill(100, "arrived")), 0);
+  assert.equal(left(100, 60), 40);
+  assert.equal(left(200, 60, 100), 40);
+  assert.equal(left(100, 0, 100), 0);
+  assert.equal(left(100, 100), 0);
 });
 test("an unknown or larger Base balance never counts as spent", () => {
   assert.equal(left(100, null), 0);
@@ -75,6 +72,19 @@ test("a withdrawal can't go to the treasury itself, the USDC contract or a broke
   assert.throws(() => withdrawal(state, treasury, 1n), /own address/);
   assert.throws(() => withdrawal(state, usdc, 1n), /lost/);
   assert.throws(() => withdrawal(state, treasury.slice(0, -1), 1n), /not a Stellar address/);
+});
+
+test("withdrawing the full balance asks for everything, not for an amount that a refill can change", async () => {
+  const asks = live(0, "ab".repeat(32)), usdc = StrKey.encodeContract(new Uint8Array(32).fill(2));
+  const state = { ...asks, status: { ...asks.status, usdc }, balance: "500" } as Live;
+  const to = StrKey.encodeContract(new Uint8Array(32).fill(3));
+  const asked = async (amount: bigint) => {
+    const got = server([200, {}]);
+    await withdrawal(state, to, amount)();
+    return got[0][1];
+  };
+  assert.match(await asked(500n), /^Send all the USDC in the treasury/);
+  assert.match(await asked(499n), /^Send 0\.0000499 USDC/);
 });
 
 test("an agent that can't send is not shown as working", () => {

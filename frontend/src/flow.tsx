@@ -232,10 +232,13 @@ const Payments = ({ list }: { list: Movement[] }) => (
         {list.map((m) => (
           <ListItem
             key={m.id}
-            align="start"
-            label={<Sum of={m} />}
-            description={<VStack gap={1}><Kind of={m} /><Who of={m} /><Tx hash={m.hash} /></VStack>}
-            endContent={<When at={m.at} />}
+            label={<HStack justify="between" align="center" gap={3}><Sum of={m} /><When at={m.at} isSmall /></HStack>}
+            description={
+              <VStack gap={1}>
+                <HStack justify="between" align="center" gap={3}><Kind of={m} /><Tx hash={m.hash} isSmall /></HStack>
+                <Who of={m} />
+              </VStack>
+            }
           />
         ))}
       </List>

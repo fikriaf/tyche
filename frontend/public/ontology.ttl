@@ -1,0 +1,122 @@
+@prefix : <https://raw.githubusercontent.com/rade-nugroho/tyche/main/frontend/public/ontology.ttl#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix schema: <https://schema.org/> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+
+# What a Tyche treasury is made of, who may do what in it, and which parts a quantum computer could break.
+
+<https://raw.githubusercontent.com/rade-nugroho/tyche/main/frontend/public/ontology.ttl> a owl:Ontology ;
+    dcterms:title "Tyche Treasury ontology"@en ;
+    dcterms:description "The parts of a quantum-safe USDC treasury on Stellar: keys, limits, chains and transfers."@en ;
+    dcterms:license <https://spdx.org/licenses/MIT> ;
+    rdfs:seeAlso <https://github.com/rade-nugroho/tyche> .
+
+# ---------- classes ----------
+
+:Treasury a owl:Class ;
+    rdfs:label "Treasury"@en ;
+    rdfs:comment "A smart contract account that holds money and checks every key itself."@en ;
+    rdfs:subClassOf
+        [ a owl:Restriction ; owl:onProperty :hasOwnerKey ; owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ; owl:onProperty :hasAgentKey ; owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ; owl:onProperty :hasPolicy ; owl:cardinality "1"^^xsd:nonNegativeInteger ] .
+
+:Key a owl:Class ;
+    rdfs:label "Key"@en ;
+    rdfs:comment "A key pair that signs orders."@en .
+:OwnerKey a owl:Class ;
+    rdfs:subClassOf :Key ;
+    owl:disjointWith :AgentKey ;
+    rdfs:label "Owner key"@en ;
+    rdfs:comment "Controls the whole treasury. It never leaves the owner's device."@en .
+:AgentKey a owl:Class ;
+    rdfs:subClassOf :Key ;
+    rdfs:label "Agent key"@en ;
+    rdfs:comment "Can only send refills to approved wallets within the limits, and freeze the treasury."@en .
+
+:SignatureScheme a owl:Class ;
+    rdfs:label "Signature scheme"@en .
+:PostQuantumScheme a owl:Class ;
+    rdfs:subClassOf :SignatureScheme ;
+    owl:disjointWith :ClassicalScheme ;
+    rdfs:label "Post-quantum signature scheme"@en ;
+    rdfs:comment "Made to withstand a large quantum computer."@en .
+:ClassicalScheme a owl:Class ;
+    rdfs:subClassOf :SignatureScheme ;
+    rdfs:label "Classical signature scheme"@en ;
+    rdfs:comment "A large quantum computer could forge its signatures."@en .
+
+:SpendingPolicy a owl:Class ;
+    rdfs:label "Spending policy"@en ;
+    rdfs:comment "The limits the owner sets and the contract enforces."@en .
+:Chain a owl:Class ;
+    rdfs:label "Blockchain"@en .
+:Bridge a owl:Class ;
+    rdfs:label "Bridge"@en ;
+    rdfs:comment "Moves money from one blockchain to another."@en .
+:Wallet a owl:Class ;
+    rdfs:label "Wallet"@en ;
+    rdfs:comment "An address outside the treasury that can receive money."@en .
+:Refill a owl:Class ;
+    rdfs:subClassOf schema:TransferAction ;
+    rdfs:label "Refill"@en ;
+    rdfs:comment "One transfer from the treasury to an approved wallet on another blockchain."@en .
+:Permission a owl:Class ;
+    rdfs:label "Permission"@en ;
+    rdfs:comment "Something the contract does when the right key asks."@en .
+
+# ---------- how they relate ----------
+
+:hasOwnerKey a owl:ObjectProperty ; rdfs:label "has owner key"@en ; rdfs:domain :Treasury ; rdfs:range :OwnerKey .
+:hasAgentKey a owl:ObjectProperty ; rdfs:label "has agent key"@en ; rdfs:domain :Treasury ; rdfs:range :AgentKey .
+:hasPolicy a owl:ObjectProperty ; rdfs:label "has spending policy"@en ; rdfs:domain :Treasury ; rdfs:range :SpendingPolicy .
+:approves a owl:ObjectProperty ; rdfs:label "approves"@en ; rdfs:domain :Treasury ; rdfs:range :Wallet .
+:paidFrom a owl:ObjectProperty ; rdfs:label "paid from"@en ; rdfs:domain :Refill ; rdfs:range :Treasury .
+:paidTo a owl:ObjectProperty ; rdfs:label "paid to"@en ; rdfs:domain :Refill ; rdfs:range :Wallet .
+:sentOver a owl:ObjectProperty ; rdfs:label "sent over"@en ; rdfs:domain :Refill ; rdfs:range :Bridge .
+:livesOn a owl:ObjectProperty ; rdfs:label "lives on"@en ; rdfs:range :Chain .
+:connects a owl:ObjectProperty ; rdfs:label "connects"@en ; rdfs:domain :Bridge ; rdfs:range :Chain .
+:signsWith a owl:ObjectProperty ; rdfs:label "signs with"@en ; rdfs:range :SignatureScheme .
+:heldBy a owl:ObjectProperty ; rdfs:label "held by"@en ; rdfs:domain :Permission ; rdfs:range :Key .
+
+:perTransfer a owl:DatatypeProperty, owl:FunctionalProperty ; rdfs:label "limit per transfer, in USDC"@en ; rdfs:domain :SpendingPolicy ; rdfs:range xsd:decimal .
+:perDay a owl:DatatypeProperty, owl:FunctionalProperty ; rdfs:label "limit per day, in USDC"@en ; rdfs:domain :SpendingPolicy ; rdfs:range xsd:decimal .
+:maxExposure a owl:DatatypeProperty, owl:FunctionalProperty ; rdfs:label "limit outside the treasury at once, in USDC"@en ; rdfs:domain :SpendingPolicy ; rdfs:range xsd:decimal .
+:maxFee a owl:DatatypeProperty, owl:FunctionalProperty ; rdfs:label "limit per bridge fee, in USDC"@en ; rdfs:domain :SpendingPolicy ; rdfs:range xsd:decimal .
+
+# ---------- what Tyche uses today ----------
+
+:tyche a :Treasury ;
+    rdfs:label "A Tyche treasury"@en ;
+    :hasOwnerKey :ownerKey ;
+    :hasAgentKey :agentKey ;
+    :hasPolicy :startingPolicy ;
+    :livesOn :stellar ;
+    schema:isBasedOn <https://github.com/rade-nugroho/tyche> .
+:ownerKey a :OwnerKey ; rdfs:label "The owner's key"@en ; :signsWith :mlDsa65 .
+:agentKey a :AgentKey ; rdfs:label "The agent's key"@en ; :signsWith :mlDsa65 ; owl:differentFrom :ownerKey .
+:startingPolicy a :SpendingPolicy ;
+    rdfs:label "The limits a new treasury starts with"@en ;
+    :perTransfer 100.0 ; :perDay 250.0 ; :maxExposure 400.0 ; :maxFee 1.0 .
+
+:refill a :Permission ; rdfs:label "Send a refill"@en ; :heldBy :agentKey .
+:freeze a :Permission ; rdfs:label "Freeze transfers"@en ; :heldBy :agentKey, :ownerKey .
+:unfreeze a :Permission ; rdfs:label "Unfreeze transfers"@en ; :heldBy :ownerKey .
+:withdraw a :Permission ; rdfs:label "Withdraw money"@en ; :heldBy :ownerKey .
+:setLimits a :Permission ; rdfs:label "Set the limits"@en ; :heldBy :ownerKey .
+:approveWallet a :Permission ; rdfs:label "Approve a wallet"@en ; :heldBy :ownerKey .
+:changeKeys a :Permission ; rdfs:label "Change a key"@en ; :heldBy :ownerKey .
+
+:mlDsa65 a :PostQuantumScheme ; rdfs:label "ML-DSA-65" ; rdfs:seeAlso <https://doi.org/10.6028/NIST.FIPS.204> .
+:ed25519 a :ClassicalScheme ; rdfs:label "Ed25519" .
+:secp256k1 a :ClassicalScheme ; rdfs:label "ECDSA over secp256k1" .
+
+:stellar a :Chain ; rdfs:label "Stellar" ; :signsWith :ed25519 ; schema:url <https://stellar.org> .
+:base a :Chain ; rdfs:label "Base" ; :signsWith :secp256k1 ; schema:url <https://base.org> .
+:cctp a :Bridge ;
+    rdfs:label "Circle's Cross-Chain Transfer Protocol"@en ;
+    :connects :stellar, :base ;
+    :signsWith :secp256k1 .

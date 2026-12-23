@@ -63,7 +63,7 @@ export const developers: Record<string, Page> = {
         <ul className="points">
           <li>Someone who takes over the server can change the dashboard's page and steal an owner key that is in the browser. The signer app and a script on your own computer don't have that problem.</li>
           <li>An owner signature is good for about five minutes, even if sending it failed. Anyone who has it can still send it, but only once.</li>
-          <li>A refill can leave right before a withdrawal of the full balance and make it fail. Freeze first, then withdraw.</li>
+          <li>A refill can leave right before a withdrawal and make it fail if too little is left. To take everything out, use <C>withdrawAll</C>, which can't fail that way.</li>
           <li>The contract can't see Base. The limit for money outside is only right if the owner records spending honestly.</li>
         </ul>
       ) },
@@ -207,6 +207,7 @@ console.log(await answer.json());`}</Code>
             [<C>calls.recordReturn(treasury, total)</C>, <>Records spent money. <C>total</C> counts from the start, so signing the same total twice changes nothing.</>],
             [<C>calls.setAgent(treasury, hash)</C>, <>Gives the agent another key. The server makes one and tells you its hash: see <A href="#api/agent-key">Change the agent's key</A>.</>],
             [<C>calls.withdraw(treasury, usdc, to, amount)</C>, <>Sends USDC to a Stellar address. <C>usdc</C> is <C>status.usdc</C> from <C>/api/state</C>.</>],
+            [<C>calls.withdrawAll(treasury, to)</C>, "Sends all the USDC that is there when it lands. Signed again, it also sends what came in since."],
           ]} />
         </>
       ) },

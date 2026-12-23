@@ -268,15 +268,23 @@ const Status = ({ of: { status } }: { of: Transfer }) => {
     </HStack>
   );
 };
-export const When = ({ at }: { at: number }) => (
-  <Timestamp value={new Date(at).toISOString()} format={useSettings().exactTimes ? "date_time" : "auto"} type="body" isLive />
+export const When = ({ at, isSmall }: { at: number; isSmall?: boolean }) => (
+  <Timestamp
+    value={new Date(at).toISOString()}
+    format={useSettings().exactTimes ? "date_time" : "auto"}
+    type={isSmall ? "supporting" : "body"}
+    isLive
+  />
 );
-const why = (t: Transfer) => `${t.by === "ai" ? "AI model" : "Fixed rule"}: ${friendly(t.why)}`;
-export const Tx = ({ hash }: { hash: string }) => {
+/** The fixed rule's own words need no name next to them. What a model wrote does. */
+const why = (t: Transfer) => t.by === "ai" ? `AI model: ${t.why}`
+  : `${friendly(t.why).replace(/^Base has/, "Base had").replace("; capped by", ". Capped by")}.`;
+export const Tx = ({ hash, isSmall }: { hash: string; isSmall?: boolean }) => {
+  const type = isSmall ? "supporting" : "body";
   const short = `${hash.slice(0, 6)}…${hash.slice(-6)}`;
   return useTreasury().state.network === "testnet"
-    ? <Link href={`https://stellar.expert/explorer/testnet/tx/${hash}`} isExternalLink hasUnderline>{short}</Link>
-    : <Text color="secondary">{short}</Text>;
+    ? <Link href={`https://stellar.expert/explorer/testnet/tx/${hash}`} type={type} isExternalLink hasUnderline>{short}</Link>
+    : <Text type={type} color="secondary">{short}</Text>;
 };
 
 const COLUMNS: TableColumn<Transfer>[] = [
@@ -290,7 +298,7 @@ const COLUMNS: TableColumn<Transfer>[] = [
 function Transfers() {
   const { state: { transfers, approved } } = useTreasury();
   return (
-    <VStack gap={3} as="section">
+    <Card padding={5}><VStack gap={3}>
       {/* The server sends the last 20. */}
       <Heading level={2}>{transfers.length < 20 ? "Transfers to Base" : "Last 20 transfers to Base"}</Heading>
       {!transfers.length ? (
@@ -309,22 +317,27 @@ function Transfers() {
               {transfers.map((t) => (
                 <ListItem
                   key={t.hash}
-                  align="start"
-                  label={<Text weight="semibold" hasTabularNumbers>{usd(units(t.amount))}</Text>}
+                  label={
+                    <HStack justify="between" align="center" gap={3}>
+                      <Text weight="semibold" hasTabularNumbers>{usd(units(t.amount))}</Text>
+                      <When at={t.at} isSmall />
+                    </HStack>
+                  }
                   description={
                     <VStack gap={1}>
-                      <Status of={t} />
+                      <HStack justify="between" align="center" gap={3}>
+                        <Status of={t} />
+                        <Tx hash={t.hash} isSmall />
+                      </HStack>
                       <Text type="supporting" color="secondary">{why(t)}</Text>
-                      <Tx hash={t.hash} />
                     </VStack>
                   }
-                  endContent={<When at={t.at} />}
                 />
               ))}
             </List>
           </div>
         </>
       )}
-    </VStack>
+    </VStack></Card>
   );
 }

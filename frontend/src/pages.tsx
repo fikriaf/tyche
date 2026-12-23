@@ -16,10 +16,10 @@ import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import { ArrowDownToLine, ArrowUpFromLine, ReceiptText } from "lucide-react";
-import { usd } from "../../backend/src/treasury.ts";
+import { toUnits, usd } from "../../backend/src/treasury.ts";
 import { About, AddUsdc, Address, AmountInput, Local, Setting, useAct, useTreasury } from "./parts.tsx";
 import {
-  createTreasury, exact, needsPassword, plain, recordSpent, setApproved, setFrozen, setLimits, toUnits, units,
+  createTreasury, exact, needsPassword, plain, recordSpent, setApproved, setFrozen, setLimits, units,
   withdrawal, type State,
 } from "./treasury.ts";
 import { Unlock } from "./password.tsx";
@@ -166,11 +166,10 @@ function Add() {
 function Withdraw() {
   const { state, canAct, refresh } = useTreasury();
   const { busy, act, trouble } = useAct(refresh);
-  const freeze = useAct(refresh);
   const [amount, setAmount] = useState("");
   const [to, setTo] = useState("");
   const [wrong, setWrong] = useState<{ amount?: string; to?: string }>({});
-  const [order, setOrder] = useState<{ sum: bigint; to: string; send: () => Promise<unknown> }>();
+  const [order, setOrder] = useState<{ sum: bigint; all: boolean; to: string; send: () => Promise<unknown> }>();
   const holds = units(state.balance), out = typed(amount);
 
   function check() {
@@ -184,12 +183,12 @@ function Withdraw() {
       misplaced = (error as Error).message;
     }
     setWrong({ amount: problem, to: misplaced });
-    if (send && !problem) setOrder({ sum, to: place, send });
+    if (send && !problem) setOrder({ sum, all: sum === holds, to: place, send });
   }
   async function confirm() {
-    const { sum, send } = order!;
+    const { sum, all, send } = order!;
     setOrder(undefined);
-    if (await act(send, `Withdrew ${exact(sum)}.`)) {
+    if (await act(send, all ? "Withdrew everything." : `Withdrew ${exact(sum)}.`)) {
       setAmount("");
       setTo("");
     }
@@ -225,23 +224,6 @@ function Withdraw() {
               </HStack>
             )}
           </VStack>
-          {holds > 0n && out === holds && state.approved && !state.status.frozen && (
-            <Banner
-              status="warning"
-              title="Freeze transfers first"
-              description="A refill can go out before your withdrawal and make it fail."
-              endContent={
-                <Button
-                  label="Freeze transfers"
-                  size="sm"
-                  isDisabled={!canAct}
-                  isLoading={freeze.busy}
-                  onClick={() => freeze.act(() => setFrozen(state, true), "Transfers frozen.")}
-                />
-              }
-            />
-          )}
-          {freeze.trouble}
           <TextInput
             label="To Stellar address"
             description="56 characters, starting with G or C."
@@ -273,7 +255,7 @@ function Withdraw() {
         {order && (
           <Layout
             height="auto"
-            header={<DialogHeader title={`Withdraw ${exact(order.sum)}?`} hasDivider={false} />}
+            header={<DialogHeader title={order.all ? `Withdraw everything, now ${exact(order.sum)}?` : `Withdraw ${exact(order.sum)}?`} hasDivider={false} />}
             content={
               <LayoutContent>
                 <VStack gap={3}>
@@ -281,7 +263,8 @@ function Withdraw() {
                   <Address value={order.to} />
                   <Text as="p" display="block">
                     You can't undo a withdrawal. Check that every character of the address is right.
-                    {holds >= order.sum && ` It leaves ${exact(holds - order.sum)} in the treasury.`}
+                    {order.all ? " If the balance changes before it goes out, the whole new balance goes."
+                      : holds >= order.sum && ` It leaves ${exact(holds - order.sum)} in the treasury.`}
                   </Text>
                 </VStack>
               </LayoutContent>

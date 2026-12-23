@@ -8,10 +8,17 @@ html { background: #141213; color-scheme: dark; scrollbar-gutter: stable; word-s
 .address { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .address span { display: inline-block; margin-inline-end: 0.35em; }
 
+/* Glass, as on the front page. */
+.astryx-button:not([data-variant="ghost"]) {
+  background-image: linear-gradient(#ffffff38, #ffffff0a 45%, #ffffff00 60%, #ffffff1f);
+  box-shadow: inset 0 1px 0.5px #ffffff80, inset 0 -1px 0.5px #ffffff38, inset 0.375rem 0 0.75rem -0.5rem #ffffff66, inset -0.375rem 0 0.75rem -0.5rem #ffffff66, 0 0.25rem 0.75rem #00000047;
+}
+
 /* ---------- menu ---------- */
 
 .astryx-app-shell-sidenav { border-inline-end: 1px solid var(--color-border); }
-.astryx-side-nav-heading { margin-block: 0.75rem; }
+.home { display: block; width: fit-content; margin: 0.75rem 0.5rem; }
+.home img { display: block; }
 .astryx-side-nav-section { display: grid; gap: 0.25rem; }
 .astryx-side-nav-item { gap: 0.75rem; padding-inline: 0.75rem; color: var(--color-text-secondary); }
 .astryx-side-nav-item svg { width: 1.25rem; height: 1.25rem; }
@@ -56,8 +63,8 @@ html { background: #141213; color-scheme: dark; scrollbar-gutter: stable; word-s
 .row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1.5rem; padding: 0.875rem 1rem; }
 .row + .row { border-top: 1px solid var(--color-border); }
 .row > * { flex: 1 1 12rem; min-width: 0; }
-.row > :nth-child(2):not(.end) { flex-grow: 2; }
-.row > :nth-child(2):last-child:not(.end) { margin-inline-end: 3.75rem; } /* in line with rows that have a copy icon */
+.row > :nth-child(2):not(.end) { flex: 2 1 8rem; } /* leaves room for the icons */
+.row > :nth-child(2):last-child:not(.end) { margin-inline-end: 6.25rem; } /* in line with rows that have two icons */
 .row > .end { flex: 0 0 auto; }
 .member { flex-wrap: nowrap; gap: 1rem; }
 .member > * { flex: 1 1 0; }

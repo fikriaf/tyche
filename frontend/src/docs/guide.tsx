@@ -254,8 +254,8 @@ export const guide: Record<string, Page> = {
           funds so it no longer counts as outside.
         </P>
       ) },
-      { id: "fail", title: "Why did my withdrawal of the full balance fail?", body: (
-        <P>A refill probably left first, so the balance was smaller than what you asked for. Freeze transfers, then withdraw.</P>
+      { id: "fail", title: "Why did my withdrawal fail for lack of money?", body: (
+        <P>A refill probably left first, so the balance was smaller than what you asked for. Press Full balance to send whatever is there.</P>
       ) },
       { id: "twice", title: "Why does it say my withdrawal was already sent?", body: (
         <P>

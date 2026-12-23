@@ -8,7 +8,7 @@ import * as chain from "./chain.ts";
 import { config } from "./config.ts";
 import { circleRemote, mockRemote, type Remote } from "./remote.ts";
 import {
-  BASE_DOMAIN, ERRORS, USDC, bytes, calls, evmToBytes32, fromHex, keyFromSeed, keyHash, policyVal, signCall, toHex,
+  BASE_DOMAIN, ERRORS, USDC, bytes, calls, evmToBytes32, fromHex, keyFromSeed, keyHash, policyVal, signCall, signTransfer, toHex,
   type Call, type Key, type Status,
 } from "./treasury.ts";
 
@@ -55,7 +55,12 @@ const network = async () => ({
   passphrase: config.passphrase,
   ledger: (await chain.server.getLatestLedger()).sequence,
 });
-const sign = async (key: Key, call: Call, treasury = saved.treasury!) => signCall(key, treasury, call, await network());
+/** The agent asks for a transfer, with its own key unless an attack swaps it. */
+const ask = async (s: Status, amount: bigint, maxFee: bigint, over: { to?: Uint8Array; reason?: string; key?: Key } = {}) =>
+  signTransfer(over.key ?? agent, saved.treasury!, {
+    amount, maxFee, recipient: over.to ?? wallet, reason: over.reason ?? "low_balance",
+    sequence: s.usage.transfers, ledger: (await network()).ledger,
+  });
 
 const status = () => chain.view<Status>(sponsor, { contract: saved.treasury!, fn: "status", args: [] });
 const balance = (usdc: string) =>
@@ -147,15 +152,16 @@ async function look(s: Status): Promise<View> {
 
 async function tick() {
   if (!saved.treasury) return;
-  const view = await look(await status());
+  const s = await status();
+  const view = await look(s);
   const rule = decide(view);
   thought = rule.why;
   if (!rule.send) return;
 
   const { amount, why, by } = await advise(view, rule, config.ai);
-  const call = calls.bridge(saved.treasury, amount, wallet, view.fee, "low_balance");
+  const call = await ask(s, amount, view.fee);
   const transfer: Transfer = { hash: "", amount: String(amount), why, by, at: Date.now(), status: "sending" };
-  const { hash } = await chain.submit(sponsor, call, [await sign(agent, call)], (hash) => {
+  const { hash } = await chain.submit(sponsor, call, [], (hash) => {
     // Written before sending, so a crash cannot make the agent pay twice.
     transfer.hash = hash;
     saved.transfers.push(transfer);
@@ -179,29 +185,22 @@ async function loop() {
 
 // ---------- "try to break it" ----------
 
-const attacks: Record<string, (s: Status) => Promise<[Call, xdr.SorobanAuthorizationEntry]>> = {
-  async over_limit(s) {
-    const call = calls.bridge(saved.treasury!, s.policy.per_transfer + 10n * USDC, wallet, 200_000n, "attack");
-    return [call, await sign(agent, call)];
-  },
-  async wrong_address() {
-    const thief = evmToBytes32("0x" + "66".repeat(20));
-    const call = calls.bridge(saved.treasury!, 10n * USDC, thief, 200_000n, "attack");
-    return [call, await sign(agent, call)];
-  },
-  async steal_usdc(s) {
-    const call = calls.withdraw(saved.treasury!, s.usdc, sponsor.publicKey(), 10n * USDC);
-    return [call, await sign(agent, call)];
-  },
-  async raise_limits(s) {
-    const call = calls.setPolicy(saved.treasury!, { ...s.policy, per_transfer: 10n ** 15n });
-    return [call, await sign(agent, call)];
-  },
-  async forged_signature() {
+/** The agent's key signing as the treasury account, which only the owner may do. */
+const asAccount = async (call: Call) => ({ call, auth: [await signCall(agent, saved.treasury!, call, await network())] });
+const FEE = 200_000n;
+
+const attacks: Record<string, (s: Status) => Promise<{ call: Call; auth?: xdr.SorobanAuthorizationEntry[] }>> = {
+  over_limit: async (s) => ({ call: await ask(s, s.policy.per_transfer + 10n * USDC, FEE, { reason: "attack" }) }),
+  wrong_address: async (s) => ({
+    call: await ask(s, 10n * USDC, FEE, { reason: "attack", to: evmToBytes32("0x" + "66".repeat(20)) }),
+  }),
+  steal_usdc: (s) => asAccount(calls.withdraw(saved.treasury!, s.usdc, sponsor.publicKey(), 10n * USDC)),
+  raise_limits: (s) => asAccount(calls.setPolicy(saved.treasury!, { ...s.policy, per_transfer: 10n ** 15n })),
+  async forged_signature(s) {
     // The real public key with a signature made by a different secret key.
     const other = keyFromSeed(crypto.getRandomValues(new Uint8Array(32)));
-    const call = calls.bridge(saved.treasury!, 10n * USDC, wallet, 200_000n, "attack");
-    return [call, await sign({ publicKey: agent.publicKey, secretKey: other.secretKey }, call)];
+    const key = { publicKey: agent.publicKey, secretKey: other.secretKey };
+    return { call: await ask(s, 10n * USDC, FEE, { reason: "attack", key }) };
   },
 };
 
@@ -271,8 +270,8 @@ const routes: Record<string, (body: any) => Promise<unknown>> = {
   async "POST /api/attack"(body) {
     needTreasury();
     if (!Object.hasOwn(attacks, body.kind)) throw new BadRequest("unknown attack");
-    const [call, auth] = await attacks[body.kind](await status());
-    const reason = await chain.refusal(sponsor, call, [auth]);
+    const { call, auth = [] } = await attacks[body.kind](await status());
+    const reason = await chain.refusal(sponsor, call, auth);
     return { blocked: reason !== null, reason };
   },
   /** Localnet only: pretend the wallet on Base spent money. */

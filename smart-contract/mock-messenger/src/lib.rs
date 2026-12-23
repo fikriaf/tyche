@@ -27,13 +27,22 @@ impl MockMessenger {
         destination_domain: u32,
         mint_recipient: BytesN<32>,
         burn_token: Address,
-        _destination_caller: BytesN<32>,
+        destination_caller: BytesN<32>,
         max_fee: i128,
-        _min_finality_threshold: u32,
-        _hook_data: Bytes,
+        min_finality_threshold: u32,
+        hook_data: Bytes,
     ) {
         caller.require_auth();
         assert!(max_fee >= FEE, "max_fee is below the forwarding fee");
+        // What makes Circle deliver the money by itself, from finalized blocks.
+        assert!(
+            destination_caller == BytesN::from_array(&env, &[0; 32]),
+            "only one caller may mint"
+        );
+        assert!(min_finality_threshold == 2000, "not a standard transfer");
+        let mut hook = [0; 32];
+        hook[..12].copy_from_slice(b"cctp-forward");
+        assert!(hook_data == Bytes::from_array(&env, &hook), "no forwarding hook");
         let me = env.current_contract_address();
         let usdc = TokenClient::new(&env, &burn_token);
         usdc.transfer_from(&me, &caller, &me, &amount);

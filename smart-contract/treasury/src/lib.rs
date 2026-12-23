@@ -1,9 +1,10 @@
 //! A USDC treasury that is its own account and accepts only ML-DSA-65
 //! (post-quantum) signatures.
 //!
-//! * The **owner** key can do anything the account can do.
-//! * The **agent** key can only call [`Treasury::bridge`], which sends USDC to
-//!   approved addresses on other chains within limits this contract enforces.
+//! * The **owner** key signs for the account and can do anything it can do.
+//! * The **agent** key never signs for the account. It can only sign a
+//!   [`Transfer`] for [`Treasury::bridge`], which sends USDC to approved
+//!   addresses on other chains within limits this contract enforces.
 //!
 //! Money on other chains is no longer protected by ML-DSA, so `max_exposure`
 //! caps how much of it can be out there at once.
@@ -22,6 +23,7 @@ mod test;
 
 /// FIPS 204 context strings. Signers must use exactly these bytes.
 pub const AUTH_CONTEXT: &[u8] = b"quantum-safe-treasury-v1/auth";
+pub const TRANSFER_CONTEXT: &[u8] = b"quantum-safe-treasury-v1/transfer";
 pub const OWNER_PROOF_CONTEXT: &[u8] = b"quantum-safe-treasury-v1/new-owner";
 
 /// Circle's version 0 forwarding hook: Circle submits the mint on the other chain.
@@ -40,7 +42,8 @@ const TTL_EXTEND_TO: u32 = 90 * LEDGERS_PER_DAY;
 #[repr(u32)]
 pub enum Error {
     UnknownSigner = 1,
-    NotPermitted = 2,
+    /// Already used, out of order, or past `valid_until`.
+    StaleTransfer = 2,
     Frozen = 3,
     InvalidAmount = 4,
     DestinationNotApproved = 5,
@@ -65,12 +68,32 @@ pub struct Policy {
     pub max_fee: i128,
 }
 
+/// What the agent signs, together with this treasury's address.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Transfer {
+    pub amount: i128,
+    pub domain: u32,
+    pub recipient: BytesN<32>,
+    pub max_fee: i128,
+    pub reason: Symbol,
+    /// Must equal [`Usage::transfers`], so each signature works once and only
+    /// one of several retries can land.
+    pub sequence: u64,
+    /// Last ledger this may land in.
+    pub valid_until: u32,
+}
+
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Usage {
     pub day: u64,
     pub sent_today: i128,
     pub exposure: i128,
+    /// Lifetime total the owner has recorded as returned or spent.
+    pub returned: i128,
+    /// Bridge transfers made so far.
+    pub transfers: u64,
 }
 
 #[contracttype]
@@ -196,23 +219,37 @@ impl Treasury {
         store.set(&DataKey::Messenger, &messenger);
         store.set(&DataKey::Policy, &policy);
         store.set(&DataKey::Frozen, &false);
+        // Stored now so the first transfer does not make the state bigger than
+        // a transaction the owner prepared before it allows for.
+        let day = env.ledger().timestamp() / SECONDS_PER_DAY;
+        let usage = Usage { day, sent_today: 0, exposure: 0, returned: 0, transfers: 0 };
+        store.set(&DataKey::Usage, &usage);
         Ok(())
     }
 
     /// Burn USDC here so Circle mints it for `recipient` on another chain.
-    /// Agent or owner.
-    pub fn bridge(
-        env: Env,
-        amount: i128,
-        domain: u32,
-        recipient: BytesN<32>,
-        max_fee: i128,
-        reason: Symbol,
-    ) -> Result<(), Error> {
-        authorize(&env);
+    /// Needs the agent's signature over [`Transfer`]. It is checked here and not
+    /// with `require_auth`, because the network keeps one list of used nonces per
+    /// account: an agent that signs for the account could cancel the owner's
+    /// pending transactions by using their nonces first.
+    pub fn bridge(env: Env, transfer: Transfer, signature: Signature) -> Result<(), Error> {
+        if key_hash(&env, &signature.public_key) != get::<BytesN<32>>(&env, &DataKey::Agent) {
+            return Err(Error::UnknownSigner);
+        }
+        let me = env.current_contract_address();
+        let message = (me.clone(), transfer.clone()).to_xdr(&env);
+        verify(&env, &signature, &message, TRANSFER_CONTEXT);
+        extend_instance(&env);
+
         let store = env.storage().instance();
         let policy: Policy = get(&env, &DataKey::Policy);
+        let mut usage = usage_now(&env);
+        let Transfer { amount, domain, recipient, max_fee, reason, sequence, valid_until } =
+            transfer;
 
+        if sequence != usage.transfers || env.ledger().sequence() > valid_until {
+            return Err(Error::StaleTransfer);
+        }
         if get::<bool>(&env, &DataKey::Frozen) {
             return Err(Error::Frozen);
         }
@@ -225,17 +262,13 @@ impl Treasury {
         if !Self::is_approved(env.clone(), domain, recipient.clone()) {
             return Err(Error::DestinationNotApproved);
         }
-        env.storage().persistent().extend_ttl(
-            &DataKey::Destination(domain, recipient.clone()),
-            TTL_THRESHOLD,
-            TTL_EXTEND_TO,
-        );
+        extend_destination(&env, &DataKey::Destination(domain, recipient.clone()));
         if amount > policy.per_transfer {
             return Err(Error::OverTransferLimit);
         }
-        let mut usage = usage_now(&env);
         usage.sent_today += amount;
         usage.exposure += amount;
+        usage.transfers += 1;
         if usage.sent_today > policy.per_day {
             return Err(Error::OverDailyLimit);
         }
@@ -244,7 +277,6 @@ impl Treasury {
         }
         store.set(&DataKey::Usage, &usage);
 
-        let me = env.current_contract_address();
         let usdc: Address = get(&env, &DataKey::Usdc);
         let messenger: Address = get(&env, &DataKey::Messenger);
         // The allowance dies with this ledger, so nothing is left to abuse.
@@ -280,13 +312,17 @@ impl Treasury {
         let key = DataKey::Destination(domain, recipient.clone());
         if approved {
             env.storage().persistent().set(&key, &true);
+            extend_destination(&env, &key);
         } else {
             env.storage().persistent().remove(&key);
         }
         DestinationSet { domain, recipient, approved }.publish(&env);
     }
 
-    /// Owner only. Stops `bridge`; the owner can still withdraw.
+    /// Owner only. Stops `bridge`; the owner can still withdraw. Freeze before
+    /// withdrawing everything: otherwise the agent can move a little first, and
+    /// a withdrawal of the old balance fails. The same goes for an allowance the
+    /// owner gives the messenger by hand, which every `bridge` replaces.
     pub fn set_frozen(env: Env, frozen: bool) {
         authorize(&env);
         env.storage().instance().set(&DataKey::Frozen, &frozen);
@@ -295,13 +331,19 @@ impl Treasury {
 
     /// Owner only. Free up exposure after money came back or was spent. The
     /// contract cannot see other chains, so it relies on the owner here.
-    pub fn record_return(env: Env, amount: i128) -> Result<(), Error> {
+    ///
+    /// `total` is the lifetime total, not the new amount, so signing the same
+    /// return twice counts it once. Take it from your own books: adding to
+    /// `Usage::returned` on a retry counts the first try again.
+    pub fn record_return(env: Env, total: i128) -> Result<(), Error> {
         authorize(&env);
         let mut usage = usage_now(&env);
-        if amount <= 0 || amount > usage.exposure {
+        if total <= usage.returned || total - usage.returned > usage.exposure {
             return Err(Error::InvalidAmount);
         }
+        let amount = total - usage.returned;
         usage.exposure -= amount;
+        usage.returned = total;
         env.storage().instance().set(&DataKey::Usage, &usage);
         ReturnRecorded { amount, exposure: usage.exposure }.publish(&env);
         Ok(())
@@ -322,13 +364,10 @@ impl Treasury {
     /// address, so a mistyped key cannot lock the treasury.
     pub fn set_owner(env: Env, public_key: BytesN<1952>, proof: BytesN<3309>) -> Result<(), Error> {
         authorize(&env);
-        env.crypto().ml_dsa_65_verify(
-            &public_key,
-            &env.current_contract_address().to_xdr(&env),
-            &proof,
-            &Bytes::from_slice(&env, OWNER_PROOF_CONTEXT),
-        );
         let owner = key_hash(&env, &public_key);
+        let proof = Signature { public_key, signature: proof };
+        let message = env.current_contract_address().to_xdr(&env);
+        verify(&env, &proof, &message, OWNER_PROOF_CONTEXT);
         if owner == get::<BytesN<32>>(&env, &DataKey::Agent) {
             return Err(Error::KeysMustDiffer);
         }
@@ -359,46 +398,44 @@ impl CustomAccountInterface for Treasury {
     type Signature = Signature;
     type Error = Error;
 
+    /// Owner only: see [`Treasury::bridge`] for the agent.
     #[allow(non_snake_case)]
     fn __check_auth(
         env: Env,
         signature_payload: Hash<32>,
         signature: Signature,
-        auth_contexts: Vec<Context>,
+        _auth_contexts: Vec<Context>,
     ) -> Result<(), Error> {
-        let me = env.current_contract_address();
-        let signer = key_hash(&env, &signature.public_key);
-        if signer == get::<BytesN<32>>(&env, &DataKey::Agent) {
-            let bridge = Symbol::new(&env, "bridge");
-            for context in auth_contexts.iter() {
-                match context {
-                    Context::Contract(c) if c.contract == me && c.fn_name == bridge => {}
-                    _ => return Err(Error::NotPermitted),
-                }
-            }
-        } else if signer != get::<BytesN<32>>(&env, &DataKey::Owner) {
+        if key_hash(&env, &signature.public_key) != get::<BytesN<32>>(&env, &DataKey::Owner) {
             return Err(Error::UnknownSigner);
         }
-
         // The older credential format leaves the account address out of the
         // payload. Signing it too stops reuse on another treasury with this key.
         let mut message: Bytes = signature_payload.into();
-        message.append(&me.to_xdr(&env));
-        // Traps when the signature is invalid.
-        env.crypto().ml_dsa_65_verify(
-            &signature.public_key,
-            &message,
-            &signature.signature,
-            &Bytes::from_slice(&env, AUTH_CONTEXT),
-        );
+        message.append(&env.current_contract_address().to_xdr(&env));
+        verify(&env, &signature, &message, AUTH_CONTEXT);
         Ok(())
     }
 }
 
-/// Runs `__check_auth` above, which decides what each key may call.
+/// Requires the owner's signature: runs `__check_auth` above.
 fn authorize(env: &Env) {
     env.current_contract_address().require_auth();
+    extend_instance(env);
+}
+
+/// Traps when the signature is invalid.
+fn verify(env: &Env, by: &Signature, message: &Bytes, context: &[u8]) {
+    let context = Bytes::from_slice(env, context);
+    env.crypto().ml_dsa_65_verify(&by.public_key, message, &by.signature, &context);
+}
+
+fn extend_instance(env: &Env) {
     env.storage().instance().extend_ttl(TTL_THRESHOLD, TTL_EXTEND_TO);
+}
+
+fn extend_destination(env: &Env, key: &DataKey) {
+    env.storage().persistent().extend_ttl(key, TTL_THRESHOLD, TTL_EXTEND_TO);
 }
 
 fn get<T: soroban_sdk::TryFromVal<Env, soroban_sdk::Val>>(env: &Env, key: &DataKey) -> T {
@@ -418,8 +455,7 @@ fn check_policy(p: &Policy) -> Result<(), Error> {
 
 fn usage_now(env: &Env) -> Usage {
     let day = env.ledger().timestamp() / SECONDS_PER_DAY;
-    let stored: Option<Usage> = env.storage().instance().get(&DataKey::Usage);
-    let mut usage = stored.unwrap_or(Usage { day, sent_today: 0, exposure: 0 });
+    let mut usage: Usage = get(env, &DataKey::Usage);
     if usage.day != day {
         usage.day = day;
         usage.sent_today = 0;

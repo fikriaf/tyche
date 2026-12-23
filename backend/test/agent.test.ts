@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { createPublicKey, verify } from "node:crypto";
 import { test } from "node:test";
-import { Address, StrKey, buildAuthorizationEntryPreimage, hash, scValToNative } from "@stellar/stellar-sdk";
+import { Address, StrKey, buildAuthorizationEntryPreimage, hash, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { advise, decide, type View } from "../src/agent.ts";
 import { feeFromQuote } from "../src/remote.ts";
-import { USDC, calls, evmToBytes32, keyFromSeed, signCall } from "../src/treasury.ts";
+import { USDC, calls, evmToBytes32, keyFromSeed, signCall, signTransfer } from "../src/treasury.ts";
 
 const usdc = (n: number) => BigInt(Math.round(n * 1e6)) * 10n;
 const view = (over: Partial<View> = {}): View => ({
@@ -81,10 +81,10 @@ test("rejects malformed Base addresses", () => {
   for (const bad of ["", "0x12", "0x" + "zz".repeat(20), "ab".repeat(20)]) assert.throws(() => evmToBytes32(bad));
 });
 
-test("Node's own ML-DSA accepts our signature over payload + address", async () => {
+test("Node's own ML-DSA accepts the owner's and the agent's signatures", async () => {
   const key = keyFromSeed(new Uint8Array(32).fill(7));
   const treasury = StrKey.encodeContract(new Uint8Array(32).fill(9));
-  const call = calls.bridge(treasury, 10n * USDC, new Uint8Array(32), 1n, "low_balance");
+  const call = calls.setFrozen(treasury, true);
   const entry = await signCall(key, treasury, call, { passphrase: "test", ledger: 100 });
   const { public_key, signature } = scValToNative((entry.credentials as any).addressV2.signature);
   assert.deepEqual(new Uint8Array(public_key), key.publicKey);
@@ -94,8 +94,18 @@ test("Node's own ML-DSA accepts our signature over payload + address", async () 
   const publicKey = createPublicKey({
     key: { kty: "AKP", alg: "ML-DSA-65", pub: Buffer.from(key.publicKey).toString("base64url") }, format: "jwk",
   } as any);
-  const check = (context: string) =>
-    verify(null, message, { key: publicKey, context: Buffer.from(context) } as any, signature);
-  assert.equal(check("quantum-safe-treasury-v1/auth"), true);
-  assert.equal(check("something else"), false);
+  const check = (signed: Uint8Array, by: Uint8Array, context: string) =>
+    verify(null, signed, { key: publicKey, context: Buffer.from(context) } as any, by);
+  assert.equal(check(message, signature, "quantum-safe-treasury-v1/auth"), true);
+  assert.equal(check(message, signature, "something else"), false);
+
+  const { args } = signTransfer(key, treasury, {
+    amount: 10n * USDC, recipient: new Uint8Array(32), maxFee: 1n, reason: "low_balance", sequence: 3n, ledger: 100,
+  });
+  const transfer = scValToNative(args[0]);
+  assert.deepEqual([transfer.sequence, transfer.valid_until], [3n, 160]);
+  const signed = xdr.ScVal.scvVec([new Address(treasury).toScVal(), args[0]]).toXdr();
+  const by = scValToNative(args[1]).signature;
+  assert.equal(check(signed, by, "quantum-safe-treasury-v1/transfer"), true);
+  assert.equal(check(signed, by, "quantum-safe-treasury-v1/auth"), false);
 });

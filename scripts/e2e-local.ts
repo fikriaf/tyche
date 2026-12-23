@@ -57,8 +57,8 @@ assert.equal(BigInt(s.balance) + BigInt(s.transfers[0].amount), 1_000n * USDC);
 pass("agent tops up the Base wallet", `${s.transfers[0].amount} by ${s.transfers[0].by} ${s.transfers[0].hash}`);
 
 for (const [kind, want] of Object.entries({
-  over_limit: "OverTransferLimit", wrong_address: "DestinationNotApproved", steal_usdc: "NotPermitted",
-  raise_limits: "NotPermitted", forged_signature: "InvalidSignature",
+  over_limit: "OverTransferLimit", wrong_address: "DestinationNotApproved", steal_usdc: "UnknownSigner",
+  raise_limits: "UnknownSigner", forged_signature: "InvalidSignature",
 })) {
   const r = await api("attack", { kind });
   assert.equal(r.blocked, true, `${kind} was not blocked`);
@@ -87,7 +87,10 @@ await must("owner lowers the outside limit", (t, st) =>
 assert.ok((await api("demo/spend", { amount: 60 })).ok);
 await until("exposure limit", (s) => /exposure limit/.test(s.thought));
 pass("agent stops at the outside limit");
-await must("owner clears 60 USDC that was spent", (t) => calls.recordReturn(t, 60n * USDC));
+const clear = (t: string) => calls.recordReturn(t, 60n * USDC);
+await must("owner clears 60 USDC that was spent", clear);
+assert.equal((await as(owner, clear)).error, "InvalidAmount");
+pass("signing the same return again does not count twice");
 s = await until("third top-up", (s) => s.transfers.length === 3 && s.transfers[0].status === "arrived");
 assert.ok(BigInt(s.status.usage.exposure) <= exposure);
 pass("agent continues inside the limit", `${s.transfers[0].amount} by ${s.transfers[0].by} ${s.transfers[0].hash}`);

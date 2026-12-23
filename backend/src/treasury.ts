@@ -4,6 +4,9 @@ import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
 import { Address, authorizeInvocation, hash, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 
 const AUTH_CONTEXT = new TextEncoder().encode("quantum-safe-treasury-v1/auth");
+const TRANSFER_CONTEXT = new TextEncoder().encode("quantum-safe-treasury-v1/transfer");
+/** How long a signature stays valid: about five minutes. */
+const VALID_LEDGERS = 60;
 
 /** One USDC in Stellar's 7-decimal units. */
 export const USDC = 10_000_000n;
@@ -27,7 +30,7 @@ export interface Status {
   usdc: string;
   messenger: string;
   policy: Policy;
-  usage: { day: bigint; sent_today: bigint; exposure: bigint };
+  usage: { day: bigint; sent_today: bigint; exposure: bigint; returned: bigint; transfers: bigint };
   frozen: boolean;
 }
 
@@ -40,7 +43,7 @@ export interface Call {
 /** Names for the contract's error codes, in order from 1. */
 export const ERRORS = [
   "UnknownSigner",
-  "NotPermitted",
+  "StaleTransfer",
   "Frozen",
   "InvalidAmount",
   "DestinationNotApproved",
@@ -70,13 +73,8 @@ export const policyVal = (p: Policy) =>
     },
   });
 
-/** Every call the treasury account can be asked to authorize. */
+/** Every call the owner can sign as the treasury account. */
 export const calls = {
-  bridge: (treasury: string, amount: bigint, recipient: Uint8Array, maxFee: bigint, reason: string): Call => ({
-    contract: treasury,
-    fn: "bridge",
-    args: [i128(amount), u32(BASE_DOMAIN), bytes(recipient), i128(maxFee), nativeToScVal(reason, { type: "symbol" })],
-  }),
   setPolicy: (treasury: string, policy: Policy): Call => ({
     contract: treasury,
     fn: "set_policy",
@@ -88,12 +86,13 @@ export const calls = {
     args: [u32(BASE_DOMAIN), bytes(recipient), bool(approved)],
   }),
   setFrozen: (treasury: string, frozen: boolean): Call => ({ contract: treasury, fn: "set_frozen", args: [bool(frozen)] }),
-  recordReturn: (treasury: string, amount: bigint): Call => ({
+  /** `total` is the lifetime total, so signing it again counts once. */
+  recordReturn: (treasury: string, total: bigint): Call => ({
     contract: treasury,
     fn: "record_return",
-    args: [i128(amount)],
+    args: [i128(total)],
   }),
-  /** A plain USDC transfer out of the treasury. Only the owner key may sign it. */
+  /** A plain USDC transfer out of the treasury. */
   withdraw: (treasury: string, usdc: string, to: string, amount: bigint): Call => ({
     contract: usdc,
     fn: "transfer",
@@ -108,7 +107,39 @@ export const invokeArgs = (call: Call) =>
     args: call.args,
   });
 
-/** Signs `call` as the treasury account. Valid for about five minutes. */
+const signatureVal = (key: Key, message: Uint8Array, context: Uint8Array) =>
+  nativeToScVal(
+    { public_key: key.publicKey, signature: ml_dsa65.sign(message, key.secretKey, { context }) },
+    { type: { public_key: ["symbol", "bytes"], signature: ["symbol", "bytes"] } },
+  );
+
+/**
+ * The agent's one power: a signed transfer to Base. `sequence` must be the
+ * treasury's usage.transfers. The call needs no other authorization.
+ */
+export function signTransfer(
+  key: Key,
+  treasury: string,
+  t: { amount: bigint; recipient: Uint8Array; maxFee: bigint; reason: string; sequence: bigint; ledger: number },
+): Call {
+  const transfer = nativeToScVal(
+    {
+      amount: t.amount, domain: BASE_DOMAIN, recipient: t.recipient, max_fee: t.maxFee, reason: t.reason,
+      sequence: t.sequence, valid_until: t.ledger + VALID_LEDGERS,
+    },
+    {
+      type: {
+        amount: ["symbol", "i128"], domain: ["symbol", "u32"], recipient: ["symbol", "bytes"],
+        max_fee: ["symbol", "i128"], reason: ["symbol", "symbol"], sequence: ["symbol", "u64"],
+        valid_until: ["symbol", "u32"],
+      },
+    },
+  );
+  const message = xdr.ScVal.scvVec([new Address(treasury).toScVal(), transfer]).toXdr();
+  return { contract: treasury, fn: "bridge", args: [transfer, signatureVal(key, message, TRANSFER_CONTEXT)] };
+}
+
+/** Signs `call` as the treasury account. Only the owner key is accepted. */
 export function signCall(
   key: Key,
   treasury: string,
@@ -118,7 +149,7 @@ export function signCall(
   return authorizeInvocation({
     publicKey: treasury,
     networkPassphrase: network.passphrase,
-    validUntilLedgerSeq: network.ledger + 60,
+    validUntilLedgerSeq: network.ledger + VALID_LEDGERS,
     invocation: new xdr.SorobanAuthorizedInvocation({
       function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(invokeArgs(call)),
       subInvocations: [],
@@ -129,13 +160,7 @@ export function signCall(
       const message = new Uint8Array(payload.length + address.length);
       message.set(payload);
       message.set(address, payload.length);
-      const signature = ml_dsa65.sign(message, key.secretKey, { context: AUTH_CONTEXT });
-      return {
-        signatureScVal: nativeToScVal(
-          { public_key: key.publicKey, signature },
-          { type: { public_key: ["symbol", "bytes"], signature: ["symbol", "bytes"] } },
-        ),
-      };
+      return { signatureScVal: signatureVal(key, message, AUTH_CONTEXT) };
     },
   });
 }

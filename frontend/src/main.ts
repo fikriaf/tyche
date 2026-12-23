@@ -29,7 +29,7 @@ interface State {
     usdc: string;
     frozen: boolean;
     policy: Record<keyof Policy, string>;
-    usage: { sent_today: string; exposure: string };
+    usage: { sent_today: string; exposure: string; returned: string };
   };
   balance?: string;
   remote?: string | null;
@@ -75,10 +75,10 @@ async function api<T = any>(path: string, body?: unknown): Promise<T> {
 }
 
 const REASONS: Record<string, string> = {
-  UnknownSigner: "The contract does not know this key.",
-  NotPermitted: "The agent's key may only send to approved wallets.",
+  UnknownSigner: "This key may not sign for that.",
+  StaleTransfer: "This signature was already used or has expired.",
   Frozen: "Transfers are frozen.",
-  InvalidAmount: "The contract does not accept this amount.",
+  InvalidAmount: "This total is already saved, or it is more than what went out.",
   DestinationNotApproved: "The owner never approved this wallet.",
   FeeTooHigh: "The bridge fee is over the limit.",
   OverTransferLimit: "This is more than one transfer may move.",
@@ -172,10 +172,15 @@ function draw() {
   text("approve", state.approved ? "Remove the Base wallet" : "Approve the Base wallet");
   $("approve").className = state.approved ? "pill" : "pill main";
   text("freeze", status.frozen ? "Unfreeze transfers" : "Freeze transfers");
-  const form = $<HTMLFormElement>("limits");
-  if (!form.contains(document.activeElement) && !form.dataset.edited)
-    for (const name of ["per_transfer", "per_day", "max_exposure"] as const)
-      (form.elements.namedItem(name) as HTMLInputElement).value = plain(status.policy[name]);
+  fill("limits", status.policy);
+  fill("clear", { returned: status.usage.returned });
+}
+
+/** Shows the saved values, unless someone is editing them. */
+function fill(id: string, values: Record<string, string>) {
+  const form = $<HTMLFormElement>(id);
+  if (form.contains(document.activeElement) || form.dataset.edited) return;
+  for (const input of form.querySelectorAll("input")) input.value = plain(values[input.name]);
 }
 
 const empty = () => Object.assign(document.createElement("li"), {
@@ -290,7 +295,7 @@ onSubmit("limits", "Limits saved.", (f, t) => calls.setPolicy(t, {
   max_exposure: toUnits(f.get("max_exposure")),
   max_fee: BigInt(state.status!.policy.max_fee),
 }));
-onSubmit("clear", "Amount cleared.", (f, t) => calls.recordReturn(t, toUnits(f.get("amount"))));
+onSubmit("clear", "Total saved.", (f, t) => calls.recordReturn(t, toUnits(f.get("returned"))));
 onSubmit("withdraw", "Withdrawn.", (f, t, usdc) => calls.withdraw(t, usdc, String(f.get("to")).trim(), toUnits(f.get("amount"))));
 
 async function refresh() {

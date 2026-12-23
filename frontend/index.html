@@ -83,12 +83,13 @@
                 <button class="pill">Save limits</button>
               </form>
               <form id="clear">
-                <h3>Clear money that was spent or came back</h3>
-                <label>Amount <input name="amount" inputmode="decimal" required /></label>
-                <button class="pill">Clear amount</button>
+                <h3>Money that was spent or came back</h3>
+                <label>Total so far <input name="returned" inputmode="decimal" required /></label>
+                <button class="pill">Save total</button>
               </form>
               <form id="withdraw">
                 <h3>Withdraw on Stellar</h3>
+                <p class="wide">Freeze transfers first if you withdraw everything.</p>
                 <label>Amount <input name="amount" inputmode="decimal" required /></label>
                 <label class="wide">To address <input name="to" autocomplete="off" spellcheck="false" required /></label>
                 <button class="pill">Withdraw</button>

@@ -27,7 +27,7 @@ import {
   Waypoints,
 } from "lucide-react";
 import { describe, readCall } from "../../backend/src/treasury.ts";
-import { SignedOut, SignOut } from "./account.tsx";
+import { Join, SignedOut, SignOut } from "./account.tsx";
 import { useAlerts } from "./alerts.ts";
 import { Chat } from "./chat.tsx";
 import { Crash } from "./crash.tsx";
@@ -35,12 +35,12 @@ import { alarm, blockedBy, isRetrying } from "./news.ts";
 import { SettingsPage } from "./options.tsx";
 import { Overview } from "./overview.tsx";
 import { Funds, Rules, Setup } from "./pages.tsx";
-import { CopyButton, explorer, Face, Home, networkName, RenewAgent, Treasury, useAct, useSettled, useTreasury } from "./parts.tsx";
+import { About, CopyButton, explorer, Face, Home, networkName, RenewAgent, Treasury, useAct, useRole, useSettled, useTreasury } from "./parts.tsx";
 import { Unlock, useAutoLock } from "./password.tsx";
 import { PursePage } from "./purse.tsx";
 import { useSettings } from "./settings.ts";
 import { tycheTheme } from "./theme/tyche.js";
-import { api, hasApproved, holdsKey, isLive, isLocked, LOCK, SEED, setFrozen, spent, units, type State } from "./treasury.ts";
+import { api, hasApproved, holdsKey, isLive, isLocked, LOCK, SEED, setFrozen, spent, units, type Account, type State } from "./treasury.ts";
 import { Access, Profile } from "./you.tsx";
 
 const Flow = lazy(() => import("./flow.tsx")); // its drawing library is only for this page
@@ -76,14 +76,17 @@ const onRoute = (changed: () => void) => {
 function useServer() {
   const [state, setState] = useState<State>();
   const [failure, setFailure] = useState("");
-  const [door, setDoor] = useState<{ isNew: boolean; isExpired: boolean }>(); // only without a session
+  const [door, setDoor] = useState<{ isNew: boolean; isTeam: boolean; isExpired: boolean }>(); // only without a session
+  const [account, setAccount] = useState<Account>(); // only with one
   const asked = useRef(0), shown = useRef(0), wasIn = useRef(false);
   const [, redraw] = useState(0);
   const look = useCallback(async () => {
     const turn = ++asked.current;
     try {
-      const next = await api<State>("state");
-      if (turn < shown.current) return; // a newer answer is already on screen
+      // Both each time, because another tab may have signed in as someone else.
+      const [next, who] = await Promise.all([api<State>("state"), api<Account>("account")]);
+      if (!who.role || turn < shown.current) return; // signed out in between, or a newer answer is already on screen
+      setAccount(who);
       shown.current = turn;
       wasIn.current = true;
       setState(next);
@@ -91,12 +94,12 @@ function useServer() {
       setFailure("");
     } catch (error) {
       if ((error as { status?: number }).status !== 401) return setFailure((error as Error).message);
-      const account = await api<{ exists: boolean; name?: string }>("account").catch(() => null);
-      // With a name there is a session by now, and the next look finds it.
-      if (!account || account.name !== undefined || turn < shown.current) return;
+      const account = await api<Account>("account").catch((error) => void setFailure(error.message));
+      // With a role there is a session by now, and the next look finds it.
+      if (!account || account.role || turn < shown.current) return;
       shown.current = turn;
       setState(undefined);
-      setDoor({ isNew: !account.exists, isExpired: wasIn.current });
+      setDoor({ isNew: !account.exists, isTeam: account.team, isExpired: wasIn.current });
       setFailure("");
     }
   }, []);
@@ -116,18 +119,19 @@ function useServer() {
       clearTimeout(timer);
     };
   }, [look]);
-  return { state, door, failure, refresh };
+  return { state, account, door, failure, refresh };
 }
 
 function App() {
-  const { state, door, failure, refresh } = useServer();
+  const { state, account, door, failure, refresh } = useServer();
+  const [token, setToken] = useState(() => /^#join=(.+)$/.exec(location.hash)?.[1]); // from a link that an admin made
   const here = useSyncExternalStore(onRoute, readRoute);
   const [name, tab = ""] = here.split("/") as [Name, string?];
-  const live = state && isLive(state);
+  const live = !token && state && account && isLive(state);
   const gone = useSettled(live ? spent(state) : 0n);
   useAlerts(state, gone);
   useAutoLock(refresh);
-  const title = live ? PAGES[name].title : door ? (door.isNew ? "Create your account" : "Sign in") : "Dashboard";
+  const title = token ? "Choose your password" : live ? PAGES[name].title : door ? (door.isNew ? "Create your account" : "Sign in") : "Dashboard";
   useEffect(() => void (document.title = `${title} | Tyche Treasury`), [title]);
   const [isMenuOpen, setMenuOpen] = useState(false); // on a phone
   const first = useRef(true);
@@ -145,14 +149,19 @@ function App() {
       description={state ? "Trying again every 2 seconds. The numbers below may be old." : "Trying again every 2 seconds."}
     />
   );
+  const isViewer = account?.role === "viewer";
   if (!live)
     return (
-      <AppShell height="auto" banner={banner} contentPadding={0} topNav={<TopNav heading={<Home />} endContent={state && <SignOut />} />}>
-        <div className="page">{state ? <Setup state={state} refresh={refresh} /> : door ? <SignedOut key={String(door.isNew)} {...door} refresh={refresh} /> : !failure && <Loading />}</div>
+      <AppShell height="auto" banner={banner} contentPadding={0} topNav={<TopNav heading={<Home />} endContent={state && !token && <SignOut />} />}>
+        <div className="page">{token ? <Join token={token} onDone={async () => {
+          history.replaceState(null, "", "/dashboard");
+          await refresh();
+          setToken(undefined);
+        }} /> : state && isViewer ? <About>There is no treasury here yet. An admin can create it.</About> : state ? <Setup state={state} refresh={refresh} /> : door ? <SignedOut key={String(door.isNew)} {...door} refresh={refresh} /> : !failure && <Loading />}</div>
       </AppShell>
     );
   return (
-    <Treasury value={{ state, mine: holdsKey(state), canAct: !isLocked(state), locked: isLocked(state), gone, refresh }}>
+    <Treasury value={{ state, account, mine: holdsKey(state), canAct: !isViewer && !isLocked(state), locked: isLocked(state), gone, refresh }}>
       <AppShell height="auto" contentPadding={0} mobileNav={{ isOpen: isMenuOpen, onOpenChange: setMenuOpen }} sideNav={<Menu here={name} onLeave={() => setMenuOpen(false)} />}>
         <div className="page">
           <Header title={title} offline={banner} />
@@ -174,9 +183,9 @@ function App() {
 }
 
 function Menu({ here, onLeave }: { here: Name; onLeave: () => void }) {
-  const { state, mine, locked } = useTreasury();
+  const { state } = useTreasury();
   const { name } = useSettings();
-  const role = mine ? "Owner" : locked ? "Owner, locked" : "Viewer";
+  const role = useRole();
   return (
     <SideNav
       header={<Home />}
@@ -225,7 +234,7 @@ function Menu({ here, onLeave }: { here: Name; onLeave: () => void }) {
 }
 
 function Header({ title, offline }: { title: string; offline: ReactNode }) {
-  const { state, canAct, mine, locked, refresh } = useTreasury();
+  const { state, account, canAct, mine, locked, refresh } = useTreasury();
   const { busy, act, trouble } = useAct(refresh);
   const { frozen } = state.status;
   const stolen = alarm(state), isRenewed = stolen?.startsWith("The agent has a new key");
@@ -272,7 +281,8 @@ function Header({ title, offline }: { title: string; offline: ReactNode }) {
         />
       )}
       {trouble}
-      {locked ? <Unlock refresh={refresh} /> : !mine && (
+      {account.role === "viewer" ? <Banner status="info" title="You can look, but not change anything" description="Ask an admin of this team when something should change." />
+        : locked ? <Unlock refresh={refresh} /> : !mine && (
         <Banner
           status={state.request && !state.request.answer ? "warning" : "info"}
           title={!state.request ? "Your signer app approves what you choose here"
@@ -295,6 +305,8 @@ const Loading = () => (
   </div>
 );
 
+// A link from an admin, opened in a tab that shows the dashboard already.
+addEventListener("hashchange", () => location.hash.startsWith("#join=") && location.reload());
 // Another tab changed or removed the key. This one would go on signing with the old one.
 addEventListener("storage", ({ key }) => (key === SEED || key === LOCK || key === null) && location.reload());
 

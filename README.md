@@ -35,9 +35,10 @@ Everything works on a local network that runs Circle's own contracts. On testnet
 | The agent pays web services over x402, from a purse with its own limits | Working on the local network only, against [our own test shop](backend/src/shop.ts), which runs the x402 project's facilitator package. **Not tested: testnet, any hosted facilitator, any service that is not ours.** The payment header is about 12 KB, so servers that stop at 8 KB will refuse it | [Run the whole product](#test) |
 | Dashboard with owner controls | Working on the local network, with the key in the browser or in the signer app | [How to run](#how-to-run) |
 | Signing in with a password or the owner key | Working on the local network. It opens the dashboard and moves no money | `npm run check` |
+| A team on one server: invitations, admins and viewers, a link for a forgotten password. Supabase Auth keeps the people | Working against the real Supabase Auth in Docker. Not tried with a complete Supabase. The links are handed over by hand, because the server sends no email | `npm run check:team` |
 | Money flow map, balance chart, other currencies, password for a key in the browser | Working on the local network. The code that reads the history was also run against testnet | `npm run check` |
 | Chat helper | Partial: it answers five kinds of questions from the numbers on screen, with fixed rules and no AI, and says so. It cannot sign or send | `npm run check` |
-| Email alerts, several users per treasury | Not built | |
+| Email alerts, invitations by email, a second factor | Not built | |
 | Bridge on the local network | Working. Circle's own contracts burn the USDC on a local Stellar network and mint it on private copies of Base Sepolia and Ethereum Sepolia. One part is ours: Circle's attesters sign with keys only Circle has, so [our own keys](backend/src/local.ts) sign there. The USDC is test money | [Run the whole product](#test) |
 | Bridge through Circle on testnet | Working. On December 23, the agent sent 20 USDC by itself and 19.947633 arrived on Base Sepolia. Circle kept the rest as its fee. That treasury has older code: the newest one has not used the bridge yet | [Transactions](#on-stellar) |
 | AI model picks the amount | Working: on 2026-12-23 `deepseek/deepseek-v4.1-flash-1214` made 6 of 6 decisions through OpenRouter, in 3 to 14 seconds each. When the model fails, a fixed rule decides. The contract's limits hold either way | Needs an `OPENROUTER_API_KEY` |
@@ -152,7 +153,7 @@ To see the contracts refuse a stolen agent key, run the [test of the whole produ
 
 ### Signing in
 
-A server has one account, for its one treasury. Signing in shows the dashboard and lets you ask for changes. **It moves no money:** that still takes the owner key's ML-DSA signature, which the contract checks.
+A server has one treasury, and one account or [a team](#a-team). Signing in shows the dashboard and lets you ask for changes. **It moves no money:** that still takes the owner key's ML-DSA signature, which the contract checks.
 
 - **A password** opens the dashboard. **The owner key** opens a session for the signer app and for scripts, with a signature that is good for nothing else.
 - **A session** ends a day after its last use, after a week, or when the server restarts.
@@ -170,6 +171,18 @@ On testnet the file is `.local/testnet-account.json`. With Docker:
 ```bash
 docker compose exec app rm .local/local-account.json && docker compose restart app && docker compose logs app
 ```
+
+### A team
+
+With [Supabase Auth](https://github.com/supabase/auth), several people share one server, each with a password of their own. Set `SUPABASE_AUTH_URL` and `SUPABASE_SERVICE_KEY` ([Settings](#settings)) and start the server. The code in its log then makes the first admin, who signs up with an email address.
+
+- **Admins** can ask the owner for changes, make the agent pay from the purse, and invite, change or remove people under **Access**.
+- **Viewers** only look.
+- **Nobody moves money by signing in.** That still takes the owner key.
+- **Invitations and new passwords** are links that an admin copies and hands over. A link works once, and for a day unless Supabase is set otherwise.
+- **Without Supabase** nothing changes: the server has one account, in a file.
+
+Use a Supabase of its own for each server: everyone in it shows up in the team. [Deployment](document/deployment.md#a-team) says how to connect one, and [SECURITY.md](SECURITY.md#signing-in) what it protects.
 
 ### The signer app
 
@@ -208,6 +221,8 @@ All optional. To change one, copy `.env.example` to `.env.local`, which git igno
 | `AI_TIMEOUT_MS`, `AI_MAX_RETRIES` | How long the model may take for one amount or one text, and how often a failed request is repeated | `60000`, `1` |
 | `AI_MAX_CALLS`, `AI_MAX_TOKENS` | The most answers for one amount, and the longest answer in tokens | `8`, `4000` |
 | `DOMAIN` | The server's name on the internet, such as `treasury.example.com`, when a proxy in front speaks https. See [Deployment](document/deployment.md#on-a-server) | empty |
+| `SUPABASE_AUTH_URL` | Where Supabase Auth is, for [a team](#a-team), such as `http://supabase-auth:9999` or `https://example.supabase.co/auth/v1`. Only this server needs to reach it | empty: one account |
+| `SUPABASE_SERVICE_KEY` | Secret. Supabase's service key, which can change every person in it | empty |
 | `HOST`, `PORT` | Where the app listens. Keep `127.0.0.1`, or put https in front: over plain http others on the network can read your password | `127.0.0.1`, `4000` |
 
 ## Test
@@ -336,7 +351,7 @@ Each fix rated Medium or High has a test that failed before it.
 - **The server's memory of withdrawals is a file in `.local/`.** If it is lost, look up the address before you repeat a withdrawal.
 - **Circle may fail to deliver a transfer.** The dashboard says so. The money is not lost: anyone can finish it by passing Circle's message and attestation to `receiveMessage` on Circle's contract on that chain. There is no button for that.
 - **The dashboard sends owner actions through the app's server,** which also pays the fees. A server that is down cannot pass on a freeze. One that is taken over can also change the page and steal an owner key that is in the browser. The signature works from any Stellar account, but the app offers no second route yet.
-- **A server has one account, for one person or a team that shares its password.** There are no roles, no second factor and no email to reset it. [SECURITY.md](SECURITY.md#signing-in) says what signing in protects and what it does not.
+- **Signing in has no second factor, and the server sends no email.** Without Supabase there is one account per server. With it, an admin hands over the links for new passwords. [SECURITY.md](SECURITY.md#signing-in) says what signing in protects and what it does not.
 - **There are two passwords.** One signs you in. The other, optional one can encrypt an owner key in the browser. It does not help against a page that was tampered with, because that page sees the password too.
 - **Test tools have known flaws.** The simulator that runs the contract tests pulls in [curve25519-dalek](https://rustsec.org/advisories/RUSTSEC-2026-0620.html) and [crypto-bigint](https://rustsec.org/advisories/RUSTSEC-2026-0387.html) versions with open advisories. The deployed contract does not contain them.
 - **npm packages wait two weeks.** `.npmrc` refuses releases younger than 14 days and never runs install scripts. The Stellar SDK pins an axios with a [known crash bug](https://github.com/advisories/GHSA-6746-99mh-37fc), so `package.json` overrides it with a fixed one.

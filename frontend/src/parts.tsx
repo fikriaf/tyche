@@ -18,12 +18,13 @@ import { chainOf } from "../../backend/src/chains.ts";
 import { useCurrency } from "./money.ts";
 import { draw } from "./photo.ts";
 import { useSettings } from "./settings.ts";
-import { ASKED, holdsKey, isAddress, renewAgent, type Live, type Wallet } from "./treasury.ts";
+import { ASKED, holdsKey, isAddress, renewAgent, type Account, type Live, type Wallet } from "./treasury.ts";
 
 /** What every page of a running treasury can read. */
 export const Treasury = createContext<{
   state: Live;
   mine: boolean;
+  account: Account;
   /** The owner's buttons work: the key signs here, or the signer app is asked to. */
   canAct: boolean;
   /** The owner key is here, but it needs its password first. */
@@ -33,10 +34,15 @@ export const Treasury = createContext<{
   refresh: () => Promise<void>;
 }>(null!);
 export const useTreasury = () => use(Treasury);
+/** What someone is here. Whoever signs in without the owner's key can ask for changes, or only look. */
+export function useRole() {
+  const { mine, locked, account } = useTreasury();
+  return mine ? "Owner" : locked ? "Owner, locked" : account.role === "viewer" ? "Viewer" : "Admin";
+}
 
 /** The profile photo, or the first letters of the name. */
 export function Face({ size }: { size: AvatarSize }) {
-  const { mine, locked } = useTreasury();
+  const role = useRole();
   const { name, photo } = useSettings();
   const canvas = useRef<HTMLCanvasElement>(null);
   const [broken, setBroken] = useState("");
@@ -45,7 +51,7 @@ export function Face({ size }: { size: AvatarSize }) {
   }, [photo]);
   return photo && broken !== photo
     ? <canvas ref={canvas} className="face" style={{ width: size, height: size }} aria-hidden="true" />
-    : <Avatar name={name || (mine || locked ? "Owner" : "Viewer")} alt="" size={size} tooltip={false} />;
+    : <Avatar name={name || role.split(",")[0]} alt="" size={size} tooltip={false} />;
 }
 
 /** The same amount in the person's own currency. */
@@ -167,14 +173,14 @@ export function CopyButton({ value, isIcon, what = "address" }: { value: string;
   async function copy() {
     try {
       await navigator.clipboard.writeText(value); // missing on a plain http address
-      toast({ body: "Address copied." });
+      toast({ body: `${what[0].toUpperCase()}${what.slice(1)} copied.` });
     } catch {
-      toast({ type: "error", body: "The browser did not allow copying. Show the address in Settings and select it there." });
+      toast({ type: "error", body: `The browser did not allow copying. ${what === "link" ? "Select the link and copy it" : "Show the address in Settings and select it there"}.` });
     }
   }
   return isIcon
     ? <IconButton label={`Copy ${what}`} tooltip={`Copy ${what}`} icon={<Icon icon={Copy} />} variant="ghost" size="sm" onClick={copy} />
-    : <Button label="Copy address" variant="primary" onClick={copy} />;
+    : <Button label={`Copy ${what}`} variant="primary" onClick={copy} />;
 }
 
 function QrCode({ value, label }: { value: string; label: string }) {

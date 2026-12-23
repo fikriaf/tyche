@@ -29,7 +29,7 @@ Everything has a default, so the demo needs no `.env.local`. To change something
 cp -n .env.example .env.local
 ```
 
-The [root README](../README.md#settings) lists the variables. `OPENROUTER_API_KEY` is the only secret among them. Add new variables to `.env.example` without real values. Secrets go only in `.env.local`, and never in variables the frontend bundles.
+The [root README](../README.md#settings) lists the variables. `OPENROUTER_API_KEY` and `SUPABASE_SERVICE_KEY` are the only secrets among them. Add new variables to `.env.example` without real values. Secrets go only in `.env.local`, and never in variables the frontend bundles.
 
 The server keeps its own keys in `.local/`, which git ignores. The account to sign in with is in `.local/<network>-account.json`, and [deleting that file resets it](../README.md#signing-in). Deleting `.local/testnet.json` loses the agent's key and the account that pays the fees for that treasury.
 

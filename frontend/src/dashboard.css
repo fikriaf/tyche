@@ -76,6 +76,11 @@ html { background: #141213; color-scheme: dark; scrollbar-gutter: stable; word-s
 .member { flex-wrap: nowrap; gap: 1rem; }
 .member > * { flex: 1 1 0; }
 .member > :first-child { flex: 0 0 2.5rem; }
+.teammate { flex-wrap: wrap; }
+.teammate > :nth-child(2):not(.end) { flex: 1 1 14rem; margin-inline-end: 0; }
+.invite { align-items: end; }
+.invite > :nth-child(2):not(.end) { flex: 0 1 8rem; margin-inline-end: 0; }
+.invite > button { flex: 0 0 auto; }
 .bubble { display: grid; place-items: center; width: 2.5rem; height: 2.5rem; border-radius: 50%; background: var(--color-background-muted); }
 .face { display: block; border-radius: 50%; }
 .convert:first-child { margin-inline-start: -0.25rem; }

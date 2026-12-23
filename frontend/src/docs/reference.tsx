@@ -30,16 +30,25 @@ export const reference: Record<string, Page> = {
           </P>
           <SignIn />
           <Fields title="Send" rows={[
-            ["name", "string", "The name you signed up with. Capitals don't matter."],
+            ["name", "string", "The name you signed up with, in a team your email address. Capitals don't matter."],
             ["password", "string", "The password."],
           ]} />
           <Facts head={["Route", "Session", "What it does"]} rows={[
-            [<C>GET /api/account</C>, "No", <>Tells whether the server has an account, as <C>exists</C>. With a session also its <C>name</C>.</>],
-            [<C>POST /api/account/sign-up</C>, "No", <>Creates the one account. Takes <C>code</C> from the server's log, <C>name</C> and <C>password</C>.</>],
+            [<C>GET /api/account</C>, "No", <>Tells whether someone signed up, as <C>exists</C>, and whether there is a <C>team</C>. With a session also your <C>name</C> and <C>role</C>.</>],
+            [<C>POST /api/account/sign-up</C>, "No", <>Creates the one account, or the first admin of a team. Takes <C>code</C> from the server's log, <C>name</C> and <C>password</C>.</>],
+            [<C>POST /api/account/join</C>, "No", <>Sets a password with a link from an admin. Takes <C>token</C> and <C>password</C>.</>],
             [<C>GET /api/account/challenge</C>, "No", <>A <C>challenge</C> for signing in with the owner key. Good for one minute and one use.</>],
             [<C>POST /api/account/key</C>, "No", <>Signs in with that key. Takes <C>challenge</C>, <C>key</C> (the public key) and <C>signature</C>, both in hex.</>],
             [<C>POST /api/account/password</C>, "Yes", <>Changes the password. Takes <C>password</C> and <C>next</C>, and ends every other session.</>],
             [<C>POST /api/account/sign-out</C>, "Yes", "Ends this session."],
+          ]} />
+          <P>With a <A href="#run/team">team</A>, admins also have these. A viewer's session only opens the routes with GET.</P>
+          <Facts head={["Route", "What it does"]} rows={[
+            [<C>GET /api/team</C>, <>Lists the <C>people</C>.</>],
+            [<C>POST /api/team/invite</C>, <>Takes <C>email</C> and <C>role</C>, <C>admin</C> or <C>viewer</C>. Answers with the <C>token</C> for a link.</>],
+            [<C>POST /api/team/link</C>, <>Takes an <C>id</C> and answers with a new <C>token</C>, for a lost invitation or password.</>],
+            [<C>POST /api/team/role</C>, <>Takes <C>id</C> and <C>role</C>.</>],
+            [<C>POST /api/team/remove</C>, <>Takes an <C>id</C>.</>],
           ]} />
           <P>
             To sign in with the owner key, sign the server's address as in the <C>Host</C> header, a line break and the
@@ -404,7 +413,7 @@ pub struct Signature {
         <Facts head={["Status", "What it means"]} rows={[
           ["400", "The request is not right: bad JSON, bad XDR, or a call the server doesn't pass on."],
           ["401", "There is no session, or it has ended. Sign in."],
-          ["403", "The password, the setup code or the key is wrong, or the request came from another site."],
+          ["403", "The password, the setup code, the link or the key is wrong, only an admin may do this, or the request came from another site."],
           ["404", "There is no such route."],
           ["409", "There is no treasury or account yet, there is one already, or this withdrawal was sent before."],
           ["413, 415", "The body is over 64,000 characters, or not sent as application/json."],
@@ -412,6 +421,7 @@ pub struct Signature {
           ["422", "The network or the contract refused the call. Nothing changed."],
           ["429", "Too many wrong passwords. The text says how long to wait."],
           ["500", "Something broke on the server or the network. Its log says what. An owner call may still go through."],
+          ["502, 503", "Supabase Auth, which keeps the team, refused something or did not answer."],
         ]} />
       ) },
       { id: "contract", title: "What the contract says", body: (

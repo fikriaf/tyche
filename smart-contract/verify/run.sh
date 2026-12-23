@@ -26,6 +26,8 @@ echo "== Lean: any sequence of calls"
 if grep sorryAx target/axioms.log; then exit 1; fi
 
 echo "== Kani: every input, on the contract's own source"
+# Another version fails every proof within seconds, which looks like a broken contract.
+cargo kani --version | grep -F 0.69.0 || { echo "This needs Kani 0.69.0. See README.md"; exit 1; }
 cargo kani -p model -p source -j "${JOBS:-3}" --output-format terse >target/kani.log 2>&1 ||
   { cat target/kani.log; exit 1; }
 cat target/kani.log

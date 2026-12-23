@@ -311,7 +311,7 @@ function Spending() {
     let [sum, problem] = read(amount);
     if (sum > exposure) problem = `Only ${exact(exposure)} is counted as outside.`;
     setWrong(problem);
-    if (!problem && (await act(() => recordSpent(state, sum), `Recorded ${exact(sum)}.`)) && holdsKey(state)) setAmount("");
+    if (!problem && (await act(() => recordSpent(state, sum), `Recorded ${exact(sum)}. Refills have room for ${room(exposure - sum)}.`)) && holdsKey(state)) setAmount("");
   }
   return (
     <>
@@ -363,7 +363,6 @@ function Spending() {
       </Card>
       <Sums title="After this" rows={[
         ["Counted as outside now", exact(exposure)],
-        ["Total to sign", exact(back > exposure ? returned : totalWith(state, back))],
         ["You record", back ? `−${exact(back)}` : exact(0n)],
         ["Still outside", back > exposure ? "More than is outside" : exact(exposure - back)],
         ["Room for refills now", room(exposure)],

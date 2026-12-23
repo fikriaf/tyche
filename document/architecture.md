@@ -188,7 +188,7 @@ flowchart TD
     seq -->|no| e102["102 StaleTransfer"]
     seq -->|yes| frozen{"Not frozen?"}
     frozen -->|no| e103["103 Frozen"]
-    frozen -->|yes| amount{"Above zero and<br/>a multiple of 10?"}
+    frozen -->|yes| amount{"Above zero, and the amount<br/>and the fee multiples of 10?"}
     amount -->|no| e104["104 InvalidAmount"]
     amount -->|yes| fee{"Fee within max_fee and<br/>a tenth of the amount?"}
     fee -->|no| e106["106 FeeTooHigh"]

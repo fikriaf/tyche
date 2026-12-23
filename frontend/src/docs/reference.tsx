@@ -422,7 +422,7 @@ pub struct Signature {
             [<C>InvalidSignature</C>, "The signature doesn't match.", "Check the signed bytes and the context."],
             [<C>StaleTransfer</C>, "The agent's signature was used before, has expired or is good for too long.", "Read the state and sign again."],
             [<C>Frozen</C>, "Refills are frozen, by the owner or by the agent.", "Unfreeze, if you are the owner."],
-            [<C>InvalidAmount</C>, <>The amount is zero or below, or the recorded total is not higher than before, or it is more than went out. For <C>withdraw_all</C>: the treasury is empty.</>, <>Compare it with <C>status.usage</C>.</>],
+            [<C>InvalidAmount</C>, <>The amount is zero or below, a transfer or its fee is not a multiple of 10, or the recorded total is not higher than before, or it is more than went out. For <C>withdraw_all</C>: the treasury is empty.</>, <>Compare it with <C>status.usage</C>.</>],
             [<C>DestinationNotApproved</C>, "The owner never approved this wallet.", "Approve it first."],
             [<C>FeeTooHigh</C>, "The bridge asks for more than the owner allows, or for over a tenth of the amount.", <>Wait, or raise <C>max_fee</C>.</>],
             [<C>OverTransferLimit</C>, "More than one refill may move.", "Send less."],

@@ -115,7 +115,7 @@ export const guide: Record<string, Page> = {
       { id: "record", title: "Why you record spending", body: (
         <P>
           Stellar can't see what happens on other chains. When you spend there, the contract still counts that money as outside.
-          The dashboard notices and asks if it was you. Press Review it, check the amount and record it, and there is room
+          The dashboard notices and asks if it was you. Press Review spending, check the amount and record it, and there is room
           for new refills. Recording moves no money. If it wasn't you, press Freeze transfers instead.
         </P>
       ) },

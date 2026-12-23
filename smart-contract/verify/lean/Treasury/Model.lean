@@ -92,7 +92,7 @@ def bridge (s : State) (l : Ledger) (key : Nat) (signed : Bool) (t : Transfer)
   else if t.sequence ≠ u.transfers ∨ l.sequence > t.validUntil ∨ t.validUntil - l.sequence > 720 then
     (s, .err .staleTransfer)
   else if s.frozen then (s, .err .frozen)
-  else if t.amount ≤ 0 ∨ t.amount % 10 ≠ 0 then (s, .err .invalidAmount)
+  else if t.amount ≤ 0 ∨ t.amount % 10 ≠ 0 ∨ t.maxFee % 10 ≠ 0 then (s, .err .invalidAmount)
   else if t.maxFee < 0 ∨ t.maxFee > s.policy.maxFee ∨ t.maxFee > t.amount / 10 then (s, .err .feeTooHigh)
   else if ¬ s.approved t.dest then (s, .err .destinationNotApproved)
   else if t.amount > s.policy.perTransfer then (s, .err .overTransferLimit)

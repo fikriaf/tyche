@@ -78,7 +78,7 @@ structure BridgeOk (s : State) (l : Ledger) (key : Nat) (signed : Bool) (t : Tra
   notTooLong : t.validUntil ≤ l.sequence + 720
   notFrozen : s.frozen = false
   positive : 0 < t.amount
-  unit : t.amount % 10 = 0
+  unit : t.amount % 10 = 0 ∧ t.maxFee % 10 = 0
   feeNonneg : 0 ≤ t.maxFee
   feeLimit : t.maxFee ≤ s.policy.maxFee
   feeShare : t.maxFee ≤ t.amount / 10
@@ -269,7 +269,7 @@ theorem exec_cases (w : World) (l : Ledger) (op : Op) :
 structure WithinLimits (e : Event) : Prop where
   positive : 0 < e.transfer.amount
   transferLimit : e.transfer.amount ≤ e.before.policy.perTransfer
-  unit : e.transfer.amount % 10 = 0
+  unit : e.transfer.amount % 10 = 0 ∧ e.transfer.maxFee % 10 = 0
   feeNonneg : 0 ≤ e.transfer.maxFee
   feeLimit : e.transfer.maxFee ≤ e.before.policy.maxFee
   /-- Fees never exceed a tenth of what is bridged. -/

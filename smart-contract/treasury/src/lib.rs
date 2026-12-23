@@ -269,7 +269,7 @@ impl Treasury {
         if get::<bool>(&env, &DataKey::Frozen) {
             return Err(Error::Frozen);
         }
-        if amount <= 0 || amount % CCTP_UNIT != 0 {
+        if amount <= 0 || amount % CCTP_UNIT != 0 || max_fee % CCTP_UNIT != 0 {
             return Err(Error::InvalidAmount);
         }
         // At most a tenth, or a stolen agent key could burn the money as fees.
@@ -417,6 +417,7 @@ impl Treasury {
     /// Owner only.
     pub fn set_agent(env: Env, agent: BytesN<32>) -> Result<(), Error> {
         authorize(&env);
+        // No proof as in `set_owner`: a wrong key only stops the agent, and the owner can set another.
         if agent == get::<BytesN<32>>(&env, &DataKey::Owner) {
             return Err(Error::KeysMustDiffer);
         }

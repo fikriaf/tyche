@@ -19,7 +19,7 @@ import { usd } from "../../backend/src/treasury.ts";
 import { Accountant } from "./accountant.tsx";
 import { BalanceChart } from "./chart.tsx";
 import { ConvertButton } from "./convert.tsx";
-import { agentNews, aiNews, alarm, blockedBy, friendly, OUTSIDE, walletNews } from "./news.ts";
+import { agentNews, aiNews, alarm, blockedBy, friendly, OUTSIDE, trail, walletNews } from "./news.ts";
 import { About, AddUsdc, Local, WalletAddress, useAct, useTreasury } from "./parts.tsx";
 import { useSettings } from "./settings.ts";
 import {
@@ -180,24 +180,11 @@ const Balance = ({ value }: { value: string | null }) => (
   </Text>
 );
 
-function transferTrail(status: string) {
-  if (status === "arrived") return "Stellar burned → Circle attested → Arrived";
-  if (status === "undelivered") return "Stellar burned → Circle did not deliver";
-  if (status === "failed") return "Stellar expired or rejected";
-  if (status === "burned") return "Stellar burned → Waiting for arrival";
-  return "Submitting to Stellar";
-}
-
 function Agent() {
   const { state, gone, refresh } = useTreasury();
   const { busy, act, trouble } = useAct(refresh);
   const { says, next, blocked } = agentNews(state);
-  const { ai, wallets } = state;
-  const latest = state.transfers[0];
-  const returned = units(state.status.usage.returned);
-  const exposure = units(state.status.usage.exposure);
-  const maxExposure = units(state.status.policy.max_exposure);
-  const freeCapacity = exposure < maxExposure ? maxExposure - exposure : 0n;
+  const { ai, wallets, transfers: [last] } = state;
   return (
     <Card padding={5}>
       <VStack gap={4} hAlign="start">
@@ -205,20 +192,8 @@ function Agent() {
         <Text as="p" display="block" type="large" weight="medium" role="status">{says}</Text>
         <MetadataList label={{ position: "start", width: "7rem" }}>
           <MetadataListItem label="Last refill">
-            {latest ? (
-              <VStack gap={1}>
-                <Text>{usd(units(latest.amount))}, <When at={latest.at} /></Text>
-                <Status of={latest} />
-                <Text type="supporting" color="secondary">{transferTrail(latest.status)}</Text>
-                {latest.hash && <Tx hash={latest.hash} />}
-              </VStack>
-            ) : <Text>None yet</Text>}
+            {last ? <Trail of={last} /> : <Text>None yet</Text>}
           </MetadataListItem>
-          {returned > 0n && latest && latest.status !== "failed" && !blocked && !state.status.frozen && hasApproved(state) && (
-            <MetadataListItem label="Resumed">
-              <Text>After {exact(returned)} recorded · {exact(freeCapacity)} of {exact(maxExposure)} capacity free</Text>
-            </MetadataListItem>
-          )}
           <MetadataListItem label="Next refill">
             <Text>{next}</Text>
           </MetadataListItem>
@@ -303,6 +278,23 @@ function Meter({ label, used, limit, note, isGold }: { label: string; used: bigi
     </VStack>
   );
 }
+
+const TRAIL: Record<ReturnType<typeof trail>[number]["is"], StatusDotVariant> = { done: "success", now: "warning", bad: "error", next: "neutral" };
+/** The last refill step by step, also when it failed. */
+const Trail = ({ of: t }: { of: Transfer }) => (
+  <VStack gap={2}>
+    <Text>{usd(units(t.amount))}, <When at={t.at} /></Text>
+    <ol className="trail">
+      {trail(t).map(({ words, is }) => (
+        <li key={words} aria-current={is === "now" ? "step" : undefined}>
+          <span aria-hidden="true"><StatusDot variant={TRAIL[is]} label="" isPulsing={is === "now"} /></span>
+          <Text type="supporting" color={is === "next" ? "secondary" : "primary"}>{words}</Text>
+        </li>
+      ))}
+    </ol>
+    <Text type="supporting" color="secondary">{why(t)} Transaction <Tx hash={t.hash} isSmall /></Text>
+  </VStack>
+);
 
 // ---------- transfers ----------
 

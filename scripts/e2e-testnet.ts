@@ -12,7 +12,7 @@ import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { Keypair, scValToNative } from "@stellar/stellar-sdk";
 import {
-  ERRORS, USDC, calls, evmToBytes32, exact, fromHex, invokeArgs, keyFromSeed, keyHash, signCall, signTransfer, toHex,
+  ERRORS, USDC, calls, evmToBytes32, exact, fromHex, invokeArgs, keyFromSeed, keyHash, signCall, signFreeze, signTransfer, toHex,
   type Call, type Key,
 } from "../backend/src/treasury.ts";
 
@@ -148,6 +148,12 @@ assert.equal(await chain.refusal(payer, await transfer(oldSeed), []), "UnknownSi
 pass("the agent's old key is refused");
 assert.equal(toHex(keyHash(keyFromSeed(fromHex(saved().agentSeed)).publicKey)), agent);
 pass("the server uses the new key");
+const stop = signFreeze(keyFromSeed(fromHex(saved().agentSeed)), treasury, (await chain.server.getLatestLedger()).sequence);
+const { hash: stopped } = await chain.submit(payer, stop);
+s = await api("state");
+assert.ok(s.status.frozen);
+pass("the agent's key freezes", `ledger ${(await chain.server.getTransaction(stopped) as any).ledger}  ${stopped}`);
+await must("owner unfreezes again", (t) => calls.setFrozen(t, false), (s) => !s.status.frozen);
 
 // ---------- the money ----------
 
@@ -179,7 +185,7 @@ if (!(quote instanceof Error) && (s.transfers.length || BigInt(s.balance) >= AMO
   assert.ok(reason, "the treasury let more out than it has");
   console.log(`NOT RUN: the bridge. The treasury has ${exact(s.balance)} USDC and the test needs ${exact(AMOUNT)}.`);
   console.log(`    The same transfer with the agent's real key, simulated, stops at: ${reason}`);
-  console.log(`    Send Circle's testnet USDC to ${treasury}, then run this again without --new`);
+  console.log(`    Run scripts/testnet-usdc.sh ${treasury}, then this again without --new`);
   process.exitCode = 2;
 }
 

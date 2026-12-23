@@ -9,7 +9,7 @@ Built for [Stellar Hacks: Full Orbit](https://dorahacks.io/hackathon/stellar-hac
 The treasury is a smart account: a contract that holds USDC and checks every signature itself, using the ML-DSA check added in Protocol 30. It knows two keys.
 
 - **Owner key:** controls everything: limits, approved wallets, freezing, withdrawals and key changes. It belongs in the [signer app](#the-signer-app), not in a web page.
-- **Agent key:** can only ask for a bridge transfer to a wallet the owner approved, within a limit per transfer, per day and in total outside Stellar. It cannot sign for the account, so whoever steals it cannot take the USDC directly, raise the limits or block the owner.
+- **Agent key:** can only ask for a bridge transfer to a wallet the owner approved, within a limit per transfer, per day and in total outside Stellar. It cannot sign for the account, so whoever steals it cannot take the USDC directly, raise the limits or block the owner. It can also freeze the treasury, but not unfreeze it.
 
 When the Base wallet runs low, the agent sends USDC through Circle's CCTP bridge. The dashboard shows how much money is behind quantum-safe keys and how much is outside, and has buttons that attack the live contract with the agent's real key.
 
@@ -27,6 +27,7 @@ Everything works on a local network that runs Circle's own contracts. On Stellar
 | Signer app for the owner key | Working on macOS. The Windows build has not been tried | [The signer app](#the-signer-app) |
 | Owner withdrawals, also when a try seems to fail | Working on a local Stellar network | `npm run check` |
 | Agent tops up the wallet, stops at every limit | Working on the local network | [Run the whole product](#test) |
+| Automatic freeze: when a transfer lands that the agent did not make, the agent freezes the treasury | Working on the local network: about 2 to 6 seconds after a theft with the agent's real key. The freeze itself also ran on testnet | `npm run check` |
 | Dashboard with owner controls and attack buttons | Working on the local network | [How to run](#how-to-run) |
 | Bridge on the local network | Working. Circle's own contracts burn the USDC on a local Stellar network and mint it on a private copy of Base Sepolia. One part is ours: Circle's attesters sign with keys only Circle has, so [our own keys](backend/src/local.ts) sign there. The USDC is test money | [Run the whole product](#test) |
 | Bridge through Circle on testnet | Partial: the contract passes a test against a copy of Circle's real testnet code and state. The live route is written, but it has not sent anything yet, for lack of test USDC | [Test against Circle's code](#test) |
@@ -36,20 +37,21 @@ Everything works on a local network that runs Circle's own contracts. On Stellar
 
 ## On Stellar
 
-On testnet since 2026-12-23. The owner's actions are signed with ML-DSA-65, and the contract checks them.
+On testnet since 2026-12-23. Every action is signed with ML-DSA-65, and the contract checks it.
 
 | What | Contract ID or transaction hash |
 |---|---|
-| Treasury | [`CBZVZY235H3HTCST5P4733DHDVQN3DH4H4WJUKM63SE4JZITTV4XICWT`](https://stellar.expert/explorer/testnet/contract/CBZVZY235H3HTCST5P4733DHDVQN3DH4H4WJUKM63SE4JZITTV4XICWT) |
-| Code uploaded | [`f0b9bb12df0ecfe94ff26020dbd1befe478ceaae13612ebde4a2ba5f488a16e3`](https://stellar.expert/explorer/testnet/tx/f0b9bb12df0ecfe94ff26020dbd1befe478ceaae13612ebde4a2ba5f488a16e3) |
-| Treasury created | [`696299e276af154a047f6f4ccc77a23dcba4352c5080d9020779cd4e459c7d9c`](https://stellar.expert/explorer/testnet/tx/696299e276af154a047f6f4ccc77a23dcba4352c5080d9020779cd4e459c7d9c) |
-| Owner approves the Base wallet | [`d497ca62e5632f737d27997c07207852459da85259515e1fabb196f4c4055386`](https://stellar.expert/explorer/testnet/tx/d497ca62e5632f737d27997c07207852459da85259515e1fabb196f4c4055386) |
-| Owner sets the limits | [`c1304f0cc07d4cd3ba4ebb9141d4822790b098b710387ed89bb28fa4306156dc`](https://stellar.expert/explorer/testnet/tx/c1304f0cc07d4cd3ba4ebb9141d4822790b098b710387ed89bb28fa4306156dc) |
-| Owner freezes the treasury | [`f7b64efe6b01e0fe19332f5d9f2bc362fc459b99dcd60c65d4c16395560cae8d`](https://stellar.expert/explorer/testnet/tx/f7b64efe6b01e0fe19332f5d9f2bc362fc459b99dcd60c65d4c16395560cae8d) |
-| Owner changes the agent's key | [`4c34a23b3bc3d711f48d59c24c463451426bd988299d3b3adaf358b94ea4811e`](https://stellar.expert/explorer/testnet/tx/4c34a23b3bc3d711f48d59c24c463451426bd988299d3b3adaf358b94ea4811e) |
-| Owner unfreezes the treasury | [`2072339f78af36a4aa01088723a10dfef81e47b04befaf11648356f180aeca50`](https://stellar.expert/explorer/testnet/tx/2072339f78af36a4aa01088723a10dfef81e47b04befaf11648356f180aeca50) |
+| Treasury | [`CCDOIHQBL7NGXSWENTKVP53KU57MR4JOGGH5PUQJ5CUTN26ISUMSTBDN`](https://stellar.expert/explorer/testnet/contract/CCDOIHQBL7NGXSWENTKVP53KU57MR4JOGGH5PUQJ5CUTN26ISUMSTBDN) |
+| Treasury created | [`c597b49fe7f3d1147562cac1fb0d4312e2b19fc5c6153093391b03ec87d22050`](https://stellar.expert/explorer/testnet/tx/c597b49fe7f3d1147562cac1fb0d4312e2b19fc5c6153093391b03ec87d22050) |
+| Owner approves the Base wallet | [`cfa8b4a0492dccddd6d4d0709f913f26006aefd0dfa16503d0c29d5790e664a7`](https://stellar.expert/explorer/testnet/tx/cfa8b4a0492dccddd6d4d0709f913f26006aefd0dfa16503d0c29d5790e664a7) |
+| Owner sets the limits | [`8074b6532fbf6b556d800f079beaa15d597847909a4c4a9e97d660cb2765853c`](https://stellar.expert/explorer/testnet/tx/8074b6532fbf6b556d800f079beaa15d597847909a4c4a9e97d660cb2765853c) |
+| Owner freezes the treasury | [`072d2214906610a460163d1b78b506a13ba9243d068a78c013843c5937e741d8`](https://stellar.expert/explorer/testnet/tx/072d2214906610a460163d1b78b506a13ba9243d068a78c013843c5937e741d8) |
+| Owner changes the agent's key | [`30b79b1cc54e91b030d8447c730d7432feab8c712197cb632f748567dc9393ee`](https://stellar.expert/explorer/testnet/tx/30b79b1cc54e91b030d8447c730d7432feab8c712197cb632f748567dc9393ee) |
+| Owner unfreezes the treasury | [`659862198eab1fa8f243b0c35b3eda9be931c44e8a90d2bbc69ec12004ceede5`](https://stellar.expert/explorer/testnet/tx/659862198eab1fa8f243b0c35b3eda9be931c44e8a90d2bbc69ec12004ceede5) |
+| Agent's key freezes the treasury | [`74b30b1f06b7745fd087a807b84136d5ef0598c24dbaa347a84d6996ddb45b41`](https://stellar.expert/explorer/testnet/tx/74b30b1f06b7745fd087a807b84136d5ef0598c24dbaa347a84d6996ddb45b41) |
+| Owner unfreezes it again | [`aaba93c91ac974a18c566c80bcda8d8bc855fd6e87a42edf334a56429b854b83`](https://stellar.expert/explorer/testnet/tx/aaba93c91ac974a18c566c80bcda8d8bc855fd6e87a42edf334a56429b854b83) |
 
-Treasury code there and here (SHA-256 of the wasm): `d04f99f6ad152fc9cce9fd8fa33c33fd1d546a3d264fa879c703154563f5d063`
+Treasury code there and here (SHA-256 of the wasm): `7b9031b04061364159cc3fcc3924c9dd83e4f1178cf6a0599dc98a3c5583b6b8`
 
 ## How to run
 
@@ -156,10 +158,16 @@ The whole product on the local network. Start the demo without creating a treasu
 node scripts/e2e-local.ts
 ```
 
-The product on Stellar testnet, with a new treasury. It needs the internet and about two minutes. Without USDC it tests everything but the bridge, and says where to send some. After that, run it without `--new`:
+The product on Stellar testnet, with a new treasury. It needs the internet and about two minutes. Without USDC it tests everything but the bridge:
 
 ```bash
 node scripts/e2e-testnet.ts --new
+```
+
+It prints the treasury's address. This script gives it 20 test USDC. After that, run the test again without `--new`:
+
+```bash
+scripts/testnet-usdc.sh <treasury address>
 ```
 
 The contract against Circle's real testnet code. The first command downloads it:

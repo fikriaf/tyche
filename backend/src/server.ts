@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { extname, join, resolve } from "node:path";
 import { brotliCompressSync, constants } from "node:zlib";
 import { Address, Keypair, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
+import { getEstimatedLedgerCloseTimeSeconds } from "@x402/stellar";
 import { OPEN, accountRoutes, hasSession, setupCode } from "./account.ts";
 import { LAG, advise, fate, plan, whose, type View } from "./agent.ts";
 import * as chain from "./chain.ts";
@@ -14,11 +15,13 @@ import { readHistory, type History } from "./history.ts";
 import { connect, deployCircle, spend, startAttesters } from "./local.ts";
 import { readRates } from "./rates.ts";
 import { circleRemote as remote } from "./remote.ts";
+import { openAccounts, startShop } from "./shop.ts";
 import {
-  ERRORS, USDC, VALID_LEDGERS, bytes, calls, describe, evmToBytes32, expires, fromHex, invokeArgs, keyFromSeed, keyHash,
-  ownerSigned, policyVal, signCall, signFreeze, signTransfer, terms, toBytes32, toHex, usd, readCall, type Call, type Key,
-  type Status,
+  ERRORS, PURSE_ERRORS, USDC, VALID_LEDGERS, bytes, calls, describe, evmToBytes32, expires, fromHex, invokeArgs, keyFromSeed,
+  keyHash, ownerSigned, policyVal, purseLimitsVal, signCall, signFreeze, signPayment, signTransfer, terms, toBytes32, toHex,
+  usd, readCall, type Call, type Key, type PurseStatus, type Status,
 } from "./treasury.ts";
+import { Refused, closeAll, pay, type Payer, type Payment } from "./x402.ts";
 
 const root = resolve(import.meta.dirname, "../..");
 const dist = join(root, "frontend/dist");
@@ -72,6 +75,9 @@ interface Saved {
   /** Someone else used this agent key (hash). `frozen` is the last ledger in which transfers were frozen since. */
   alarm?: { agent: string; frozen?: number };
   money?: History;
+  /** The contract that holds what the agent may spend on the web, and what it paid. */
+  purse?: string;
+  payments?: Payment[];
 }
 
 function randomSeed() {
@@ -102,6 +108,7 @@ saved.wallets = [...new Set([...(saved.wallets ?? []), ...config.wallets.map(not
 save();
 
 if (saved.treasury) chain.errorNames.set(saved.treasury, ERRORS);
+if (saved.purse) chain.errorNames.set(saved.purse, PURSE_ERRORS);
 
 const sponsor = Keypair.fromSecret(saved.sponsor);
 let agent: Key = keyFromSeed(fromHex(saved.agentSeed));
@@ -134,8 +141,8 @@ async function status() {
   }
   return s;
 }
-const balance = (usdc: string) =>
-  chain.view<bigint>(sponsor, { contract: usdc, fn: "balance", args: [new Address(saved.treasury!).toScVal()] });
+const balance = (usdc: string, of = saved.treasury!) =>
+  chain.view<bigint>(sponsor, { contract: usdc, fn: "balance", args: [new Address(of).toScVal()] });
 const approved = (to: Pick<Wallet, "chain" | "account">) =>
   chain.view<boolean>(sponsor, {
     contract: saved.treasury!,
@@ -183,6 +190,63 @@ async function setup(ownerPublicKey: string) {
     return { treasury };
   } finally {
     settingUp = false;
+  }
+}
+
+// ---------- the purse ----------
+
+let shop: Awaited<ReturnType<typeof startShop>> | undefined;
+
+async function openPurse() {
+  if (saved.purse || settingUp) throw new BadRequest("a purse already exists", 409);
+  settingUp = true;
+  try {
+    const { usdc } = await status();
+    if (shop) await openAccounts(sponsor, usdc);
+    saved.purse = await chain.deploy(sponsor, wasm("purse"), [new Address(saved.treasury!).toScVal(), purseLimitsVal(config.purse)]);
+    chain.errorNames.set(saved.purse, PURSE_ERRORS);
+    save();
+    return { purse: saved.purse };
+  } finally {
+    settingUp = false;
+  }
+}
+
+async function readPurse(address: string) {
+  const s = await chain.view<PurseStatus>(sponsor, { contract: address, fn: "status", args: [] });
+  return { usdc: s.usdc, limits: s.limits, paidToday: s.usage.paid_today, payees: s.payees, balance: await balance(s.usdc, address) };
+}
+
+const purseWallet = (address: string, usdc: string): Payer => ({
+  network: config.x402.network,
+  usdc,
+  demo: shop?.origin,
+  payments: (saved.payments ??= []),
+  save,
+  purse: () => readPurse(address),
+  async sign(payTo, amount, seconds) {
+    // Facilitators refuse a signature that lives longer than the service said, and count its life like this.
+    const ledgers = Math.ceil(seconds / (await getEstimatedLedgerCloseTimeSeconds(config.x402.as, config.x402.rpc)));
+    const call = calls.withdraw(address, usdc, payTo, amount);
+    const now = await network();
+    const entry = await signPayment(agent, address, call, now, ledgers);
+    return { transaction: await chain.forOthers(call, [entry]), auth: entry.toXdr("base64"), from: now.ledger, until: expires(entry) };
+  },
+  async landed({ auth, from, until }, hint) {
+    if (hint && (await chain.carried(hint, auth!))) return hint;
+    return chain.usedIn(usdc, address, auth!, from, until);
+  },
+});
+
+let paying = false;
+/** Only one at a time, so that two windows can't pay for the same thing. */
+async function withPurse<T>(work: (w: Payer) => Promise<T>): Promise<T> {
+  if (paying) throw new BadRequest("The agent is paying for something right now. Try again in a moment.", 409);
+  paying = true;
+  try {
+    return await work(purseWallet(saved.purse!, (await status()).usdc));
+  } finally {
+    paying = false;
   }
 }
 
@@ -321,6 +385,9 @@ let failed = false;
 
 async function tick() {
   if (!saved.treasury) return;
+  // Not worth more than a line in the log: the money in the treasury does not depend on it.
+  if (saved.payments?.some((p) => p.status === "sending") && !paying)
+    await withPurse(closeAll).catch((error) => console.error("purse: %o", (error as Error).message));
   const { ledger } = await network();
   const s = await status();
   if (!holds(s, agent)) {
@@ -408,7 +475,18 @@ const attacks: Record<string, (s: Status) => Promise<{ call: Call; auth?: xdr.So
     const key = { publicKey: agent.publicKey, secretKey: other.secretKey };
     return { call: await ask(s, first, 10n * USDC, FEE, { reason: "attack", key }) };
   },
+  async purse_over_limit(s) {
+    const { limits, payees } = await readPurse(needPurse());
+    if (!payees.length) throw new BadRequest("approve a payee first", 409);
+    return fromPurse(s, payees[0], limits.per_payment + 1n);
+  },
+  purse_stranger: (s) => fromPurse(s, sponsor.publicKey(), 1n),
 };
+async function fromPurse(s: Status, to: string, amount: bigint) {
+  const purse = needPurse();
+  const call = calls.withdraw(purse, s.usdc, to, amount);
+  return { call, auth: [await signPayment(agent, purse, call, await network(), VALID_LEDGERS)] };
+}
 
 // ---------- HTTP ----------
 
@@ -417,6 +495,11 @@ let request: { call: string; answer?: string } | undefined;
 
 const needTreasury = () => {
   if (!saved.treasury) throw new BadRequest("create a treasury first", 409);
+};
+
+const needPurse = () => {
+  if (!saved.purse) throw new BadRequest("create a purse first", 409);
+  return saved.purse;
 };
 
 let reading: Promise<History> | undefined;
@@ -483,6 +566,13 @@ export const routes: Record<string, (body: any, req: IncomingMessage, res: Serve
       balance: await balance(s.usdc),
       wallets,
       oldWallets: old.filter((_, i) => still[i]).map((w) => ({ domain: w.chain.domain, account: w.account })),
+      purse: saved.purse && {
+        address: saved.purse,
+        ...(await readPurse(saved.purse)),
+        payments: (saved.payments ?? []).slice(-20).reverse()
+          .map(({ url, payTo, amount, at, status, delivered, hash }) => ({ url, payTo, amount, at, status, delivered, hash })),
+        demo: shop && { payTo: shop.payTo, urls: shop.urls },
+      },
       request,
     };
   },
@@ -506,6 +596,15 @@ export const routes: Record<string, (body: any, req: IncomingMessage, res: Serve
   },
   "GET /api/rates": () => readRates(),
   "POST /api/setup": (body) => setup(String(body.owner)),
+  async "POST /api/purse"() {
+    needTreasury();
+    return openPurse();
+  },
+  /** The agent gets a web address, and pays for it from the purse when it costs money. */
+  async "POST /api/pay"(body) {
+    needPurse();
+    return withPurse((w) => pay(String(body.url), w));
+  },
   /** Prepares a new agent key. It does nothing until the owner signs its hash into the treasury. */
   async "POST /api/agent-key"() {
     needTreasury();
@@ -547,7 +646,7 @@ export const routes: Record<string, (body: any, req: IncomingMessage, res: Serve
       throw new BadRequest("auth and call must be base64 XDR");
     }
     const s = await status();
-    if (!ownerMay(call, saved.treasury!, s.usdc)) throw new BadRequest("only owner actions and USDC withdrawals are relayed");
+    if (!ownerMay(call, saved.treasury!, s.usdc, saved.purse)) throw new BadRequest("only owner actions and USDC withdrawals are relayed");
     // Calls are sent one at a time, so nothing gets in line that the owner did not sign or that would fail.
     if (!ownerSigned(entry, call, saved.treasury!, s.owner, config.passphrase)) throw new chain.Rejected("UnknownSigner");
 
@@ -717,7 +816,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     res.end(small ? packed.get(asset) : readFileSync(asset));
   } catch (error) {
     if (error instanceof BadRequest) return reply(error.status, { error: error.message });
-    if (error instanceof chain.Rejected) return reply(422, { error: error.message });
+    if (error instanceof chain.Rejected || error instanceof Refused) return reply(422, { error: error.message });
     console.error(error);
     reply(500, { error: "internal error, see the server log" });
   }
@@ -725,6 +824,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
 
 if (config.local) {
   config.circle.iris = await startAttesters(sponsor);
+  shop = await startShop(sponsor, async () => (await status()).usdc);
   // The copies of the other chains are new each time they start.
   if (saved.treasury) {
     const { messenger, usdc } = await status();

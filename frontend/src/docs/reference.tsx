@@ -8,12 +8,12 @@ export const reference: Record<string, Page> = {
   api: {
     group: "Reference",
     title: "API reference",
-    about: "Seven routes for the treasury and seven for signing in, all JSON. The dashboard uses the same ones.",
+    about: "Nine routes for the treasury and seven for signing in, all JSON. The dashboard uses the same ones.",
     parts: [
       { id: "basics", title: "Basics", body: (
         <Facts head={["Topic", "How it works"]} rows={[
           ["Address", <>Where your server runs. For this page that is <C>{HERE}</C>.</>],
-          ["Access", <>Every route needs a session, except the ones that open it. See <A href="#api/account">Sign in</A>. Changing a treasury also needs a signature from its owner key, which no session replaces.</>],
+          ["Access", <>Every route needs a session, except the ones that open it. See <A href="#api/account">Sign in</A>. Changing a treasury or its purse also needs a signature from its owner key, which no session replaces.</>],
           ["Amounts", <>Strings of digits in units of 0.0000001 USDC, so <C>"10000000"</C> is 1 USDC. Read them as big integers.</>],
           ["Times", "Milliseconds since 1970, in UTC."],
           ["Changes", <>Send <C>content-type: application/json</C>, or the server answers 415.</>],
@@ -68,6 +68,7 @@ export const reference: Record<string, Page> = {
             ["treasury", "string", "The treasury's address, starting with C."],
             ["balance", amount, "USDC in the treasury."],
             ["oldWallets", "list", <>Earlier wallets that the treasury would still pay: <C>domain</C> and <C>account</C>.</>],
+            ["purse", "object", <>What the agent may spend on the web. See <A href="#api/purse">Pay with x402</A>. Missing until there is one.</>],
             ["request", "object", <>What the signer app was last asked to sign: <C>call</C>, and <C>answer</C> once there is one. Missing until somebody asks.</>],
             ["status.owner, status.agent", "string", "SHA-256 hashes of the two public keys, in hex."],
             ["status.usdc, status.messenger", "string", "The USDC contract and Circle's bridge contract."],
@@ -167,9 +168,9 @@ console.log(await answer.json());`}</Code>
           <Endpoint method="POST" path="/api/owner" />
           <P>
             Passes on a call that the owner already signed, waits for the network and pays the fee. It accepts the{" "}
-            <A href="#contract/functions">owner functions</A> of this treasury and USDC transfers out of it. Everything
-            else gets status 400. A freeze is the one call that works without a session, so that an emergency doesn't
-            wait for a password.
+            <A href="#contract/functions">owner functions</A> of this treasury and its purse, and USDC transfers out of the
+            treasury. Everything else gets status 400. A freeze is the one call that works without a session, so that an emergency
+            doesn't wait for a password.
           </P>
           <Fields title="Send" rows={[
             ["call", "string", "The contract call: InvokeContractArgs as XDR in base64."],
@@ -200,6 +201,40 @@ console.log(await answer.json());`}</Code>
             signs <C>set_agent</C> with that hash. The old key stops working in that moment.
           </P>
           <Fields title="Get" rows={[["agent", "string", "SHA-256 hash of the new public key, in hex."]]} />
+        </>
+      ) },
+      { id: "purse", title: "Pay with x402", body: (
+        <>
+          <Endpoint method="POST" path="/api/purse" />
+          <P>
+            Creates the agent's purse, a second contract with its own USDC. Send an empty object. It starts empty and
+            without payees. A treasury has one, so this answers 409 after that.
+          </P>
+          <Fields title="Get" rows={[["purse", "string", "The purse's address."]]} />
+          <Endpoint method="POST" path="/api/pay" />
+          <P>
+            The agent opens a web address. When it answers 402 with an x402 version 2 offer for USDC on this network, the
+            agent checks the offer, pays from the purse and opens the address again. It follows no redirect, opens no
+            private address and reads at most 256 KB. One request runs at a time.
+          </P>
+          <Fields title="Send" rows={[["url", "string", "An address that starts with https://."]]} />
+          <Fields title="Get" rows={[
+            ["body", "string", "What the service answered. It comes from a stranger, so don't trust it."],
+            ["paid", "object", <><C>amount</C>, <C>payTo</C>, <C>status</C> and <C>hash</C>. Missing when it was free.</>],
+          ]} />
+          <P>
+            Status 422 says why nothing was bought. If a payment may still go through, the text says so, and the same
+            payment is sent again when you try again. If one went through but the answer got lost, the next try says
+            that and pays nothing. Only the one after that pays again.
+          </P>
+          <Fields title="purse in the state" rows={[
+            ["address, balance", `string, ${amount}`, "The purse's address and its USDC."],
+            ["limits", "object", <><C>per_payment</C> and <C>per_day</C>.</>],
+            ["paidToday", amount, "Since midnight UTC."],
+            ["payees", "list of strings", "The addresses that the agent may pay."],
+            ["payments", "list", <>The last 20, newest first: <C>url</C>, <C>payTo</C>, <C>amount</C>, <C>at</C>, <C>hash</C>, <C>delivered</C> and <C>status</C>, which is <C>sending</C>, <C>paid</C>, <C>unpaid</C> or <C>forgotten</C>.</>],
+            ["demo", "object", "On a local network, the addresses of the test shop and its payee."],
+          ]} />
         </>
       ) },
       { id: "other", title: "Routes that are not listed", body: (
@@ -235,6 +270,22 @@ console.log(await answer.json());`}</Code>
             There is no upgrade function: nobody can change the code later, including us.
           </P>
           <P>Neither the dashboard nor the signer app offers <C>set_owner</C> yet. The server passes it on when a script signs it.</P>
+        </>
+      ) },
+      { id: "purse", title: "The purse", body: (
+        <>
+          <P>
+            The purse is a second contract, and also its own account. The agent signs for it, but only for one plain USDC
+            transfer to a payee that the owner approved, inside the limits. The purse asks the treasury for the agent's
+            key and for the freeze, so both count here at once.
+          </P>
+          <Facts head={["Function", "Who", "What it does"]} rows={[
+            [<C>set_limits(limits)</C>, "Owner", <>Replaces <C>per_payment</C> and <C>per_day</C>.</>],
+            [<C>set_payee(payee, approved)</C>, "Owner", "Approves a Stellar address, or removes it. Up to 20."],
+            [<C>take_back()</C>, "Owner", "Sends all the USDC in the purse back to the treasury. Also while refills are frozen."],
+            [<C>status()</C>, "Anyone", "Returns the treasury, limits, usage and payees."],
+          ]} />
+          <P>To fund it, the owner signs a normal USDC <C>transfer</C> from the treasury to the purse.</P>
         </>
       ) },
       { id: "types", title: "Data", body: (
@@ -295,6 +346,7 @@ pub struct Signature {
             [<C>quantum-safe-treasury-v1/auth</C>, "Owner", "Any owner function and withdrawals."],
             [<C>quantum-safe-treasury-v1/transfer</C>, "Agent", "A refill."],
             [<C>quantum-safe-treasury-v1/freeze</C>, "Agent", "The treasury's address and the last ledger, to freeze refills."],
+            [<C>quantum-safe-treasury-v1/purse</C>, "Agent", "A payment from the purse."],
             [<C>quantum-safe-treasury-v1/new-owner</C>, "The new owner key", "The treasury's address, as proof for set_owner."],
             [<C>quantum-safe-treasury-v1/sign-in</C>, "Owner", "Opening a session on a server. The contract never accepts it."],
           ]} />
@@ -361,6 +413,11 @@ pub struct Signature {
             [<C>KeysMustDiffer</C>, "Owner and agent would have the same key.", "Make a new key for one of them."],
             [<C>AllowanceInUse</C>, "Circle's contract still has an allowance that the owner gave it by hand.", "Use it up, let it run out or set it to zero."],
           ]} />
+          <P>
+            The purse uses some of the same names, and these: <C>NotAPayment</C> (anything but one plain USDC
+            transfer), <C>PayeeNotApproved</C>, <C>OverPaymentLimit</C>, <C>InvalidLimits</C>, <C>InvalidPayee</C> (the
+            purse itself or the USDC contract) and <C>TooManyPayees</C>.
+          </P>
           <P>
             One more comes from Stellar itself: <C>nonce already exists for address</C>. The network took this signature
             before, so the earlier try did go through.

@@ -13,6 +13,8 @@ The treasury is a smart account: a contract that holds USDC and checks every sig
 
 When a wallet runs low, the agent sends USDC through Circle's CCTP bridge. There can be one on each of [several chains](#chains), and all of them share the same limits. The dashboard shows how much money is behind quantum-safe keys and how much is outside.
 
+The agent can also pay for web services that use [x402](https://github.com/x402-foundation/x402), with the same quantum-safe key. For that the owner opens a **purse**: a small second contract with its own USDC, a list of payees and its own limits.
+
 ## Who it is for
 
 Teams that hold USDC on Stellar for the long term but pay for things on Base, Ethereum or another chain. They keep a small working balance there without giving a bot, or a future quantum computer, the keys to the rest.
@@ -28,6 +30,7 @@ Everything works on a local network that runs Circle's own contracts. On testnet
 | Owner withdrawals, also when a try seems to fail | Working on a local Stellar network | `npm run check` |
 | Agent tops up a wallet on each of two chains, shares the limits between them, stops at every limit | Working on the local network | [Run the whole product](#test) |
 | Automatic freeze: when a transfer lands that the agent did not make, the agent freezes the treasury | Working on the local network: about 2 to 6 seconds after a theft with the agent's real key. The freeze itself also ran on testnet | `npm run check` |
+| The agent pays web services over x402, from a purse with its own limits | Working on the local network only, against [our own test shop](backend/src/shop.ts), which runs the x402 project's facilitator package. **Not tested: testnet, any hosted facilitator, any service that is not ours.** The payment header is about 12 KB, so servers that stop at 8 KB will refuse it | [Run the whole product](#test) |
 | Dashboard with owner controls | Working on the local network, with the key in the browser or in the signer app | [How to run](#how-to-run) |
 | Signing in with a password or the owner key | Working on the local network. It opens the dashboard and moves no money | `npm run check` |
 | Money flow map, balance chart, other currencies, password for a key in the browser | Working on the local network. The code that reads the history was also run against testnet | `npm run check` |
@@ -75,6 +78,7 @@ The code has changed since. SHA-256 of the wasm:
 
 - On testnet: `7b9031b04061364159cc3fcc3924c9dd83e4f1178cf6a0599dc98a3c5583b6b8`
 - In this repository: `9bd9e5d10078637d5265f9a837cedb75591478508e93eea26bbad25bd3f91938`
+- The purse in this repository, which is not on testnet: `785ec2e93ad081bd8a30daeb7a697b7b137d1590d6a57ac8b16dd7368aa9a0b5`
 
 The treasury on testnet has no `withdraw_all` and no check for the owner's own allowance (see [Findings](#findings)). The dashboard uses `withdraw_all` to withdraw everything, so there it can only withdraw less than the full balance. A contract without an upgrade function can't get the new code: it takes a new treasury.
 
@@ -124,7 +128,9 @@ The landing page explains the product. **Open dashboard** leads to the app.
 3. **Approve the wallets** on Base and Ethereum on the page, then in the signer app. The agent sends its first transfers within seconds.
 4. **Spend 40 USDC**, twice, to pull a wallet under its floor and watch the agent refill it.
 
-To see the contract refuse a stolen agent key, run the [test of the whole product](#test) against a fresh demo: it makes five real attempts.
+4. **Open Agent's purse** in the menu to let the agent buy something: create the purse, fund it, approve the test shop and choose **bridge fee**. The other two buttons show a payment over the limit and one to a payee you did not approve. Both are refused.
+
+To see the contracts refuse a stolen agent key, run the [test of the whole product](#test) against a fresh demo: it makes seven real attempts.
 
 ### Signing in
 
@@ -185,7 +191,7 @@ All optional. To change one, copy `.env.example` to `.env.local`, which git igno
 
 ## Test
 
-GitHub runs the first three below on every pull request, and checks that the contract still builds to the hash [above](#on-stellar).
+GitHub runs the first three below on every pull request, and checks that the contracts still build to the hashes [above](#on-stellar).
 
 Contract tests, with real ML-DSA signatures:
 
@@ -247,14 +253,15 @@ smart-contract/verify/run.sh
 
 ## Security
 
-**This has had no professional audit, so do not put real money in it.** AI reviewers checked the contract, the server and the dependencies, and a second round checked the contract fixes. They found no way to steal funds or to forge or reuse a signature. [SECURITY.md](SECURITY.md) says who can do what, what to do in an emergency and how to report a flaw.
+**This has had no professional audit, so do not put real money in it.** AI reviewers checked the contract, the server and the dependencies, and a second round checked the contract fixes. They found no way to steal funds or to forge or reuse a signature. The agent's purse came later and has had no such review. [SECURITY.md](SECURITY.md) says who can do what, what to do in an emergency and how to report a flaw.
 
 ### What is quantum-safe
 
-Only the Stellar side: every order to move or manage the treasury's money needs an ML-DSA-65 signature, which the contract checks. These parts still use signatures that a large quantum computer could break:
+Only the Stellar side: every order to move or manage the money in the treasury and the purse needs an ML-DSA-65 signature, which the contract checks. These parts still use signatures that a large quantum computer could break:
 
 - **The other chains:** the wallets there and everything they hold. The contract caps how much that can be, for all of them together.
 - **Circle's attesters,** which confirm each bridge transfer (secp256k1).
+- **Whoever is paid over x402.** The money is theirs then, on an ordinary account in most cases.
 - **The account that pays the fees** (Ed25519). It has no rights over the treasury. Losing it costs the XLM in it.
 - **Stellar's own validators** (Ed25519). If they fail, no contract on Stellar can help.
 
@@ -293,8 +300,9 @@ Each fix rated Medium or High has a test that failed before it.
 
 ### Known limits
 
+- **The purse has limits of its own.** The theft alarm does not watch it, the signer app can't check that an address is the purse, and x402 has no refunds. [SECURITY.md](SECURITY.md#known-limits) has the details.
 - **The contract cannot see other chains.** The cap is only right if the owner records returns honestly, from their own books.
-- **The daily limit resets at midnight UTC,** so up to twice the limit can move around midnight.
+- **The daily limits reset at midnight UTC,** so up to twice the limit can move around midnight.
 - **One key is the owner.** There is no multisig, no waiting time for large withdrawals or new limits, and no second recovery key.
 - **The agent believes one server per chain and Circle's API.** On most chains it reads the newest block, not a final one. A wrong answer makes it send too much or nothing, inside the contract's limits. While one chain can't be read, the others go on.
 - **There is no upgrade function.** If Circle replaces its bridge contract, the owner withdraws and creates a new treasury.
@@ -313,8 +321,8 @@ Each fix rated Medium or High has a test that failed before it.
 
 | Folder | Contents |
 |---|---|
-| [`smart-contract/`](smart-contract) | Treasury contract, its tests and Circle's own contracts to test against |
-| [`smart-contract/verify/`](smart-contract/verify) | Proofs of the contract's rules, and a random test that compares them with the built contract |
+| [`smart-contract/`](smart-contract) | Treasury contract, purse contract, their tests and Circle's own contracts to test against |
+| [`smart-contract/verify/`](smart-contract/verify) | Proofs of the treasury's rules, and a random test that compares them with the built contract |
 | [`backend/`](backend) | Agent, API and shared signing code |
 | [`frontend/`](frontend) | Landing page, dashboard, and the documentation at `/docs`: a guide, the developer portal and the API reference |
 | [`examples/`](examples) | Scripts that watch a treasury, export its payments and sign owner actions. The documentation shows the same files |
@@ -328,6 +336,8 @@ Each fix rated Medium or High has a test that failed before it.
 - [solana-winternitz-vault](https://github.com/blueshift-gg/solana-winternitz-vault) (MIT) showed the way for quantum-safe vaults: store only a hash of the public key and keep no upgrade authority. No code was copied. It uses one-time signatures. An agent signs again and again, so this project uses ML-DSA.
 - The landing page's look is inspired by [animejs.com](https://animejs.com/), with its own code, text and graphics. The 3D machine on both pages uses [Three.js](https://threejs.org) (MIT) and [anime.js](https://github.com/juliangarnier/anime) (MIT).
 - The dashboard is built with [React](https://react.dev) (MIT) and Meta's [Astryx](https://github.com/meta/astryx) components (MIT), which are in beta, in a theme of its own. Its icons are from [Lucide](https://lucide.dev) (ISC), the money map uses [React Flow](https://github.com/xyflow/xyflow) (MIT), the chart uses [D3](https://d3js.org) (ISC) and the QR code comes from [uqr](https://github.com/unjs/uqr) (MIT).
+
+- Payments over x402 use the official [`@x402/core` and `@x402/stellar`](https://github.com/x402-foundation/x402) packages (Apache-2.0).
 
 ## License
 

@@ -23,3 +23,15 @@ test("relays only owner actions and USDC withdrawals", () => {
   assert.ok(!ownerMay({ ...withdrawal, contract: other }, treasury, usdc));
   assert.ok(!ownerMay({ contract: treasury, fn: "status", args: [] }, treasury, usdc));
 });
+
+test("relays the owner's orders to this server's purse only", () => {
+  const purse = contract(4);
+  for (const call of [calls.setPurseLimits(purse, { per_payment: USDC, per_day: USDC }), calls.setPayee(purse, other, true), calls.takeBack(purse)]) {
+    assert.ok(ownerMay(call, treasury, usdc, purse), call.fn);
+    assert.ok(!ownerMay(call, treasury, usdc), call.fn);
+    assert.ok(!ownerMay({ ...call, contract: other }, treasury, usdc, purse), call.fn);
+    assert.ok(!ownerMay({ ...call, contract: treasury }, treasury, usdc, purse), call.fn);
+  }
+  assert.ok(!ownerMay({ contract: purse, fn: "status", args: [] }, treasury, usdc, purse));
+  assert.ok(!ownerMay({ ...calls.setFrozen(treasury, true), contract: purse }, treasury, usdc, purse));
+});

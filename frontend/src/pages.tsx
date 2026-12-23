@@ -26,9 +26,9 @@ import {
 import { Unlock } from "./password.tsx";
 import { Vault } from "./vault.tsx";
 
-const invalid = (message?: string) => (message ? { type: "error" as const, message } : undefined);
+export const invalid = (message?: string) => (message ? { type: "error" as const, message } : undefined);
 /** Reads an amount above zero, or says what is wrong with it. */
-function read(value: string): [units: bigint, wrong?: string] {
+export function read(value: string): [units: bigint, wrong?: string] {
   try {
     const amount = toUnits(value);
     return amount ? [amount] : [0n, "Enter an amount above zero."];
@@ -36,7 +36,7 @@ function read(value: string): [units: bigint, wrong?: string] {
     return [0n, (error as Error).message];
   }
 }
-const Form = ({ onSubmit, children }: { onSubmit: () => void; children: ReactNode }) => (
+export const Form = ({ onSubmit, children }: { onSubmit: () => void; children: ReactNode }) => (
   <form
     noValidate
     className="form"

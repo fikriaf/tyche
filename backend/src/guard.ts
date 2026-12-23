@@ -17,5 +17,8 @@ export const knownHost = (header = "", own: string) => {
 };
 
 const OWNER_CALLS = ["set_policy", "set_destination", "set_frozen", "record_return", "set_agent", "set_owner", "withdraw_all"];
-export const ownerMay = (call: Call, treasury: string, usdc: string) =>
-  call.contract === treasury ? OWNER_CALLS.includes(call.fn) : call.contract === usdc && call.fn === "transfer";
+const PURSE_CALLS = ["set_limits", "set_payee", "take_back"];
+export const ownerMay = (call: Call, treasury: string, usdc: string, purse?: string) =>
+  call.contract === treasury ? OWNER_CALLS.includes(call.fn)
+    : call.contract === purse ? PURSE_CALLS.includes(call.fn)
+    : call.contract === usdc && call.fn === "transfer";

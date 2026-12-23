@@ -6,7 +6,7 @@ A treasury on Stellar holds USDC. An agent keeps wallets on other chains filled 
 |---|---|
 | What the parts are and who talks to whom | [Overview](#overview), [Code map](#code-map) |
 | How money leaves, and who has to sign | [The contract](#the-contract) |
-| What happens, step by step | [Signing in](#signing-in), [Setup](#setup), [Owner actions](#owner-actions), [Agent loop](#agent-loop), [Withdrawals](#withdrawals) |
+| What happens, step by step | [Signing in](#signing-in), [Setup](#setup), [Owner actions](#owner-actions), [Agent loop](#agent-loop), [Withdrawals](#withdrawals), [Paying on the web](#paying-on-the-web) |
 | What each part may do, and what happens when one fails | [Trust boundaries](#trust-boundaries) |
 | Why it is built this way | [Decisions](#decisions) |
 
@@ -27,7 +27,9 @@ flowchart LR
         treasury["Treasury contract"]
         usdc["USDC contract"]
         circle["Circle's bridge contract"]
+        purse["Purse contract<br/>(optional)"]
     end
+    service["Paid web service<br/>and its facilitator"]
     subgraph base["Each other chain, such as Base"]
         mint["Circle's contracts"]
         wallet["Wallet"]
@@ -50,6 +52,10 @@ flowchart LR
     loop -->|"fee, arrivals"| iris
     loop -->|"balance"| wallet
     loop -->|"how much?"| model
+    api -->|"payment signed with<br/>the agent's key"| service
+    service -->|"sends the payment"| usdc
+    usdc -->|"may this leave?"| purse
+    purse -->|"agent's key? frozen?"| treasury
 ```
 
 The server sends its transactions to Stellar one at a time. The fee payer, an ordinary account without rights in the treasury, pays for every treasury call.
@@ -120,6 +126,9 @@ flowchart TD
         account --> shared
         server --> local["local.ts<br/>local network only"]
         server --> rates["rates.ts<br/>exchange rates"]
+        server --> x402["x402.ts<br/>buys on the web"]
+        server --> shop["shop.ts<br/>test shop, local network only"]
+        shop --> chain
         history --> chain
         local --> chain
         shared["treasury.ts<br/>calls, signatures, texts"]
@@ -404,6 +413,43 @@ To find out how a try ended, the server looks for the signature itself in the tr
 
 Withdrawing everything is a call of its own, `withdraw_all`. The page uses it when the amount is the whole balance, so a retry can arrive as the other call: 100 of 200 first, then "everything" when 100 is left. The server therefore remembers withdrawals by address and amount, and for `withdraw_all` the amount is the balance at that moment. If the earlier try can still land and was the other call, the new one waits until it can't.
 
+## Paying on the web
+
+Some web services ask for a small payment with each request, with a standard called [x402](https://github.com/x402-foundation/x402). `x402.ts` buys from them with USDC out of [the purse](smart-contract.md#the-purse), a small contract that the owner funds.
+
+```mermaid
+sequenceDiagram
+    participant Server as Server with the agent's key
+    participant Service as Web service
+    participant Fac as Facilitator
+    participant Stellar
+    Server->>Service: GET the address
+    Service-->>Server: 402 with an offer in PAYMENT-REQUIRED
+    Server->>Server: Check version, network, USDC, address, payee, price, limits, balance
+    Server->>Stellar: Simulate one USDC transfer, signed as the purse
+    Server->>Server: Save the payment
+    Server->>Service: GET again, with the transfer in PAYMENT-SIGNATURE
+    Service->>Fac: Verify and settle
+    Fac->>Stellar: Send it and pay the fee
+    Stellar->>Stellar: Purse: agent's key, payee, limits
+    Service-->>Server: The data, and the transaction in PAYMENT-RESPONSE
+    Server->>Stellar: Does this transaction carry our signature?
+```
+
+- **The purse contract has the last word.** The server checks the same rules first, to say in words why it won't pay.
+- **Services are strangers.** Only `https` addresses on the public internet are opened, and the check is made on the address that the connection really uses. No redirect is followed. An answer may take 15 seconds, 90 after a payment, and 256 KB. The one exception is the test shop on the local network.
+- **Nothing is paid twice.** A payment is saved before it is sent. While it can still land, a new try sends the same signature again, which the network takes once. The server looks on the chain for how it ended, and does not believe the service. When it was taken but the answer got lost, the next try says so and pays nothing.
+- **The offer must be x402 version 2,** scheme `exact`, in this network's USDC, with the fee paid by the facilitator. That is the only kind x402 defines for Stellar.
+
+### The test shop
+
+On the local network the server also starts `shop.ts`, which sells today's bridge fee for 0.01 USDC. It runs the facilitator from the x402 project's own package, `@x402/stellar` 2.33.0, without changes to it and with its own limits. Two things around it are ours, because the package knows only Stellar's testnet and mainnet:
+
+- The network is called `stellar:local` in what goes over HTTP, which is not a name from the standard. The package is told `stellar:testnet`, with the addresses of the local network.
+- The account that sends the payments signs for the local network.
+
+What we measured there for one payment: the facilitator offers 29,882 stroops as the fee and the network takes 24,123. The package refuses more than 50,000. The fees of testnet and mainnet can differ. The `PAYMENT-SIGNATURE` header is about 12,000 bytes long, because an ML-DSA-65 key and signature are 5,261 bytes and the header packs them in base64 twice. Node.js accepts 16 KB of headers. **Servers that stop at 8 KB, which is a common default, will refuse the payment.** The standard itself advises to stay under that.
+
 ## Networks
 
 The code is the same on both. Only the addresses and the bridge's delivery differ.
@@ -426,7 +472,8 @@ Mainnet is refused in `config.ts`.
 | Money, limits, approved wallets, usage, key hashes | The contract | Expired entries are archived and can be restored |
 | Owner's key | System keychain, or the browser's `localStorage` (encrypted if the owner set a password) | Only the recovery code or the backup file brings it back |
 | Which treasury the signer app is connected to | `treasury.json` in the app's config folder | Connect again |
-| Agent's key, fee payer, transfers, withdrawals, theft alarm, money history | `.local/<network>.json` on the server | The agent stops. A new server doesn't know the treasury: see [SECURITY.md](../SECURITY.md#in-an-emergency) |
+| Money, limits and payees of the agent's purse | The purse contract | Like the treasury |
+| Agent's key, fee payer, transfers, withdrawals, payments, the purse's address, theft alarm, money history | `.local/<network>.json` on the server | The agent stops. A new server doesn't know the treasury: see [SECURITY.md](../SECURITY.md#in-an-emergency) |
 | Name, password hash | `.local/<network>-account.json` on the server | Sign up again with a new code. Deleting it on purpose [resets the password](../README.md#signing-in) |
 | Sessions, wrong passwords, the setup code | The server's memory, sessions only as hashes | Sign in again |
 | The request that waits for the signer app | The server's memory | Choose the action again |
@@ -441,12 +488,12 @@ The dashboard reads `/api/state` every 2 seconds and keeps no treasury state of 
 | Key | Where | What it can do |
 |---|---|---|
 | Owner (ML-DSA-65) | Signer app, in the system's keychain. For demos, in the browser | Everything |
-| Agent (ML-DSA-65) | Server, in `.local/<network>.json` | Send to approved wallets inside the limits, and freeze |
+| Agent (ML-DSA-65) | Server, in `.local/<network>.json` | Send to approved wallets inside the limits, pay approved payees from the purse inside its limits, and freeze |
 | Fee payer (Ed25519) | Server, same file | Pay network fees. It has no rights in the treasury |
 
-**What a session can do:** read, ask the signer app for something, prepare an agent key and create the first treasury. It can't make anything happen that the owner did not sign.
+**What a session can do:** read, ask the signer app for something, prepare an agent key, create the first treasury and its purse, and let the agent buy from an approved payee inside the purse's limits. Nothing else happens without the owner's signature.
 
-**What the backend can do without the owner's approval:** send USDC to a wallet the owner approved, inside the contract's limits, and freeze the treasury. It cannot withdraw, raise a limit, approve a wallet, unfreeze or change a key. [SECURITY.md](../SECURITY.md#who-can-do-what) lists the worst case for each part.
+**What the backend can do without the owner's approval:** send USDC to a wallet the owner approved, inside the contract's limits, pay an approved payee from the purse, and freeze the treasury. It cannot withdraw, raise a limit, approve a wallet, unfreeze or change a key. [SECURITY.md](../SECURITY.md#who-can-do-what) lists the worst case for each part.
 
 **External services and what happens when they fail**
 
@@ -457,6 +504,7 @@ The dashboard reads `/api/state` every 2 seconds and keeps no treasury state of 
 | Circle's contracts | The bridge | The transfer is refused and nothing changes. Withdrawals still work |
 | RPC of another chain | A wallet's balance, and what arrived there | The agent sends nothing to that chain and says so. The others go on |
 | OpenRouter | The AI model that picks the amount | After an error, or a minute, the fixed rule picks it |
+| Paid web services | Whatever the agent buys | Nothing is bought, or a payment waits until the chain shows how it ended. The treasury does not depend on it |
 | Frankfurter | Exchange rates on the dashboard | The last rates stay, with their date. No limit or transfer uses them |
 
 ## Decisions
@@ -476,6 +524,8 @@ All from December 2026.
 | Sessions in memory | A restart ends them all, and no file holds them | Sessions on disk, or signed tokens that can't be ended |
 | Without a session only an unused freeze is passed on | A lost password must not delay it. Any other call can wait for the key to sign in | Every call that the owner signed: used signatures are public, and one sent again could mark a new freeze as done or let a withdrawal be paid twice |
 | Node's scrypt | It is built in and needs much memory per guess | Argon2 from a package: one more dependency for the same job |
+| The agent pays on the web from a second contract | An x402 payment is signed by the account that pays. The treasury must not accept the agent there (see above), and stays as it was proven | The agent as a second signer of the treasury. An allowance from the treasury: x402 on Stellar has only `transfer` |
+| The owner orders the purse as the treasury | The agent can't cancel an order with a nonce, and the purse needs no owner key | The purse checking the owner's key itself: both keys would share its nonces |
 | No upgrade function | Nobody can change the rules later, not even with the owner's key | An upgradable contract. The price: a new treasury when Circle moves its bridge |
 | Circle's CCTP only | It burns and mints real USDC, and works on Stellar | LayerZero and Axelar: more parties to trust |
 | Tests and the local network run Circle's real contract code | A stand-in would only prove that it fits our own idea of Circle | Our own mock contracts. Only the Kani proofs use a stand-in, for the Stellar host |

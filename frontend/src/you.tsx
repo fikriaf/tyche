@@ -224,6 +224,7 @@ function RemoveKey() {
 const RIGHTS: [what: string, owner: ReactNode, agent: ReactNode, viewer: ReactNode][] = [
   ["See balances and transfers", true, true, true],
   ["Send refills to approved wallets", false, "Inside your limits", false],
+  ["Pay for web services from the purse", "Can ask the agent", "Payees you approved, inside limits", "Can ask the agent"],
   ["Withdraw USDC", true, false, false],
   ["Change limits", true, false, false],
   ["Approve a wallet", true, false, false],

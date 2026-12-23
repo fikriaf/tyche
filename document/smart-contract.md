@@ -1,4 +1,8 @@
-# Smart contract
+# Smart contracts
+
+There are two: the treasury, which holds the money, and [the purse](#the-purse), a small second one that the agent pays from. The purse is optional, and the treasury does not know it.
+
+# Treasury
 
 Source: [`smart-contract/treasury/src/lib.rs`](../smart-contract/treasury/src/lib.rs)
 
@@ -103,3 +107,59 @@ The tests are in [`test.rs`](../smart-contract/treasury/src/test.rs).
 - [ ] **Professional audit:** not done
 
 The limits, the bookkeeping and the freeze are also [proven with Kani and Lean](../smart-contract/verify/README.md).
+
+# The purse
+
+Source: [`smart-contract/purse/src/lib.rs`](../smart-contract/purse/src/lib.rs). It was not part of the reviews and the proofs of the treasury.
+
+## Purpose
+
+It holds the little USDC that the agent may spend on the web over [x402](https://github.com/x402-foundation/x402). In x402 the buyer signs a plain USDC `transfer` as the account that pays, and somebody else sends it. The treasury accepts only the owner's key as an account, for [a good reason](architecture.md#decisions), so the agent gets an account of its own instead.
+
+## Functions
+
+| Function | Arguments | Returns | Who must authorize |
+|---|---|---|---|
+| `__constructor` | `treasury`, `limits` | nothing | Runs once, when the contract is created |
+| `set_limits` | `limits`: `per_payment`, `per_day` | nothing | Owner |
+| `set_payee` | `payee`, `approved` | nothing | Owner |
+| `take_back` | none | nothing | Owner. Sends everything to the treasury, and nowhere else |
+| `status` | none | `Status` | Anyone |
+| `__check_auth` | payload, `signature`, contexts | nothing | Called by the network. Accepts only the agent, for one payment |
+
+The owner funds the purse with a normal USDC `transfer` from the treasury.
+
+**The owner signs as the treasury, not as the purse:** the three functions call `require_auth` on the treasury. Stellar keeps the used nonces per account, so nothing that the agent signs for the purse can cancel an order by the owner, `take_back` included. It also means that the purse stores no key. On every payment it asks the treasury for the agent's key and for the freeze.
+
+`__check_auth` checks in this order: agent's key, signature, freeze, exactly one call and it is `transfer` on the USDC contract with three arguments, the purse is the sender, the receiver is a plain address, amount, payee, limit per payment, limit per day. The message is Stellar's payload hash and then the purse's address as XDR, with the context `quantum-safe-treasury-v1/purse`. A call below the transfer is a second call for `__check_auth`, so it is refused too.
+
+A payment publishes no event and extends no time to live, because x402's official facilitator refuses a payment with any other event than the transfer, and one that costs more than its fee limit. The owner's three functions extend the instance to 90 days when less than 30 are left. If the owner does nothing for longer, the purse is archived and has to be restored before the money moves again.
+
+## Storage, events and errors
+
+All storage is in the instance: `Treasury`, `Usdc`, `Limits`, `Usage` (day, paid today) and `Payees` (at most 20). The events are `limits_set` and `payee_set`.
+
+| Error | When |
+|---|---|
+| 101 `UnknownSigner` | The key is not the agent's key in the treasury |
+| 102 `Frozen` | The treasury is frozen |
+| 103 `NotAPayment` | Anything but one plain USDC transfer out of the purse |
+| 104 `InvalidAmount` | Zero or negative, or nothing to take back |
+| 105 `PayeeNotApproved` | The owner did not approve this address |
+| 106 `OverPaymentLimit` | Over `per_payment` |
+| 107 `OverDailyLimit` | Over `per_day` for this UTC day |
+| 108 `InvalidLimits` | A limit is negative |
+| 109 `InvalidPayee` | The purse itself, or the USDC contract |
+| 110 `TooManyPayees` | There are 20 already |
+
+## Security checklist
+
+The tests are in [`test.rs`](../smart-contract/purse/src/test.rs). They use the real treasury contract, Stellar's own USDC contract type and real ML-DSA signatures.
+
+- [x] **Only the owner gives orders:** `only_the_owner_gives_orders`
+- [x] **The agent signs for payments only:** `nothing_but_one_plain_transfer_is_signed_for`, `an_allowance_never_comes_from_the_agent`, `a_payment_cannot_carry_another_order_below_it`
+- [x] **The agent can't block the owner:** `the_agent_cannot_cancel_what_the_owner_signed`, `a_payment_does_not_outgrow_an_order_the_owner_prepared`
+- [x] **Signatures can't be reused:** `a_payment_signature_works_once_in_time_and_only_for_what_it_says`, `only_the_agents_key_pays_and_only_with_its_own_kind_of_signature`
+- [x] **Limits and amounts:** `limits_are_inclusive_and_enforced`, `a_new_day_starts_at_midnight_and_time_running_out_does_not_help`, `zero_negative_and_huge_amounts_fail`, `a_refused_or_failed_payment_does_not_count`
+- [x] **Freeze and key change count at once:** `a_freeze_of_the_treasury_stops_the_purse_too`, `a_new_agent_key_retires_the_old_one_here_too`
+- [ ] **Proofs and professional audit:** not done

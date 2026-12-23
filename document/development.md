@@ -70,7 +70,7 @@ One process serves all of them. There is no hot reload: stop it and run `npm run
 
 When you change a rule in the contract, change these too:
 
-- `ERRORS` and the calls in `backend/src/treasury.ts`
+- `ERRORS` or `PURSE_ERRORS`, and the calls, in `backend/src/treasury.ts`
 - the signer app, in `signer/src/signing.rs`
-- both models in `smart-contract/verify/`, or the proofs fail
+- both models in `smart-contract/verify/`, or the proofs fail. They cover the treasury, not the purse
 - the tables in [smart-contract.md](smart-contract.md) and in `frontend/src/docs/reference.tsx`

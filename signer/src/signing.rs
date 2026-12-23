@@ -1,5 +1,5 @@
 //! What the owner sees and what the owner signs, both taken from the same bytes.
-//! Must match smart-contract/treasury and backend/src/treasury.ts.
+//! Must match smart-contract/treasury, smart-contract/purse and backend/src/treasury.ts.
 use ml_dsa::{ExpandedSigningKey, MlDsa65};
 use sha2::{Digest, Sha256};
 use sha3::Keccak256;
@@ -155,7 +155,7 @@ pub fn describe(call: &InvokeContractArgs, treasury: &ScAddress, usdc: &ScAddres
         return Ok(format!("Send {} USDC from the treasury to {to}. This can't be undone.", usd(amount)?));
     }
     if call.contract_address != *treasury {
-        return Err("This request is for a contract that is not your treasury.".into());
+        return describe_purse(call).unwrap_or(Err("This request is for a contract that is not your treasury.".into()));
     }
     match (&*name, &call.args[..]) {
         ("set_policy", [ScVal::Map(Some(map))]) => {
@@ -204,6 +204,32 @@ pub fn describe(call: &InvokeContractArgs, treasury: &ScAddress, usdc: &ScAddres
             usd(total)?
         )),
         _ => Err(unknown()),
+    }
+}
+
+/// An order for the agent's purse, or None. This app can't know which contract is the purse, so the text names it. An
+/// order signed for a false one does nothing to the treasury: it allows no transfer, and no other call below it.
+fn describe_purse(call: &InvokeContractArgs) -> Option<Result<String, String>> {
+    let purse = &call.contract_address;
+    match (&*call.function_name.to_string(), &call.args[..]) {
+        ("set_limits", [ScVal::Map(Some(map))]) => {
+            let [day, payment] = &map.0[..] else { return None };
+            if [&day.key, &payment.key] != ["per_day", "per_payment"].map(symbol).each_ref() {
+                return None;
+            }
+            Some(usd(&payment.val).and_then(|payment| {
+                let day = usd(&day.val)?;
+                Ok(format!("Let the agent pay up to {payment} USDC at once and {day} USDC per day from the purse {purse}."))
+            }))
+        }
+        ("set_payee", [ScVal::Address(payee), ScVal::Bool(true)]) => {
+            Some(Ok(format!("Let the agent pay {payee} from the purse {purse}.")))
+        }
+        ("set_payee", [ScVal::Address(payee), ScVal::Bool(false)]) => {
+            Some(Ok(format!("Stop the agent from paying {payee} from the purse {purse}.")))
+        }
+        ("take_back", []) => Some(Ok(format!("Move all the USDC in the purse {purse} back to the treasury."))),
+        _ => None,
     }
 }
 
@@ -307,6 +333,27 @@ mod tests {
         refused(9, &|c| arg(c, 0, itself.clone()));
         refused(9, &|c| c.contract_address = other.clone());
         refused(9, &|c| arg(c, 0, ScVal::Bool(true)));
+        // The purse's orders sent to the treasury or USDC, the treasury's to the purse, and what the purse's owner can't order.
+        let purse = all[18].0.contract_address.clone();
+        for n in 18..22 {
+            refused(n, &|c| c.contract_address = TREASURY.parse().unwrap());
+            refused(n, &|c| c.contract_address = other.clone());
+        }
+        for n in [0, 1, 3, 5, 6, 7, 9] {
+            refused(n, &|c| c.contract_address = purse.clone());
+        }
+        refused(21, &|c| c.function_name = ScSymbol("take_all".try_into().unwrap()));
+        refused(21, &|c| c.args = vec![ScVal::Address(other.clone())].try_into().unwrap());
+        refused(19, &|c| arg(c, 0, ScVal::Bool(true)));
+        refused(19, &|c| arg(c, 1, ScVal::U32(1)));
+        // The treasury's limits are not the purse's.
+        refused(18, &|c| c.args = all[0].0.args.clone());
+        refused(18, &|c| {
+            let ScVal::Map(Some(map)) = &c.args[0] else { panic!() };
+            let mut limits = map.0.to_vec();
+            limits[1].val = ScVal::from(-1i128);
+            arg(c, 0, ScVal::Map(Some(ScMap(limits.try_into().unwrap()))));
+        });
         // Limits with a missing, an extra or a renamed entry.
         for name in ["per_day", "zzz"] {
             refused(0, &|c| {

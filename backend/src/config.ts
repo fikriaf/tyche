@@ -1,7 +1,7 @@
 import { Networks } from "@stellar/stellar-sdk";
 import { CHAINS, type Chain } from "./chains.ts";
 import { tokenAccount } from "./solana.ts";
-import { USDC, showAddress, toBytes32, toUnits, type Policy } from "./treasury.ts";
+import { USDC, showAddress, toBytes32, toUnits, type Policy, type PurseLimits } from "./treasury.ts";
 
 const env = process.env;
 /** The first setting that is there. */
@@ -69,4 +69,13 @@ export const config = {
   },
   /** Starting limits. The owner can change them later. */
   policy: { per_transfer: 100n * USDC, per_day: 250n * USDC, max_exposure: 400n * USDC, max_fee: USDC } as Policy,
+  /** The same for the purse the agent pays from. */
+  purse: { per_payment: USDC, per_day: 5n * USDC } as PurseLimits,
+  x402: {
+    /** How x402 calls the network. It has no name for a local one, so that one is ours. */
+    network: `stellar:${network}` as const,
+    /** What its packages are told instead, since they know no local network: testnet, at these addresses. */
+    as: "stellar:testnet" as const,
+    rpc: local ? { url: "http://localhost:8000/rpc", horizonUrl: "http://localhost:8000" } : undefined,
+  },
 };

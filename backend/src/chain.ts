@@ -1,7 +1,8 @@
 // Talks to Stellar. The sponsor is an ordinary Ed25519 account that only pays
 // fees: it cannot move treasury money.
+import { NULL_ACCOUNT } from "@stellar/stellar-sdk/contract";
 import {
-  Address, Asset, Keypair, Operation, TransactionBuilder, hash, humanizeEvents, rpc, scValToNative, xdr,
+  Account, Address, Asset, Keypair, Operation, TransactionBuilder, hash, humanizeEvents, rpc, scValToNative, xdr,
 } from "@stellar/stellar-sdk";
 import { config } from "./config.ts";
 import { invokeArgs, terms, type Call } from "./treasury.ts";
@@ -81,26 +82,42 @@ export async function bridged(
 }
 
 /**
- * Whether the network took the owner's signature `auth` for a USDC call from `startLedger` to `endLedger`, when it
- * expired. Undefined: this RPC no longer goes back that far. Throws when it can't tell yet.
- * Looks for the signature itself, because the transaction we know of may not be the one that carried it.
+ * The transaction in which the network took the signature `auth` for a USDC call by `account`, from `startLedger` to
+ * `endLedger`, when it expired. False if there is none. Undefined: this RPC no longer goes back that far. Throws when
+ * it can't tell yet. Looks for the signature itself, because the transaction we know of may not be the one that carried it.
  */
-export async function usedIn(usdc: string, treasury: string, auth: string, startLedger: number, endLedger: number) {
+export async function usedIn(usdc: string, account: string, auth: string, startLedger: number, endLedger: number) {
   if ((await server.getHealth()).oldestLedger > startLedger) return undefined;
   const limit = 10_000;
   const { events, latestLedger } = await server.getEvents({
     startLedger, endLedger: endLedger + 1, limit,
-    filters: [{ type: "contract", contractIds: [usdc], topics: [["*", new Address(treasury).toScVal().toXdr("base64"), "**"]] }],
+    filters: [{ type: "contract", contractIds: [usdc], topics: [["*", new Address(account).toScVal().toXdr("base64"), "**"]] }],
   });
   const wait = new Rejected("Stellar's server can't tell yet how the last try ended. Nothing was sent now. Try again in a minute.");
   if (latestLedger <= endLedger || events.length === limit) throw wait;
-  const signature = Buffer.from(auth, "base64").toString("hex");
   for (const hash of new Set(events.map((e) => e.txHash))) {
     const tx = await server.getTransaction(hash);
     if (tx.status !== rpc.Api.GetTransactionStatus.SUCCESS) throw wait;
-    if (tx.envelopeXdr.toXdr("hex").includes(signature)) return true;
+    if (carries(tx, auth)) return hash;
   }
   return false;
+}
+const carries = (tx: rpc.Api.GetSuccessfulTransactionResponse, auth: string) =>
+  tx.envelopeXdr.toXdr("hex").includes(Buffer.from(auth, "base64").toString("hex"));
+
+/** Whether the transaction `hash` went through and used the signature `auth`. */
+export async function carried(hash: string, auth: string) {
+  const tx = await server.getTransaction(hash);
+  return tx.status === rpc.Api.GetTransactionStatus.SUCCESS && carries(tx, auth);
+}
+
+/** A transaction that someone else will send and pay for. Its signatures are checked here, by simulating it. */
+export async function forOthers(call: Call, auth: xdr.SorobanAuthorizationEntry[]): Promise<string> {
+  const tx = new TransactionBuilder(new Account(NULL_ACCOUNT, "0"), { fee: "100", networkPassphrase: config.passphrase })
+    .addOperation(invoke(call, auth)).setTimeout(300).build();
+  const sim = await server.simulateTransaction(tx);
+  if (rpc.Api.isSimulationError(sim)) throw new Rejected(explain(sim));
+  return rpc.assembleTransaction(tx, sim).build().toXdr();
 }
 
 let queue: Promise<unknown> = Promise.resolve();

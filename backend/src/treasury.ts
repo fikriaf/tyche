@@ -1,5 +1,5 @@
 // Shared by the backend (agent key) and the browser (owner key): builds treasury
-// calls and signs them with ML-DSA-65. Must match smart-contract/treasury.
+// calls and signs them with ML-DSA-65. Must match smart-contract/treasury and purse.
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
 import {
@@ -11,6 +11,7 @@ const AUTH_CONTEXT = new TextEncoder().encode("quantum-safe-treasury-v1/auth");
 const TRANSFER_CONTEXT = new TextEncoder().encode("quantum-safe-treasury-v1/transfer");
 const FREEZE_CONTEXT = new TextEncoder().encode("quantum-safe-treasury-v1/freeze");
 const SIGN_IN_CONTEXT = new TextEncoder().encode("quantum-safe-treasury-v1/sign-in");
+const PAY_CONTEXT = new TextEncoder().encode("quantum-safe-treasury-v1/purse");
 /** How long a signature stays valid: about five minutes. */
 export const VALID_LEDGERS = 60;
 
@@ -57,6 +58,20 @@ export interface Status {
   frozen: boolean;
 }
 
+/** What the agent may pay out of its purse. */
+export interface PurseLimits {
+  per_payment: bigint;
+  per_day: bigint;
+}
+
+export interface PurseStatus {
+  treasury: string;
+  usdc: string;
+  limits: PurseLimits;
+  usage: { day: bigint; paid_today: bigint };
+  payees: string[];
+}
+
 export interface Call {
   contract: string;
   fn: string;
@@ -78,6 +93,19 @@ export const ERRORS = [
   "KeysMustDiffer",
   "AllowanceInUse",
 ];
+/** The same for the purse. */
+export const PURSE_ERRORS = [
+  "UnknownSigner",
+  "Frozen",
+  "NotAPayment",
+  "InvalidAmount",
+  "PayeeNotApproved",
+  "OverPaymentLimit",
+  "OverDailyLimit",
+  "InvalidLimits",
+  "InvalidPayee",
+  "TooManyPayees",
+];
 
 export const keyFromSeed = (seed: Uint8Array): Key => ml_dsa65.keygen(seed);
 export const keyHash = (publicKey: Uint8Array): Uint8Array => hash(publicKey);
@@ -96,6 +124,9 @@ export const policyVal = (p: Policy) =>
       max_fee: ["symbol", "i128"],
     },
   });
+
+export const purseLimitsVal = (limits: PurseLimits) =>
+  nativeToScVal(limits, { type: { per_payment: ["symbol", "i128"], per_day: ["symbol", "i128"] } });
 
 /** Every call the owner can sign as the treasury account. */
 export const calls = {
@@ -126,6 +157,13 @@ export const calls = {
   }),
   /** All the USDC that is there when it lands. A refill just before can't make it fail. */
   withdrawAll: (treasury: string, to: string): Call => ({ contract: treasury, fn: "withdraw_all", args: [new Address(to).toScVal()] }),
+  setPurseLimits: (purse: string, limits: PurseLimits): Call => ({ contract: purse, fn: "set_limits", args: [purseLimitsVal(limits)] }),
+  setPayee: (purse: string, payee: string, approved: boolean): Call => ({
+    contract: purse,
+    fn: "set_payee",
+    args: [new Address(payee).toScVal(), bool(approved)],
+  }),
+  takeBack: (purse: string): Call => ({ contract: purse, fn: "take_back", args: [] }),
 };
 
 /** What signing `call` does, read back from the call itself. */
@@ -152,6 +190,12 @@ export function describe({ contract, fn, args }: Call): string {
       return `Send ${exact(c)} USDC from the treasury to ${b}. This can't be undone.`;
     case "withdraw_all":
       return `Send all the USDC in the treasury to ${a}. This can't be undone.`;
+    case "set_limits":
+      return `Let the agent pay up to ${exact(a.per_payment)} USDC at once and ${exact(a.per_day)} USDC per day from the purse ${contract}.`;
+    case "set_payee":
+      return b ? `Let the agent pay ${a} from the purse ${contract}.` : `Stop the agent from paying ${a} from the purse ${contract}.`;
+    case "take_back":
+      return `Move all the USDC in the purse ${contract} back to the treasury.`;
     default:
       throw new Error(`This app does not sign ${fn}.`);
   }
@@ -221,32 +265,32 @@ const invocation = (call: Call) =>
     subInvocations: [],
   });
 
-/** Payload hash, then the treasury's address: see __check_auth. */
-const authMessage = (payload: Uint8Array, treasury: string) => {
-  const address = new Address(treasury).toScVal().toXdr();
+/** Payload hash, then the account's address: see __check_auth. */
+const authMessage = (payload: Uint8Array, account: string) => {
+  const address = new Address(account).toScVal().toXdr();
   const message = new Uint8Array(payload.length + address.length);
   message.set(payload);
   message.set(address, payload.length);
   return message;
 };
 
-/** Signs `call` as the treasury account. Only the owner key is accepted. */
-export function signCall(
-  key: Key,
-  treasury: string,
-  call: Call,
-  network: { passphrase: string; ledger: number },
-): Promise<xdr.SorobanAuthorizationEntry> {
-  return authorizeInvocation({
-    publicKey: treasury,
+interface Network { passphrase: string; ledger: number }
+const signAs = (key: Key, account: string, context: Uint8Array, call: Call, network: Network, ledgers: number) =>
+  authorizeInvocation({
+    publicKey: account,
     networkPassphrase: network.passphrase,
-    validUntilLedgerSeq: network.ledger + VALID_LEDGERS,
+    validUntilLedgerSeq: network.ledger + ledgers,
     invocation: invocation(call),
-    signer: async (_preimage, payload) => ({
-      signatureScVal: signatureVal(key, authMessage(payload, treasury), AUTH_CONTEXT),
-    }),
+    signer: async (_preimage, payload) => ({ signatureScVal: signatureVal(key, authMessage(payload, account), context) }),
   });
-}
+
+/** Signs `call` as the treasury account. Only the owner key is accepted. */
+export const signCall = (key: Key, treasury: string, call: Call, network: Network): Promise<xdr.SorobanAuthorizationEntry> =>
+  signAs(key, treasury, AUTH_CONTEXT, call, network, VALID_LEDGERS);
+
+/** Signs a payment as the purse account. Only the agent's key is accepted, and only for a USDC transfer. */
+export const signPayment = (key: Key, purse: string, call: Call, network: Network, ledgers: number): Promise<xdr.SorobanAuthorizationEntry> =>
+  signAs(key, purse, PAY_CONTEXT, call, network, ledgers);
 
 /** The last ledger that takes the signature. */
 export const expires = ({ credentials }: xdr.SorobanAuthorizationEntry) =>

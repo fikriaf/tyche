@@ -39,7 +39,7 @@ await fetch(`${url}//`);
 assert.ok((await api("account")).ok);
 pass("an odd address does not stop the server");
 
-for (const [path, body] of [["state"], ["money"], ["setup", {}], ["request", {}], ["agent-key", {}]] as [string, object?][])
+for (const [path, body] of [["state"], ["money"], ["setup", {}], ["request", {}], ["agent-key", {}], ["purse", {}], ["pay", {}]] as [string, object?][])
   assert.equal((await api(path, body)).code, 401, path);
 pass("without a session the server says and does nothing");
 const me = { name: "e2e", password: toHex(crypto.getRandomValues(new Uint8Array(16))) };
@@ -127,6 +127,48 @@ const unsigned = new xdr.SorobanAuthorizationEntry({
 assert.equal((await api("owner", { call: invokeArgs(free).toXdr("base64"), auth: unsigned.toXdr("base64") })).error, "UnknownSigner");
 pass("a call without a signature is refused");
 
+// ---------- the agent pays for something on the web ----------
+
+const pay = (url: string) => api("pay", { url });
+const refused = async (what: string, url: string, why: RegExp) => {
+  const r = await pay(url);
+  assert.equal(r.ok, false, what);
+  assert.match(r.error, why, what);
+  pass(`payment refused: ${what}`, r.error);
+};
+assert.ok((await api("purse", {})).ok);
+assert.equal((await api("purse", {})).code, 409);
+const { purse } = await api("state");
+const [data, dear, unknown] = purse.demo.urls;
+pass("purse created", purse.address);
+await refused("nobody is approved yet", data, /not approved/);
+await must("owner approves the shop as a payee", () => calls.setPayee(purse.address, purse.demo.payTo, true));
+await refused("the purse is empty", data, /holds only 0 USDC/);
+await must("owner funds the purse", (t, st) => calls.withdraw(t, st.usdc, purse.address, 10n * USDC));
+const bought = await pay(data);
+assert.ok(bought.ok, bought.error);
+assert.equal(bought.paid.status, "paid");
+assert.match(JSON.parse(bought.body).fee, /USDC$/);
+pass("agent paid over x402 and got the data", `${bought.paid.hash}  ${bought.body}`);
+const after = (await api("state")).purse;
+assert.deepEqual([after.balance, after.paidToday], [String(10n * USDC - USDC / 100n), String(USDC / 100n)]);
+assert.deepEqual([after.payments.length, after.payments[0].status, after.payments[0].delivered], [1, "paid", true]);
+await refused("over the limit", dear, /at most 1 USDC at once/);
+await refused("a payee nobody approved", unknown, /not approved/);
+await refused("this computer's own network", "http://127.0.0.1:8000/", /https/);
+await refused("a cloud's secret address", "https://169.254.169.254/", /private network/);
+// The server's own checks aside, the contract refuses them too.
+for (const [kind, want] of [["purse_over_limit", "OverPaymentLimit"], ["purse_stranger", "PayeeNotApproved"]]) {
+  assert.deepEqual(await api("attack", { kind }), { ok: true, code: 200, blocked: true, reason: want });
+  pass(`attack blocked: ${kind}`, want);
+}
+await must("owner lowers the purse's limits", () => calls.setPurseLimits(purse.address, { per_payment: USDC, per_day: USDC / 100n }));
+await refused("over the limit per day", data, /per day/);
+await must("owner raises them again", () => calls.setPurseLimits(purse.address, { per_payment: USDC, per_day: 5n * USDC }));
+assert.equal((await as(keyFromSeed(crypto.getRandomValues(new Uint8Array(32))), () => calls.takeBack(purse.address))).error, "UnknownSigner");
+pass("a stranger can't empty the purse");
+assert.equal((await api("state")).purse.balance, after.balance);
+
 const freeze = calls.setFrozen(s.treasury, true);
 const signedFreeze = {
   call: invokeArgs(freeze).toXdr("base64"), auth: (await signCall(owner, s.treasury, freeze, s)).toXdr("base64"),
@@ -136,6 +178,7 @@ assert.ok(frozen.ok, frozen.error);
 pass("owner freezes without a session", frozen.hash);
 assert.equal((await api("owner", signedFreeze, { cookie: "" })).code, 401);
 pass("the same freeze can't be sent again");
+await refused("the treasury is frozen", data, /Frozen/);
 await spend(BASE, 60);
 await spend(ETHEREUM, 60);
 await until("frozen", (s) => /froze/.test(s.thought));
@@ -161,6 +204,11 @@ const { agent } = await api("agent-key", {});
 await must("owner gives the agent a new key", (t) => calls.setAgent(t, fromHex(agent)));
 assert.equal((await api("state")).status.agent, agent);
 await must("owner unfreezes", (t) => calls.setFrozen(t, false));
+const later = await pay(data);
+assert.ok(later.ok, later.error);
+pass("agent pays with its new key", later.paid.hash);
+await must("owner takes the purse's money back", () => calls.takeBack(purse.address));
+assert.equal((await api("state")).purse.balance, "0");
 s = await until("two more top-ups", (s) => arrived(s, 4));
 assert.notEqual(s.transfers[0].domain, s.transfers[1].domain);
 // Two transfers of the first round used most of the day's 250 USDC. The model may leave some of its share.

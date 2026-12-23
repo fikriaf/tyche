@@ -3,6 +3,7 @@
 import { Address } from "@stellar/stellar-sdk";
 import {
   calls, fromHex, invokeArgs, keyFromSeed, keyHash, signCall, toBytes32, toHex, usd, type Call, type Key, type Policy,
+  type PurseLimits,
 } from "../../backend/src/treasury.ts";
 
 /** Amounts arrive as strings because JSON has no big integers. */
@@ -26,6 +27,8 @@ export interface State {
   balance?: string;
   /** Earlier wallets the treasury would still pay. */
   oldWallets?: Pick<Wallet, "domain" | "account">[];
+  /** What the agent may spend on the web. */
+  purse?: Purse;
   /** What the signer app was asked to sign, and how that ended. */
   request?: { call: string; answer?: string };
 }
@@ -48,6 +51,16 @@ export interface Wallet {
   thought?: string;
 }
 export type Transfer = { hash: string; amount: string; why: string; by: string; at: number; status: string; domain: number };
+export interface Purse {
+  address: string;
+  balance: string;
+  limits: Record<keyof PurseLimits, string>;
+  paidToday: string;
+  payees: string[];
+  payments: { url: string; payTo: string; amount: string; at: number; status: string; delivered: boolean; hash?: string }[];
+  /** A service on the local network that sells test data. */
+  demo?: { payTo: string; urls: string[] };
+}
 /** The state once a treasury exists. */
 export type Live = State & Required<Pick<State, "treasury" | "status">>;
 export const isLive = (state: State): state is Live => Boolean(state.treasury && state.status);
@@ -214,6 +227,12 @@ const REASONS: Record<string, string> = {
   InvalidSignature: "The ML-DSA signature is not valid.",
   KeysMustDiffer: "The agent and the owner need different keys.",
   AllowanceInUse: "Circle's contract still has an allowance that the owner gave it.",
+  NotAPayment: "The agent may only make USDC payments.",
+  PayeeNotApproved: "The owner never approved this payee.",
+  OverPaymentLimit: "This is more than one payment may be.",
+  InvalidLimits: "Limits cannot be negative.",
+  InvalidPayee: "This address can't be a payee.",
+  TooManyPayees: "The purse can't hold more payees. Remove one first.",
   "nonce already exists for address": "The earlier try did go through. Nothing was done twice.",
 };
 
@@ -297,6 +316,16 @@ export const isAddress = (value: string) => {
     return false;
   }
 };
+/** Anyone may ask for a purse. It is empty, and only the owner's signature does anything with it. */
+export const createPurse = () => api("purse", {});
+export const setPurseLimits = (state: Live, limits: PurseLimits) => send(state, calls.setPurseLimits(state.purse!.address, limits));
+export function setPayee(state: Live, payee: string, approved: boolean) {
+  if (!/^[GC]/.test(payee) || !isAddress(payee)) throw new Error("This is not a Stellar address. Check it for missing or wrong characters.");
+  return send(state, calls.setPayee(state.purse!.address, payee, approved));
+}
+export const takeBack = (state: Live) => send(state, calls.takeBack(state.purse!.address));
+/** Not signed by the owner: the agent pays with its own key, inside the purse's limits. */
+export const buy = (url: string) => api<{ body: string; paid?: { amount: string; payTo: string } }>("pay", { url });
 /** Throws, in words for the person, when money can't or shouldn't go to `to`. */
 export const withdrawal = (state: Live, to: string, amount: bigint) => {
   if (!/^[GC]/.test(to) || !isAddress(to)) throw new Error("This is not a Stellar address. Check it for missing or wrong characters.");

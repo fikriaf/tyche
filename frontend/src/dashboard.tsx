@@ -23,7 +23,8 @@ import { TopNav } from "@astryxdesign/core/TopNav";
 import { VStack } from "@astryxdesign/core/VStack";
 import { Theme } from "@astryxdesign/core/theme";
 import {
-  ArrowLeftRight, BookOpen, ChevronRight, ExternalLink, LayoutDashboard, Settings, SlidersHorizontal, UserRound, UsersRound, Waypoints,
+  ArrowLeftRight, BookOpen, ChevronRight, ExternalLink, LayoutDashboard, Settings, SlidersHorizontal, UserRound, UsersRound, WalletCards,
+  Waypoints,
 } from "lucide-react";
 import { describe, readCall } from "../../backend/src/treasury.ts";
 import { SignedOut, SignOut } from "./account.tsx";
@@ -36,6 +37,7 @@ import { Overview } from "./overview.tsx";
 import { Funds, Rules, Setup } from "./pages.tsx";
 import { CopyButton, explorer, Face, Home, networkName, RenewAgent, Treasury, useAct, useSettled, useTreasury } from "./parts.tsx";
 import { Unlock, useAutoLock } from "./password.tsx";
+import { PursePage } from "./purse.tsx";
 import { useSettings } from "./settings.ts";
 import { tycheTheme } from "./theme/tyche.js";
 import { api, hasApproved, holdsKey, isLive, isLocked, LOCK, SEED, setFrozen, spent, units, type Live, type State } from "./treasury.ts";
@@ -48,6 +50,7 @@ const PAGES = {
   flow: { title: "Money flow", icon: Waypoints },
   funds: { title: "Move funds", icon: ArrowLeftRight },
   rules: { title: "Rules", icon: SlidersHorizontal },
+  purse: { title: "Agent's purse", icon: WalletCards },
   access: { title: "Access", icon: UsersRound },
   settings: { title: "Settings", icon: Settings },
   profile: { title: "Profile", icon: UserRound },
@@ -157,6 +160,7 @@ function App() {
           {name === "flow" ? <Suspense fallback={<Loading />}><Flow /></Suspense>
             : name === "funds" ? <Funds tab={tab} />
             : name === "rules" ? <Rules />
+            : name === "purse" ? <PursePage />
             : name === "access" ? <Access />
             : name === "settings" ? <SettingsPage />
             : name === "profile" ? <Profile />

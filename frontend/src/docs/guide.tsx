@@ -258,6 +258,13 @@ export const guide: Record<string, Page> = {
           and freezes the rest.
         </P>
       ) },
+      { id: "purse", title: "Can the agent buy things on the web?", body: (
+        <P>
+          Only if you open the agent's purse, a second contract next to your treasury. You put a little USDC in it, choose
+          whom the agent may pay, and set a limit per payment and per day. The most the agent can lose is what is in the
+          purse. The services have to take payments with a standard called x402. We have only tried this on a local network.
+        </P>
+      ) },
       { id: "back", title: "Can I bring money back from another chain?", body: (
         <P>
           The app has no button for it yet. If you send USDC back to the treasury address yourself, record it under Move

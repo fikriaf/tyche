@@ -431,8 +431,8 @@ paths:
         - session: []
         - {}
       description: >-
-        Passes on the call, pays the network fee and waits for the result. It accepts the contract's owner functions and
-        USDC transfers out of the treasury. A withdrawal, also of everything, must be signed for at most 1,440 ledgers. About
+        Passes on the call, pays the network fee and waits for the result. It accepts the owner functions of the
+        treasury and its purse, and USDC transfers out of the treasury. A withdrawal, also of everything, must be signed for at most 1,440 ledgers. About
         five minutes is usual.
 
         A freeze that the owner signed and nobody used yet works without a session, so that a lost password never delays it.
@@ -512,6 +512,105 @@ paths:
         "421": { $ref: "#/components/responses/UnknownHost" }
         "500": { $ref: "#/components/responses/Fault" }
 
+  /api/purse:
+    post:
+      operationId: createPurse
+      tags: [Change]
+      summary: Create the agent's purse
+      description: >-
+        Deploys a second contract, from which the agent can pay for things on the web. It starts empty and without payees.
+        This works once per server.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+            example: {}
+      responses:
+        "200":
+          description: The purse exists.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [purse]
+                properties:
+                  purse: { $ref: "#/components/schemas/Contract" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/SignInFirst" }
+        "403": { $ref: "#/components/responses/OtherSite" }
+        "409":
+          description: There is no treasury yet, or there is a purse already.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: a purse already exists }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/NotJson" }
+        "421": { $ref: "#/components/responses/UnknownHost" }
+        "422": { $ref: "#/components/responses/Refused" }
+        "500": { $ref: "#/components/responses/Fault" }
+
+  /api/pay:
+    post:
+      operationId: buy
+      tags: [Change]
+      summary: Let the agent buy something
+      description: >-
+        The agent gets a web address, and pays for it from the purse with x402 when it costs money. It pays only a payee
+        that the owner approved, inside the purse's limits. No signature of the owner is needed. This can take up to two
+        minutes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url:
+                  type: string
+                  format: uri
+                  description: A public https address. On the local network also one of the test shop.
+      responses:
+        "200":
+          description: What the service answered.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [body]
+                properties:
+                  body: { type: string, description: The answer as text. It comes from a stranger. }
+                  paid:
+                    type: object
+                    description: The payment. Missing when the service wanted no money.
+                    required: [amount, payTo, status]
+                    properties:
+                      amount: { $ref: "#/components/schemas/Amount" }
+                      payTo: { $ref: "#/components/schemas/StellarAddress" }
+                      status: { $ref: "#/components/schemas/PaymentStatus" }
+                      hash: { $ref: "#/components/schemas/Hash" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/SignInFirst" }
+        "403": { $ref: "#/components/responses/OtherSite" }
+        "409":
+          description: There is no purse yet, or the agent is paying for something else right now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: create a purse first }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/NotJson" }
+        "421": { $ref: "#/components/responses/UnknownHost" }
+        "422":
+          description: Nothing was bought. The text says why, and whether money was taken.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: The price is 5 USDC. The purse pays at most 1 USDC at once. }
+        "500": { $ref: "#/components/responses/Fault" }
+
   /api/attack:
     post:
       operationId: tryAttack
@@ -529,7 +628,8 @@ paths:
               properties:
                 kind:
                   type: string
-                  enum: [over_limit, wrong_address, steal_usdc, raise_limits, forged_signature]
+                  enum: [over_limit, wrong_address, steal_usdc, raise_limits, forged_signature, purse_over_limit, purse_stranger]
+                  description: The last two are against the purse, which has to exist.
       responses:
         "200":
           description: What the contract said.
@@ -702,6 +802,55 @@ components:
       contentEncoding: base64
       description: The contract call, InvokeContractArgs as XDR.
 
+    StellarAddress:
+      type: string
+      pattern: "^[GC][A-Z2-7]{55}$"
+      description: An account or a contract on Stellar.
+    PaymentStatus:
+      type: string
+      enum: [sending, paid, unpaid, forgotten]
+      description: "sending: it can still be taken. unpaid: it never can. forgotten: Stellar's server no longer knows."
+    Purse:
+      type: object
+      description: What the agent may spend on the web. Missing until there is one.
+      required: [address, usdc, limits, paidToday, payees, balance, payments]
+      properties:
+        address: { $ref: "#/components/schemas/Contract" }
+        usdc: { $ref: "#/components/schemas/Contract" }
+        limits:
+          type: object
+          required: [per_payment, per_day]
+          properties:
+            per_payment: { $ref: "#/components/schemas/Amount" }
+            per_day: { $ref: "#/components/schemas/Amount" }
+        paidToday: { $ref: "#/components/schemas/Amount" }
+        payees:
+          type: array
+          description: Whom the agent may pay.
+          items: { $ref: "#/components/schemas/StellarAddress" }
+        balance: { $ref: "#/components/schemas/Amount" }
+        payments:
+          type: array
+          description: The last 20, newest first.
+          items:
+            type: object
+            required: [url, payTo, amount, at, status, delivered]
+            properties:
+              url: { type: string, format: uri }
+              payTo: { $ref: "#/components/schemas/StellarAddress" }
+              amount: { $ref: "#/components/schemas/Amount" }
+              at: { $ref: "#/components/schemas/Time" }
+              status: { $ref: "#/components/schemas/PaymentStatus" }
+              delivered: { type: boolean, description: Whether the service gave what was asked for. }
+              hash: { $ref: "#/components/schemas/Hash" }
+        demo:
+          type: object
+          description: The test shop, on the local network only.
+          required: [payTo, urls]
+          properties:
+            payTo: { $ref: "#/components/schemas/StellarAddress" }
+            urls: { type: array, items: { type: string, format: uri } }
+
     State:
       type: object
       required: [network, passphrase, ledger, sponsor, wallets, ai, thought, transfers]
@@ -739,6 +888,7 @@ components:
             properties:
               domain: { $ref: "#/components/schemas/Domain" }
               account: { $ref: "#/components/schemas/ChainAddress" }
+        purse: { $ref: "#/components/schemas/Purse" }
         request:
           type: object
           description: What the signer app was last asked to sign. Missing until somebody asks.

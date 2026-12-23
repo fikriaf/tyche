@@ -37,13 +37,17 @@ All of them need a session. The one exception is a freeze through `/api/owner`: 
 | GET | `/api/money` | USDC that went in or out, the last 1,000 | |
 | GET | `/api/rates` | What one US dollar is worth in other currencies | |
 | POST | `/api/setup` | Creates the treasury. Body: `owner`, a public key in hex | That there is no treasury yet |
+| POST | `/api/purse` | Creates the agent's purse, empty and without payees | That there is no purse yet |
+| POST | `/api/pay` | The agent gets a web address, and pays for it over x402 when it costs money. Body: `url` | A payee the owner approved, and room in the purse's limits |
 | POST | `/api/request` | Leaves a call for the signer app. Body: `call` | |
 | POST | `/api/owner` | Sends a call that the owner signed. Body: `call` and `auth` | The owner's signature |
 | POST | `/api/agent-key` | Prepares a new agent key and returns its hash. It works only after the owner signs `set_agent` | |
 | POST | `/api/attack` | For tests: tries an attack against the live contract without sending it. Body: `kind` | |
 | POST | `/api/demo/spend` | For demos: a wallet spends money. Body: `amount` in USDC, and `domain`, the chain's number (the first wallet without it) | The local network |
 
-`call` is `InvokeContractArgs` and `auth` is `SorobanAuthorizationEntry`, both as XDR in base64. `/api/owner` accepts only the contract's owner functions and USDC transfers out of the treasury.
+`call` is `InvokeContractArgs` and `auth` is `SorobanAuthorizationEntry`, both as XDR in base64. `/api/owner` accepts only the owner functions of the treasury and its purse, and USDC transfers out of the treasury.
+
+`/api/pay` needs no signature, because it uses the agent's key. So every session can make the agent buy from approved payees, inside the purse's limits. `purse` in `/api/state` holds the purse's address, balance, limits, payees and last 20 payments.
 
 ## Errors
 
@@ -55,9 +59,9 @@ Every error is `{ "error": "..." }`.
 | 401 | No session, or it has ended |
 | 403 | A wrong password, setup code or key, or a request from another site |
 | 404 | No such route |
-| 409 | No treasury or account yet, or there already is one. Also a withdrawal that was sent before: the text says how that ended |
+| 409 | No treasury or purse yet, or there already is one. Another payment is running. Also a withdrawal that was sent before: the text says how that ended |
 | 413, 415 | The body is too large, or not JSON |
 | 421 | The server was opened under a name that is not its own. This stops DNS rebinding |
-| 422 | The contract or the network refused the call. The text is the reason, such as `OverDailyLimit` |
+| 422 | The contract or the network refused the call. The text is the reason, such as `OverDailyLimit`. From `/api/pay`, also why nothing was bought, in words for the person |
 | 429 | Too many wrong passwords. The text says how long to wait |
 | 500 | A fault in the server or a service it needs. The server's log has the details |

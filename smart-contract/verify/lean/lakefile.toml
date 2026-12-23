@@ -1,0 +1,9 @@
+name = "treasury"
+defaultTargets = ["Treasury", "replay"]
+
+[[lean_lib]]
+name = "Treasury"
+
+[[lean_exe]]
+name = "replay"
+root = "Replay"

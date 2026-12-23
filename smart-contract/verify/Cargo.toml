@@ -1,0 +1,3 @@
+[workspace]
+resolver = "2"
+members = ["model", "stub-macros", "stub-sdk", "treasury-on-stub", "source"]

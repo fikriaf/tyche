@@ -1,0 +1,11 @@
+[package]
+name = "source"
+version = "0.1.0"
+edition = "2021"
+publish = false
+[dependencies]
+model = { path = "../model" }
+soroban-sdk = { path = "../stub-sdk" }
+treasury = { path = "../treasury-on-stub" }
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }

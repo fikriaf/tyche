@@ -6,6 +6,7 @@ import { Address, Keypair, Operation, Asset, nativeToScVal, xdr } from "@stellar
 import { advise, decide, usd, type View } from "./agent.ts";
 import * as chain from "./chain.ts";
 import { config } from "./config.ts";
+import { knownHost, ownerMay, pathOf, signedFor } from "./guard.ts";
 import { circleRemote, mockRemote, type Remote } from "./remote.ts";
 import {
   BASE_DOMAIN, ERRORS, USDC, bytes, calls, evmToBytes32, fromHex, keyFromSeed, keyHash, policyVal, signCall, signTransfer, toHex,
@@ -262,8 +263,9 @@ const routes: Record<string, (body: any) => Promise<unknown>> = {
     } catch {
       throw new BadRequest("auth and call must be base64 XDR");
     }
-    if (call.contract !== saved.treasury && call.contract !== (await status()).usdc)
-      throw new BadRequest("only treasury and USDC calls are relayed");
+    if (!signedFor(entry, saved.treasury!)) throw new BadRequest("only calls signed for the treasury are relayed");
+    if (!ownerMay(call, saved.treasury!, (await status()).usdc))
+      throw new BadRequest("only owner actions and USDC withdrawals are relayed");
     return { hash: (await chain.submit(sponsor, call, [entry])).hash };
   },
   /** Runs the attack against the live contract with a real signature. Nothing is sent. */
@@ -312,16 +314,18 @@ async function readJson(req: IncomingMessage) {
 }
 
 async function handle(req: IncomingMessage, res: ServerResponse) {
-  const path = new URL(req.url ?? "/", "http://x").pathname;
   const reply = (code: number, body: unknown) => {
     res.writeHead(code, { "content-type": "application/json", "cache-control": "no-store" });
     res.end(JSON.stringify(body, (_k, v) => (typeof v === "bigint" ? v.toString() : v)));
   };
   try {
+    if (!knownHost(req.headers.host, config)) throw new BadRequest("unknown host", 421);
+    const path = pathOf(req.url);
+    if (!path) throw new BadRequest("invalid path");
     const route = `${req.method} ${path}`;
     if (Object.hasOwn(routes, route)) return reply(200, await routes[route](req.method === "POST" ? await readJson(req) : {}));
     if (req.method !== "GET" || path.startsWith("/api/")) return reply(404, { error: "not found" });
-    const asset = join(dist, path === "/" ? "index.html" : path);
+    const asset = join(dist, path === "/" ? "index.html" : extname(path) ? path : `${path}.html`);
     if (!asset.startsWith(dist) || !types[extname(asset)] || !existsSync(asset)) return reply(404, { error: "not found" });
     res.writeHead(200, {
       "content-type": types[extname(asset)],
@@ -333,7 +337,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (error instanceof BadRequest) return reply(error.status, { error: error.message });
     if (error instanceof chain.Rejected) return reply(422, { error: error.message });
     console.error(error);
-    reply(500, { error: (error as Error).message });
+    reply(500, { error: "internal error, see the server log" });
   }
 }
 

@@ -390,20 +390,23 @@ async function look(s: Status, ledger: number): Promise<{ wallet: Wallet; view: 
   const seen = await Promise.all(chains.map(async (c) => {
     const wallet = config.wallets.find((w) => w.chain === c);
     const own = open.filter((t) => whereTo(t).domain === c.domain);
+    let doing = `check ${c.name}`;
     try {
       const there = await within(20_000, lookAt(c, own, wallet));
       for (const t of own)
         t.status = there.minted.includes(t.hash) ? "arrived" : there.undelivered.includes(t.hash) ? "undelivered" : "burned";
       if (!wallet) return [];
+      const isApproved = await approved(wallet);
+      doing = `get the bridge fee for ${c.name}`;
       const view: View = {
         name: c.name, floor: wallet.floor, target: wallet.target, remote: there.balance, inFlight: onTheWay(wallet),
         trouble: there.trouble, treasury: here, fee: await remote.fee(c, wallet.target), policy: s.policy, usage: s.usage,
-        frozen: s.frozen, approved: await approved(wallet),
+        frozen: s.frozen, approved: isApproved,
       };
       return [{ wallet, view }];
     } catch (error) {
       // The other chains go on.
-      thoughts.set(c.domain, `Can't check ${c.name}: ${(error as Error).message}`);
+      thoughts.set(c.domain, `Can't ${doing}: ${(error as Error).message}`);
       return [];
     }
   }));

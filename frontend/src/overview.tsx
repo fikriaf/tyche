@@ -23,7 +23,7 @@ import { agentNews, aiNews, alarm, blockedBy, friendly, OUTSIDE, walletNews } fr
 import { About, AddUsdc, Local, WalletAddress, useAct, useTreasury } from "./parts.tsx";
 import { useSettings } from "./settings.ts";
 import {
-  amount, api, exact, hasApproved, inWallets, onItsWay, recordSpent, setApproved, units, walletWords, type Transfer,
+  amount, api, exact, hasApproved, inWallets, onItsWay, setApproved, units, walletWords, type Transfer,
 } from "./treasury.ts";
 import { Vault } from "./vault.tsx";
 
@@ -96,30 +96,21 @@ function Next({ step }: { step: "approve" | "fund" }) {
 
 /** Money left the wallets. The treasury can't see why, so the owner says whether it was them. */
 function Spent() {
-  const { state, gone, refresh } = useTreasury();
-  const { busy, act, trouble } = useAct(refresh);
+  const { state, gone } = useTreasury();
   const stopped = blockedBy(state) === OUTSIDE;
   return (
     <Card padding={5}>
-      <VStack gap={3}>
-        <HStack justify="between" align="center" gap={4} wrap="wrap">
-          <VStack gap={1} className="spent">
-            <Heading level={2}>Did you spend {exact(gone)}{state.wallets.length === 1 && ` on ${state.wallets[0].name}`}?</Heading>
-            <About>
-              It has left your {walletWords(state)}, bridge fees included.{" "}
-              {stopped ? "Refills have stopped until you record it." : "Record it to make room for more refills."}{" "}
-              {state.status.frozen ? "If it wasn't you, keep transfers frozen." : "If it wasn't you, freeze transfers."}
-            </About>
-          </VStack>
-          <Button
-            label="Yes, record it"
-            variant={stopped ? "primary" : "secondary"}
-            isLoading={busy}
-            onClick={() => act(() => recordSpent(state, gone), `Recorded ${exact(gone)} as spent.`)}
-          />
-        </HStack>
-        {trouble}
-      </VStack>
+      <HStack justify="between" align="center" gap={4} wrap="wrap">
+        <VStack gap={1} className="spent">
+          <Heading level={2}>Did you spend {exact(gone)}{state.wallets.length === 1 && ` on ${state.wallets[0].name}`}?</Heading>
+          <About>
+            It has left your {walletWords(state)}, bridge fees included.{" "}
+            {stopped ? "Refills have stopped until you record it." : "Record it to make room for more refills."}{" "}
+            {state.status.frozen ? "If it wasn't you, keep transfers frozen." : "If it wasn't you, freeze transfers."}
+          </About>
+        </VStack>
+        <Button label="Review it" variant={stopped ? "primary" : "secondary"} href="#funds/record" />
+      </HStack>
     </Card>
   );
 }
@@ -281,7 +272,7 @@ function Meter({ label, used, limit, note, isGold }: { label: string; used: bigi
         hasValueLabel
         formatValueLabel={() => `${amount(used)} of ${amount(limit)}`}
       />
-      <Text type="supporting" color="secondary">{full ? `Limit reached. ${note}` : note}</Text>
+      <Text type="supporting" color="secondary">{full ? "Limit reached." : `${amount(limit - used)} left.`} {note}</Text>
     </VStack>
   );
 }

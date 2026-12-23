@@ -10,7 +10,7 @@ import { after, before, test } from "node:test";
 import {
   Account, Address, Keypair, Networks, Operation, SorobanDataBuilder, StrKey, TransactionBuilder, nativeToScVal, scValToNative, xdr,
 } from "@stellar/stellar-sdk";
-import { USDC, calls, invokeArgs, keyFromSeed, keyHash, readCall, signCall, signIn, toHex, type Call } from "../src/treasury.ts";
+import { USDC, calls, fromHex, invokeArgs, keyFromSeed, keyHash, readCall, signCall, signIn, toHex, type Call } from "../src/treasury.ts";
 
 const passphrase = Networks.STANDALONE;
 const contract = (n: number) => StrKey.encodeContract(new Uint8Array(32).fill(n));
@@ -72,7 +72,8 @@ function record({ nonce }: Tx) {
 }
 /** Like the network: it takes each signature once, until it expires. */
 const refuses = (t: Tx) =>
-  ["status", "balance", "is_approved"].includes(t.call.fn) ? undefined
+  // The agent signs an argument instead, and the treasury itself would refuse a second one with the same number.
+  ["status", "balance", "is_approved", "bridge"].includes(t.call.fn) ? undefined
     : stellar.ledger > t.until ? "signature has expired"
     : stellar.landed.some((l) => l.nonce === t.nonce) ? "nonce already exists for address" : undefined;
 function land(t: Tx) {
@@ -82,11 +83,19 @@ function land(t: Tx) {
   stellar.landed.push({ ...t, amount, ledger: ++stellar.ledger });
 }
 
-const status = nativeToScVal({
-  owner: keyHash(key.publicKey), agent: hashOf(9), usdc: new Address(usdc), messenger: new Address(contract(3)),
-  policy: { per_transfer: 0n, per_day: 0n, max_exposure: 0n, max_fee: 0n },
-  usage: { day: 0n, sent_today: 0n, exposure: 0n, returned: 0n, transfers: 0n }, frozen: false,
-});
+/** What the treasury says about itself. Its transfers count only once `isAgentIn`: until then the server's agent has no job. */
+let isAgentIn = false;
+const agentSeed = "00".repeat(32);
+const bridged = () => stellar.landed.filter((t) => t.call.fn === "bridge");
+function status() {
+  const sent = bridged().reduce((sum, t) => sum + (scValToNative(t.call.args[0]).amount as bigint), 0n), limit = isAgentIn ? 1_000n * USDC : 0n;
+  return nativeToScVal({
+    owner: keyHash(key.publicKey), agent: isAgentIn ? keyHash(keyFromSeed(fromHex(agentSeed)).publicKey) : hashOf(9),
+    usdc: new Address(usdc), messenger: new Address(contract(3)),
+    policy: { per_transfer: limit, per_day: limit, max_exposure: limit, max_fee: limit },
+    usage: { day: 0n, sent_today: sent, exposure: sent, returned: 0n, transfers: BigInt(bridged().length) }, frozen: false,
+  });
+}
 const account = "AAAAAAAAAAAyfhQkzVjUmAgGBCyYWgkd3noTeZLWHlXNOHxi+UV4mQAAABdIbolmAAArrwAAAAgAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAADAAAAAAAALA4AAAAAaytp2g==";
 
 /** The emptiest XDR that the SDK still reads. */
@@ -102,7 +111,7 @@ const methods: Record<string, (p: any) => unknown> = {
     if (error) return { latestLedger: stellar.ledger, error };
     return {
       latestLedger: stellar.ledger, minResourceFee: "1", transactionData: new SorobanDataBuilder().build().toXdr("base64"),
-      results: [{ auth: [], xdr: (tx.call.fn === "status" ? status
+      results: [{ auth: [], xdr: (tx.call.fn === "status" ? status()
         : tx.call.fn === "balance" ? nativeToScVal(stellar.balance, { type: "i128" })
         : xdr.ScVal.scvBool(true)).toXdr("base64") }],
     };
@@ -126,13 +135,24 @@ const methods: Record<string, (p: any) => unknown> = {
     const tx = stellar.landed.find((t) => t.hash === hash && t.ledger >= stellar.oldest), lost = stellar.failed.find((t) => t.hash === hash);
     return {
       latestLedger: stellar.ledger, oldestLedger: stellar.oldest, status: tx ? "SUCCESS" : lost ? "FAILED" : "NOT_FOUND",
-      ...((tx ?? lost) && { envelopeXdr: (tx ?? lost)!.envelope, resultXdr: zeros(20), resultMetaXdr: tx ? record(tx) : zeros(8) }),
+      ...((tx ?? lost) && { envelopeXdr: (tx ?? lost)!.envelope, resultXdr: zeros(20), resultMetaXdr: tx?.until ? record(tx) : zeros(8) }),
     };
   },
   getEvents({ startLedger, endLedger, filters }) {
     const latestLedger = stellar.ledger - stellar.behind;
     if (startLedger < stellar.oldest || startLedger > latestLedger) throw new Error("startLedger must be within the ledger range");
-    const [[, from]] = filters[0].topics;
+    const [[name, from]] = filters[0].topics;
+    if (name === xdr.ScVal.scvSymbol("bridged").toXdr("base64"))
+      return {
+        latestLedger, oldestLedger: stellar.oldest, cursor: "",
+        events: bridged().map(({ hash, ledger, call: { args: [sent] } }) => {
+          const { domain, recipient } = scValToNative(sent);
+          return {
+            id: hash, type: "contract", ledger, contractId: treasury, txHash: hash, value: sent.toXdr("base64"),
+            topic: [name, nativeToScVal(domain, { type: "u32" }).toXdr("base64"), nativeToScVal(recipient).toXdr("base64")],
+          };
+        }),
+      };
     assert.equal(from, new Address(treasury).toScVal().toXdr("base64"));
     const seen = stellar.landed.filter((t) =>
       t.amount !== undefined && filters[0].contractIds.includes(usdc) && t.ledger >= startLedger && t.ledger < endLedger && t.ledger <= latestLedger);
@@ -175,11 +195,25 @@ const api = async (path: string, body?: unknown, cookie = session) => {
   if (path === "account/key" && res.ok) session = res.headers.getSetCookie()[0].split(";")[0];
   return { ok: res.ok, code: res.status, ...(await res.json()) };
 };
-async function start() {
+/** Circle's API and Base, where the wallet is empty and nothing arrives. */
+const outside = { fee: undefined as unknown, asked: 0 };
+const others = createServer(async (req, res) => {
+  let body = "";
+  for await (const chunk of req) body += chunk;
+  const answer = (code: number, x: unknown) => res.writeHead(code, { "content-type": "application/json" }).end(JSON.stringify(x));
+  if (body) return answer(200, { result: JSON.parse(body).method === "eth_blockNumber" ? "0x1000" : "0x0" });
+  if (!req.url!.includes("/fees/")) return answer(404, {});
+  outside.asked++;
+  if (outside.fee === undefined) return void req.socket.destroy();
+  answer(200, outside.fee);
+});
+async function start(everyMs = 1e9) {
   const rpcUrl = `http://127.0.0.1:${(rpc.address() as AddressInfo).port}`;
   app = spawn(process.execPath, ["--input-type=module", "-e", `
     const { config } = await import("${src}config.ts");
-    Object.assign(config, { rpcUrl: "${rpcUrl}", port: ${port}, network: "${network}", everyMs: 1e9 });
+    Object.assign(config, { rpcUrl: "${rpcUrl}", port: ${port}, network: "${network}", everyMs: ${everyMs} });
+    config.wallets = config.wallets.filter((w) => w.chain.name === "Base");
+    config.circle.iris = config.rpc[6] = "http://127.0.0.1:${(others.address() as AddressInfo).port}";
     await import("${src}chain.ts"); // the last to need config.local, for plain http
     config.local = false;
     await import("${src}server.ts");
@@ -192,29 +226,31 @@ async function start() {
   assert.ok(opened.ok, opened.error);
 }
 /** Ends the server that crashed, or this one, and starts it again. */
-async function restart() {
+async function restart(everyMs?: number) {
   if (app.exitCode === null && app.signalCode === null) {
     app.kill("SIGKILL");
     await new Promise((done) => app.once("exit", done));
   }
-  await start();
+  await start(everyMs);
 }
 
 before(async () => {
   await new Promise<void>((done) => rpc.listen(0, "127.0.0.1", done));
+  await new Promise<void>((done) => others.listen(0, "127.0.0.1", done));
   const free = createServer();
   await new Promise<void>((done) => free.listen(0, "127.0.0.1", done));
   port = (free.address() as AddressInfo).port;
   await new Promise((done) => free.close(done));
   mkdirSync(folder, { recursive: true });
   writeFileSync(join(folder, `${network}.json`), JSON.stringify({
-    sponsor: Keypair.random().secret(), agentSeed: "00".repeat(32), wallets: [], transfers: [], treasury,
+    sponsor: Keypair.random().secret(), agentSeed, wallets: [], transfers: [], treasury,
   }));
   await start();
 });
 after(() => {
   app.kill("SIGKILL");
   rpc.close();
+  others.close();
   rmSync(join(folder, `${network}.json`));
 });
 
@@ -490,4 +526,30 @@ test("harmless calls can be repeated as before", async () => {
 
 test("a public key that is no key is refused, not a crash", async () => {
   for (const owner of [undefined, "", "xy".repeat(1952), "ab".repeat(1951), "ab".repeat(1952) + " "]) assert.equal((await api("setup", { owner })).code, 400);
+});
+
+// ---------- the agent ----------
+
+test("without a fee from Circle nothing is sent, and one transfer once it is back", async () => {
+  isAgentIn = true;
+  await restart(100);
+  /** After the agent has looked a few times more. */
+  const later = async () => {
+    for (const enough = outside.asked + 4; outside.asked < enough;) await new Promise((r) => setTimeout(r, 50));
+    return api("state");
+  };
+  const quote = { finalityThreshold: 2000, minimumFee: 0, forwardFee: { med: 200_000 } };
+  for (const [fee, why] of [[undefined, /did not answer/], [[{ ...quote, forwardFee: { med: -5 } }], /no standard fee quote/]] as const) {
+    outside.fee = fee;
+    const { wallets: [base], transfers } = await later();
+    assert.match(base.thought, /^Can't get the bridge fee for Base: /);
+    assert.match(base.thought, why);
+    assert.equal(base.balance, "0", "the balance can still be read");
+    assert.deepEqual([bridged().length, transfers.length], [0, 0]);
+  }
+  outside.fee = [quote];
+  while (!bridged().length) await new Promise((r) => setTimeout(r, 50));
+  const { transfers } = await later();
+  assert.deepEqual([bridged().length, transfers.length], [1, 1]);
+  assert.equal(transfers[0].amount, String(1_002n * USDC / 10n), "the target and the fee");
 });

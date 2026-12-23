@@ -11,6 +11,8 @@ export const friendly = (why: string) => why
 export const OUTSIDE = "the limit for money outside at once";
 const OLD_KEY = "a key your treasury does not accept", FEE = "a high bridge fee";
 const isFee = ({ thought = "" }: Wallet) => /^The bridge fee .+ is over the limit/.test(thought);
+/** Circle does not say what the bridge costs, so nothing can be sent. The balance can still be read. */
+const isFeeUnknown = ({ thought = "" }: Wallet) => thought.startsWith("Can't get the bridge fee");
 /** What keeps the agent from sending any refill, in the words of friendly(). */
 export function blockedBy({ thought, status, wallets }: Live) {
   const ready = wallets.filter((w) => w.approved);
@@ -32,7 +34,7 @@ export const walletNews = (w: Wallet) =>
   w.balance === null || w.thought?.startsWith("Can't check") ? "Can't read it right now"
     : units(w.onTheWay) ? `${usd(units(w.onTheWay))} on its way`
     : !w.approved ? "Not approved yet"
-    : w.trouble ?? (isFee(w) ? "Waits for a lower bridge fee" : undefined);
+    : w.trouble ?? (isFee(w) ? "Waits for a lower bridge fee" : isFeeUnknown(w) ? "Bridge fee unavailable, trying again" : undefined);
 
 export function agentNews(state: Live) {
   const { thought, wallets, transfers, status: { frozen } } = state;
@@ -47,7 +49,9 @@ export function agentNews(state: Live) {
   const stale = /^Waiting for a treasury/.test(thought)
     || ready.some((w) => /^(The \w+ wallet is not approved|Transfers are frozen)/.test(w.thought ?? ""));
   const unread = ready.filter((w) => w.thought?.startsWith("Can't check")).map((w) => w.name);
+  const feeless = ready.filter(isFeeUnknown).map((w) => w.name);
   const trouble = ready.find((w) => w.trouble)?.trouble;
+  const low = ready.find((w) => / needs money but /.test(w.thought ?? ""));
   return {
     blocked,
     last: transfers.find((t) => t.status !== "failed"),
@@ -59,7 +63,8 @@ export function agentNews(state: Live) {
       : empty ? "Your treasury is empty. Add USDC and the agent can start."
       : stale ? `Checking the ${ours}.`
       : blocked === "the treasury balance" ? "Your treasury is almost empty. Add USDC for the next refill."
-      : blocked ? `Refills are stopped by ${blocked}.`
+      : blocked ? `${low ? `Your ${low.name} wallet is low. ` : ""}Refills are stopped by ${blocked}.`
+      : feeless.length ? `Circle's bridge fee for ${both(feeless)} is unavailable. Nothing is sent there until it is back. Trying again.`
       : isRetrying(state) ? "The last check failed. Trying again."
       : trouble ? `${trouble}.`
       : unread.length ? `Can't check ${both(unread)} right now. Trying again.`
@@ -70,6 +75,7 @@ export function agentNews(state: Live) {
       : empty || blocked === "the treasury balance" ? "After you add USDC"
       : blocked === OLD_KEY ? "After you change the agent's key"
       : blocked === FEE ? "When the bridge fee drops"
+      : feeless.length === ready.length ? "When Circle tells the bridge fee again"
       : blocked === "today's limit" ? "After midnight UTC, or when you raise the daily limit"
       : blocked === OUTSIDE ? "After you record spent money, or raise the limit"
       : blocked === "the per-transfer limit" ? "After you raise the limit per transfer"

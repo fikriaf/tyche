@@ -6,8 +6,8 @@ import { describe, keyFromSeed, keyHash, readCall, toHex, toUnits } from "../../
 // treasury.ts opens the owner key it finds in the browser as it loads.
 const seed = "5a".repeat(32);
 Object.assign(globalThis, { localStorage: { getItem: (key: string) => (key === "owner-seed" ? seed : null) } });
-const { ASKED, exact, plain, recordSpent, spent, withdrawal } = await import("../src/treasury.ts");
-const { blockedBy } = await import("../src/news.ts");
+const { ASKED, exact, onItsWay, plain, recordSpent, spent, withdrawal } = await import("../src/treasury.ts");
+const { agentNews, blockedBy, walletNews } = await import("../src/news.ts");
 type Live = Parameters<typeof recordSpent>[0];
 
 const USDC = 10_000_000;
@@ -26,6 +26,15 @@ test("money counts as spent only when it is neither in a wallet nor on its way",
   assert.equal(left(100, 0, refill(100, "sending")), 0);
   assert.equal(left(100, 0, refill(100, "undelivered")), 0);
   assert.equal(left(100, 100, refill(50, "failed"), refill(100, "arrived")), 0);
+});
+test("an old refill that never arrived is still on its way after 20 newer ones", () => {
+  // The server sends the last 20 and older ones that are still open.
+  const newer = Array.from({ length: 20 }, () => refill(2, "arrived"));
+  for (const status of ["undelivered", "burned", "sending"]) {
+    assert.equal(Number(onItsWay({ transfers: [...newer, refill(25, status)] as any })) / USDC, 25);
+    assert.equal(left(65, 40, ...newer, refill(25, status)), 0);
+  }
+  for (const status of ["arrived", "failed"]) assert.equal(left(65, 40, ...newer, refill(25, status)), 25);
 });
 test("an unknown or larger Base balance never counts as spent", () => {
   assert.equal(left(100, null), 0);
@@ -110,4 +119,15 @@ test("an agent that can't send is not shown as working", () => {
   const fine = { approved: true, thought: "Base has 65.00 USDC, above the 50.00 USDC floor" };
   assert.equal(blockedBy(agent("", { approved: false, thought: "Arc needs money but today's limit leaves only 0 USDC" }, fine)), undefined);
   assert.equal(blockedBy(agent("", { approved: true, thought: "The bridge fee 1.20 USDC is over the limit" }, fine)), undefined);
+});
+test("a fee that Circle does not tell is not a balance that can't be read, and not a limit", () => {
+  const thought = "Can't get the bridge fee for Base: iris-api-sandbox.circle.com did not answer: ERR_TLS_CERT_ALTNAME_INVALID";
+  const wallet = { domain: 6, name: "Base", approved: true, balance: "0", onTheWay: "0", floor: "500000000", thought };
+  const state = { ...agent(`Could not act: ${thought}`, wallet), balance: "10000000000", transfers: [] } as unknown as Live;
+  assert.equal(walletNews(state.wallets[0]), "Bridge fee unavailable, trying again");
+  assert.match(agentNews(state).says, /^Circle's bridge fee for Base is unavailable\. Nothing is sent/);
+  assert.equal(blockedBy(state), undefined);
+  const full = "Base needs money but the exposure limit leaves only 0 USDC";
+  const stopped = { ...agent(full, { ...wallet, thought: full }), balance: "10000000000", transfers: [] } as unknown as Live;
+  assert.equal(agentNews(stopped).says, "Your Base wallet is low. Refills are stopped by the limit for money outside at once.");
 });

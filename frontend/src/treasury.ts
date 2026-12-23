@@ -299,12 +299,15 @@ export function spent({ status, wallets, transfers }: Pick<Live, "status" | "wal
   return gone > 0n ? gone : 0n;
 }
 let unclear: { amount: bigint; total: bigint } | undefined;
+/** What the owner signs to record `amount` more. */
+export const totalWith = (state: Live, amount: bigint) =>
+  unclear?.amount === amount ? unclear.total : units(state.status.usage.returned) + amount;
 /**
  * The contract keeps a running total, so sending the same total twice changes nothing the second time. A try that
  * seemed to fail may have landed and raised the total, so trying again must not add to the new one.
  */
 export async function recordSpent(state: Live, amount: bigint) {
-  const total = unclear?.amount === amount ? unclear.total : units(state.status.usage.returned) + amount;
+  const total = totalWith(state, amount);
   try {
     const result = await recordReturn(state, total);
     unclear = undefined;

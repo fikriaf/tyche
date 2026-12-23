@@ -158,7 +158,11 @@ test("reads Circle's fee quote", () => {
   // Circle drops the seventh decimal.
   assert.equal(fee % 10n, 0n);
   assert.equal(feeFromQuote([{ finalityThreshold: 2000, minimumFee: 0, forwardFee: { med: 200_000 } }], usdc(100)), usdc(0.2));
-  assert.throws(() => feeFromQuote([], 1n));
+  const quote = { finalityThreshold: 2000, minimumFee: 1, forwardFee: { med: 1 } };
+  for (const odd of [[], {}, null, "down", [null], ...[
+    { forwardFee: null }, { forwardFee: { med: -1 } }, { forwardFee: { med: 1.5 } }, { forwardFee: { med: "" } },
+    { minimumFee: null }, { minimumFee: -1 }, { minimumFee: 10_000 }, { minimumFee: undefined },
+  ].map((x) => [{ ...quote, ...x }])]) assert.throws(() => feeFromQuote(odd, 1n), /no standard fee quote/, JSON.stringify(odd));
 });
 
 test("rejects malformed Base addresses", () => {

@@ -21,7 +21,7 @@ Teams that hold USDC on Stellar for the long term but pay for things on Base, Et
 
 ## Status
 
-Everything works on a local network that runs Circle's own contracts. On testnet, the treasury has sent USDC to Base through Circle's live bridge. **One part has not run there: the agent acting by itself.** Circle's fee API could not be reached from our network, so the [test script](scripts/e2e-testnet.ts) sent the transfer with the agent's key.
+Everything works on a local network that runs Circle's own contracts. On testnet, the treasury has sent USDC to Base through Circle's live bridge. **One part has not run there: the agent acting by itself.** Our internet provider redirects Circle's API to a block page. The app refuses that page's certificate, as it should, and without a fee from Circle the agent sends nothing. So the [test script](scripts/e2e-testnet.ts) sent the transfer with the agent's key.
 
 | Feature | State | How to verify |
 |---|---|---|
@@ -226,7 +226,7 @@ A top-up on Solana. It needs the local Stellar network from `npm run demo`, no t
 node scripts/e2e-solana.ts
 ```
 
-The product on Stellar testnet, with a new treasury. It needs the internet and about two minutes. Without USDC it tests everything but the bridge:
+The product on Stellar testnet, with a new treasury. It needs the internet and about two minutes. Without USDC it tests everything but the bridge. It ends with `NOT PROVEN` and exit code 2 unless the agent itself sent a new transfer in this run and Base minted it:
 
 ```bash
 node scripts/e2e-testnet.ts --new

@@ -13,3 +13,5 @@ dist/
 treasury-owner-key*.json
 # Written by cargo test
 test_snapshots/
+# MITRE's ontology, 7 MB. document/mitre/README.md says where to get it
+document/mitre/d3fend.owl

@@ -8,7 +8,7 @@ import type { AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { Address, Keypair, Networks, SorobanDataBuilder, StrKey, TransactionBuilder, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
-import { USDC, calls, invokeArgs, keyFromSeed, keyHash, readCall, signCall, signIn, toHex } from "../src/treasury.ts";
+import { USDC, calls, fromHex, invokeArgs, keyFromSeed, keyHash, readCall, signCall, signIn, toHex } from "../src/treasury.ts";
 
 const contract = (n: number) => StrKey.encodeContract(new Uint8Array(32).fill(n));
 const [treasury, usdc, messenger, purse] = [1, 2, 3, 4].map(contract);
@@ -31,7 +31,7 @@ const listen = (server: ReturnType<typeof createServer>) =>
 
 interface Options { ethereum?: bigint; base?: bigint; refused?: number; purse?: "broken"; saved?: object }
 async function world(o: Options = {}) {
-  const w = { transfers: 0n, exposure: 0n, frozenAt: 0, sentTo: [] as number[], isHanging: false, asked: 0 };
+  const w = { owner, transfers: 0n, exposure: 0n, frozenAt: 0, sentTo: [] as number[], isHanging: false, asked: 0 };
   const landed = new Map<string, string>();
   const ledger = 1000;
   const read = (envelope: string) => {
@@ -51,7 +51,7 @@ async function world(o: Options = {}) {
       if (call.fn === "status") {
         w.asked++;
         value = nativeToScVal({
-          owner: keyHash(owner.publicKey), agent: keyHash(agent.publicKey), usdc: new Address(usdc), messenger: new Address(messenger),
+          owner: keyHash(w.owner.publicKey), agent: keyHash(agent.publicKey), usdc: new Address(usdc), messenger: new Address(messenger),
           policy: { per_transfer: 100n * USDC, per_day: 250n * USDC, max_exposure: 400n * USDC, max_fee: USDC },
           usage: { day: 0n, sent_today: 0n, exposure: w.exposure, returned: 0n, transfers: w.transfers }, frozen: Boolean(w.frozenAt),
         });
@@ -114,7 +114,7 @@ async function world(o: Options = {}) {
   const opened = await send("account/key", signIn(owner, `127.0.0.1:${port}`, challenge));
   const cookie = opened.headers.getSetCookie()[0].split(";")[0];
   return {
-    w, send,
+    w, send, cookie,
     state: async () => (await send("state", undefined, { cookie })).json(),
     saved: () => JSON.parse(readFileSync(file, "utf8")),
     async until(what: () => unknown, ms: number) {
@@ -153,6 +153,42 @@ test("a chain that hangs delays neither the alarm nor the dashboard", async () =
   assert.ok(Date.now() - from < 6_000, `the dashboard waited ${Date.now() - from} ms`);
   assert.equal(balance, String(1_000n * USDC));
   assert.equal(wallets.find((x: any) => x.name === "Ethereum").balance, null);
+});
+
+test("only a key that this server has becomes the agent's, and a theft voids the request for it", async () => {
+  await using a = await world();
+  const say = { cookie: a.cookie }, stranger = keyFromSeed(new Uint8Array(32).fill(9));
+  const order = async (hash: Uint8Array) => {
+    const call = calls.setAgent(treasury, hash);
+    return { call: invokeArgs(call).toXdr("base64"), auth: (await signCall(owner, treasury, call, { passphrase: Networks.STANDALONE, ledger: 1000 })).toXdr("base64") };
+  };
+  // With a key from elsewhere, the server could not tell the agent's transfers from a thief's.
+  const foreign = await order(keyHash(stranger.publicKey));
+  for (const path of ["request", "owner"]) assert.equal((await a.send(path, foreign, say)).status, 409, path);
+
+  const prepare = async () => (await (await a.send("agent-key", {}, say)).json()).agent as string;
+  const first = await prepare(), good = await order(fromHex(first));
+  assert.equal((await a.send("request", good, say)).status, 200);
+  assert.equal((await a.state()).request.call, good.call);
+  // Whoever has read the agent's key may have read the next one too.
+  assert.ok(await a.until(() => a.saved().seen, 5_000));
+  a.w.transfers++;
+  a.w.exposure += 100n * USDC;
+  assert.ok(await a.until(() => a.w.frozenAt, 3_000));
+  assert.equal((await a.state()).request, undefined, "the page still offers the key that was thrown away");
+  assert.equal((await a.send("owner", good, say)).status, 409);
+  const second = await prepare();
+  assert.notEqual(second, first);
+  assert.equal((await a.send("owner", await order(fromHex(second)), say)).status, 200);
+});
+
+test("a session ends with the owner's key that opened it", async () => {
+  await using a = await world();
+  const look = async () => (await a.send("state", undefined, { cookie: a.cookie })).status;
+  assert.equal(await look(), 200);
+  a.w.owner = keyFromSeed(new Uint8Array(32).fill(8));
+  await sleep(1_000);
+  assert.equal(await look(), 401);
 });
 
 test("a purse that can't be read hides nothing else", async () => {

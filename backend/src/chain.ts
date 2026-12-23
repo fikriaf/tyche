@@ -89,13 +89,21 @@ export async function bridged(
 export async function usedIn(usdc: string, account: string, auth: string, startLedger: number, endLedger: number) {
   if ((await server.getHealth()).oldestLedger > startLedger) return undefined;
   const limit = 10_000;
-  const { events, latestLedger } = await server.getEvents({
-    startLedger, endLedger: endLedger + 1, limit,
-    filters: [{ type: "contract", contractIds: [usdc], topics: [["*", new Address(account).toScVal().toXdr("base64"), "**"]] }],
-  });
+  const filters: rpc.Api.EventFilter[] = [{ type: "contract", contractIds: [usdc], topics: [["*", new Address(account).toScVal().toXdr("base64"), "**"]] }];
+  let page = await server.getEvents({ startLedger, endLedger: endLedger + 1, limit, filters });
   const wait = new Rejected("Stellar's server can't tell yet how the last try ended. Nothing was sent now. Try again in a minute.");
-  if (latestLedger <= endLedger || events.length === limit) throw wait;
-  for (const hash of new Set(events.map((e) => e.txHash))) {
+  if (page.latestLedger <= endLedger) throw wait;
+  const hashes = new Set<string>();
+  for (;;) {
+    for (const { ledger, value, txHash } of page.events) {
+      const paid = scValToNative(value);
+      // Anyone can send nothing in anyone's name, as often as they pay for it. That must not hold up the owner.
+      if (ledger <= endLedger && String(paid.amount ?? paid) !== "0") hashes.add(txHash);
+    }
+    if (page.events.length < limit || page.events.at(-1)!.ledger > endLedger) break;
+    page = await server.getEvents({ cursor: page.cursor, limit, filters });
+  }
+  for (const hash of hashes) {
     const tx = await server.getTransaction(hash);
     if (tx.status !== rpc.Api.GetTransactionStatus.SUCCESS) throw wait;
     if (took(tx, auth)) return hash;

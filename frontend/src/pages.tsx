@@ -20,7 +20,7 @@ import { chainOf } from "../../backend/src/chains.ts";
 import { readCall, toUnits, usd } from "../../backend/src/treasury.ts";
 import { About, AddUsdc, Address, AmountInput, Local, Setting, WalletAddress, useAct, useTreasury } from "./parts.tsx";
 import {
-  createTreasury, exact, hasApproved, holdsKey, needsPassword, plain, recordSpent, setApproved, setFrozen, setLimits, totalWith, units,
+  createTreasury, exact, hasApproved, holdsKey, needsPassword, plain, recordSpent, setApproved, setLimits, totalWith, units,
   walletWords, withdrawal, type State,
 } from "./treasury.ts";
 import { Unlock } from "./password.tsx";

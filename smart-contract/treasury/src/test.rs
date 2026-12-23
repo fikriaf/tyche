@@ -103,12 +103,18 @@ impl Key {
     }
 }
 
+/// The account that issues USDC and has Circle's roles. It has no code: it only gives orders, and those count because it is the one
+/// that calls.
+#[contract]
+struct Issuer;
+
 struct World {
     env: Env,
     id: Address,
     usdc: Address,
     messenger: Address,
     transmitter: Address,
+    circle: Address,
     owner: Key,
     agent: Key,
     base_wallet: BytesN<32>,
@@ -121,12 +127,13 @@ impl World {
         let env = Env::default();
         env.ledger().set_timestamp(20_000 * SECONDS_PER_DAY + 100);
         env.ledger().set_sequence_number(1_000);
-        let asset = env.register_stellar_asset_contract_v2(Address::generate(&env));
+        let circle = env.register(Issuer, ());
+        let asset = env.register_stellar_asset_contract_v2(circle.clone());
         // Circle may freeze balances of the real USDC.
         asset.issuer().set_flag(IssuerFlags::RevocableFlag);
         let usdc = asset.address();
         // Set up as Circle did on testnet, except that one account has every role.
-        let admin = Address::generate(&env);
+        let admin = circle.clone();
         let attesters = vec![&env, BytesN::from_array(&env, &[1; 20])];
         let transmitter = env.register(
             circle::TRANSMITTER,
@@ -160,23 +167,33 @@ impl World {
                 token_controller: admin,
             },),
         );
-        let setup = circle::SetupClient::new(&env, &messenger).mock_all_auths();
-        setup.set_token_decimal_config(&usdc, &7, &6);
-        setup.set_max_burn_amount_per_message(&usdc, &(10_000_000 * USDC));
-        Self::on(env, usdc, messenger, transmitter)
+        let setup = circle::SetupClient::new(&env, &messenger);
+        env.as_contract(&circle, || {
+            setup.set_token_decimal_config(&usdc, &7, &6);
+            setup.set_max_burn_amount_per_message(&usdc, &(10_000_000 * USDC));
+        });
+        let world = Self::on(env, usdc, messenger, transmitter, circle);
+        world.mint(1_000 * USDC);
+        world
     }
 
-    fn on(env: Env, usdc: Address, messenger: Address, transmitter: Address) -> Self {
+    /// The same without money, on contracts that are there already.
+    fn on(
+        env: Env,
+        usdc: Address,
+        messenger: Address,
+        transmitter: Address,
+        circle: Address,
+    ) -> Self {
         let (owner, agent) = (Key::new(1), Key::new(2));
         let id = env.register(
             Treasury,
             (owner.hash(&env), agent.hash(&env), usdc.clone(), messenger.clone(), POLICY),
         );
-        StellarAssetClient::new(&env, &usdc).mock_all_auths().mint(&id, &(1_000 * USDC));
-        env.set_auths(&[]);
         let world = World {
             messenger,
             transmitter,
+            circle,
             base_wallet: BytesN::from_array(&env, &[0xBA; 32]),
             nonce: std::cell::Cell::new(0),
             env,
@@ -187,6 +204,11 @@ impl World {
         };
         world.approve_destination(true);
         world
+    }
+
+    fn mint(&self, amount: i128) {
+        let usdc = StellarAssetClient::new(&self.env, &self.usdc);
+        self.env.as_contract(&self.circle, || usdc.mint(&self.id, &amount));
     }
 
     fn client(&self) -> TreasuryClient<'static> {
@@ -934,7 +956,7 @@ fn the_agent_cannot_spoil_a_withdrawal_of_everything() {
     assert_eq!((w.balance(), usdc.balance(&safe)), (0, all - USDC));
 
     // Money that comes in later is not taken by the same signature.
-    StellarAssetClient::new(env, &w.usdc).mock_all_auths().mint(&w.id, &USDC);
+    w.mint(USDC);
     env.set_auths(&[everything]);
     assert!(w.client().try_withdraw_all(&safe).is_err());
     assert_eq!(w.balance(), USDC);
@@ -1118,8 +1140,8 @@ type Refusal<'a> = (&'a str, &'a dyn Fn(), &'a dyn Fn());
 #[test]
 fn a_refusal_by_circle_changes_nothing() {
     let w = World::new();
-    let messenger = circle::SetupClient::new(&w.env, &w.messenger).mock_all_auths();
-    let transmitter = circle::SetupClient::new(&w.env, &w.transmitter).mock_all_auths();
+    let messenger = circle::SetupClient::new(&w.env, &w.messenger);
+    let transmitter = circle::SetupClient::new(&w.env, &w.transmitter);
     let on_base = BytesN::from_array(&w.env, &ON_BASE);
     let refusals: [Refusal; 6] = [
         ("bridge paused", &|| messenger.pause(), &|| messenger.unpause()),
@@ -1141,12 +1163,12 @@ fn a_refusal_by_circle_changes_nothing() {
     let t = w.transfer(25 * USDC, &w.base_wallet, FEE);
     let signature = w.sign_transfer(&w.agent, &t);
     for (what, refuse, undo) in refusals {
-        refuse();
+        w.env.as_contract(&w.circle, refuse);
         assert_eq!(w.submit(&t, &signature), Err(None), "{what}");
         assert_eq!((w.client().status(), w.balance()), (before.clone(), 1_000 * USDC), "{what}");
         let allowance = TokenClient::new(&w.env, &w.usdc).allowance(&w.id, &w.messenger);
         assert_eq!(allowance, 0, "{what}");
-        undo();
+        w.env.as_contract(&w.circle, undo);
     }
     // The same signature still works once Circle agrees again.
     assert_eq!(w.submit(&t, &signature), Ok(()));
@@ -1167,12 +1189,12 @@ fn circle_can_freeze_the_usdc_but_not_take_it() {
     let t = w.transfer(25 * USDC, &w.base_wallet, FEE);
     let signature = w.sign_transfer(&w.agent, &t);
 
-    usdc.mock_all_auths().set_authorized(&w.id, &false);
+    w.env.as_contract(&w.circle, || usdc.set_authorized(&w.id, &false));
     assert_eq!(w.submit(&t, &signature), Err(None));
     assert!(!withdraw());
     assert_eq!((w.balance(), w.client().status().usage.transfers), (1_000 * USDC, 0));
 
-    usdc.mock_all_auths().set_authorized(&w.id, &true);
+    w.env.as_contract(&w.circle, || usdc.set_authorized(&w.id, &true));
     assert_eq!(w.submit(&t, &signature), Ok(()));
     assert!(withdraw());
 }
@@ -1215,7 +1237,8 @@ impl Hijacked {
 fn a_hijacked_circle_contract_gets_no_more_than_the_transfer() {
     let w = World::new();
     let hijacked = w.env.register(Hijacked, ());
-    let w = World::on(w.env, w.usdc, hijacked, w.transmitter);
+    let w = World::on(w.env, w.usdc, hijacked, w.transmitter, w.circle);
+    w.mint(1_000 * USDC);
     for _ in 0..2 {
         assert_eq!(w.send(100 * USDC), Ok(()));
     }
@@ -1237,7 +1260,11 @@ fn bridges_through_circles_own_deployment() {
     let usdc = at("CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA");
     let messenger = at("CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP");
     let transmitter = at("CBJ6MTCKKZG73PMDZCJMSFRD7DQEMI4FKDH7CGDSV4W6FHCRBCQAVVJY");
-    let w = World::on(env, usdc, messenger, transmitter);
+    let nobody = Address::generate(&env);
+    let w = World::on(env, usdc, messenger, transmitter, nobody);
+    // Only Circle's key makes USDC there, so this one order is let through without a signature.
+    StellarAssetClient::new(&w.env, &w.usdc).mock_all_auths().mint(&w.id, &(1_000 * USDC));
+    w.env.set_auths(&[]);
 
     assert_eq!(w.send_to(&w.agent, 25 * USDC, &w.base_wallet, USDC / 2), Ok(()));
     let message = w.circle_message();

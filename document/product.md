@@ -48,7 +48,7 @@ Before the audience comes, on a machine with internet and without an AI key, so 
 
 Live. The menu says "Local network, test money" the whole time.
 
-1. **The agent refills.** Approve the wallet on Base and sign it in the app. The agent sends 100 USDC by itself, and 99.98 arrive: Circle's fee is 0.02 on the local network. The agent's card shows each step with the transaction, and **Outside Stellar** is at 100 of 100.
+1. **The agent refills.** Approve the wallet on Base and sign it in the app. It asks for 8 characters of the address, which the local demo's page shows. The agent sends 100 USDC by itself, and 99.98 arrive: Circle's fee is 0.02 on the local network. The agent's card shows each step with the transaction, and **Outside Stellar** is at 100 of 100.
 2. **The limit stops it.** Press **Spend 40 USDC on Base** twice, and wait for the balance in between. Base falls to 19.98. The agent says that the wallet is low and which limit stops it, and sends nothing more.
 3. **Only the owner can let it go on.** Press **Review spending**. The page shows what left the wallet, the room for refills before and after, and the total the owner signs. Press **Record** and sign it in the app. Until then nothing changes, and refusing it changes nothing either. Then exactly one new transfer of 80.02 USDC arrives, and **Outside Stellar** is at 100 again.
 

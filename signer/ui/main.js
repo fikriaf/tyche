@@ -38,6 +38,8 @@ function ask(request) {
   $("question").textContent = Ok ? "Sign this?" : "This app can't sign this";
   $("text").textContent = Ok ?? Err;
   $("approve").hidden = Ok === undefined;
+  $("check").hidden = Ok === undefined || !request.is_covered;
+  $("missing").value = "";
   say("");
   // A click meant for something else must not land on a button that just appeared.
   for (const id of ["approve", "reject"]) $(id).disabled = true;
@@ -110,7 +112,7 @@ async function answer(button, note, action) {
     }
   });
 }
-$("approve").onclick = (e) => answer(e.target, "Signing and sending…", (call) => invoke("approve", { call }));
+$("approve").onclick = (e) => answer(e.target, "Signing and sending…", (call) => invoke("approve", { call, missing: $("missing").value }));
 $("reject").onclick = (e) => answer(e.target, "", async (call) => {
   await invoke("reject", { call });
   return "Rejected. Nothing was signed.";

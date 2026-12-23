@@ -22,6 +22,7 @@ p { margin: 0; }
 h1 + p { margin-top: -0.5rem; }
 form { display: grid; gap: 0.75rem; justify-items: start; }
 label { font-weight: 600; }
+#check:not([hidden]) { display: grid; gap: 0.75rem; }
 input, textarea {
   box-sizing: border-box; width: 100%; padding: 0.5625rem 0.75rem; font: inherit; color: inherit;
   background: none; border: 1px solid #8f8581; border-radius: 0.625rem;

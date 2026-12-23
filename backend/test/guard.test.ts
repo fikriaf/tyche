@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { StrKey } from "@stellar/stellar-sdk";
-import { isOwnHost, knownHost, ownerMay } from "../src/guard.ts";
+import { isOwnHost, knownHost, refusal } from "../src/guard.ts";
 import { USDC, calls } from "../src/treasury.ts";
 
 const contract = (n: number) => StrKey.encodeContract(new Uint8Array(32).fill(n));
@@ -22,23 +22,30 @@ test("a sign-in made for another server's address opens nothing here", () => {
 
 test("relays only owner actions and USDC withdrawals", () => {
   const withdrawal = calls.withdraw(treasury, usdc, other, USDC);
-  assert.ok(ownerMay(calls.setFrozen(treasury, true), treasury, usdc));
-  assert.ok(ownerMay(withdrawal, treasury, usdc));
-  assert.ok(ownerMay(calls.withdrawAll(treasury, other), treasury, usdc));
-  assert.ok(!ownerMay(calls.withdrawAll(other, other), treasury, usdc));
-  assert.ok(!ownerMay({ ...withdrawal, fn: "approve" }, treasury, usdc));
-  assert.ok(!ownerMay({ ...withdrawal, contract: other }, treasury, usdc));
-  assert.ok(!ownerMay({ contract: treasury, fn: "status", args: [] }, treasury, usdc));
+  assert.ok(!refusal(calls.setFrozen(treasury, true), treasury, usdc));
+  assert.ok(!refusal(withdrawal, treasury, usdc));
+  assert.ok(!refusal(calls.withdrawAll(treasury, other), treasury, usdc));
+  assert.ok(refusal(calls.withdrawAll(other, other), treasury, usdc));
+  assert.ok(refusal({ ...withdrawal, fn: "approve" }, treasury, usdc));
+  assert.ok(refusal({ ...withdrawal, contract: other }, treasury, usdc));
+  assert.ok(refusal({ contract: treasury, fn: "status", args: [] }, treasury, usdc));
+  // Nobody else's money, no money at all, and no place that it can't come back from.
+  assert.ok(refusal(calls.withdraw(other, usdc, other, USDC), treasury, usdc));
+  for (const amount of [0n, -5n]) assert.ok(refusal(calls.withdraw(treasury, usdc, other, amount), treasury, usdc), String(amount));
+  for (const [to, why] of [[treasury, /nothing would move/], [usdc, /would be lost/]] as const) {
+    assert.match(refusal(calls.withdraw(treasury, usdc, to, USDC), treasury, usdc)!, why);
+    assert.match(refusal(calls.withdrawAll(treasury, to), treasury, usdc)!, why);
+  }
 });
 
 test("relays the owner's orders to this server's purse only", () => {
   const purse = contract(4);
   for (const call of [calls.setPurseLimits(purse, { per_payment: USDC, per_day: USDC }), calls.setPayee(purse, other, true), calls.takeBack(purse)]) {
-    assert.ok(ownerMay(call, treasury, usdc, purse), call.fn);
-    assert.ok(!ownerMay(call, treasury, usdc), call.fn);
-    assert.ok(!ownerMay({ ...call, contract: other }, treasury, usdc, purse), call.fn);
-    assert.ok(!ownerMay({ ...call, contract: treasury }, treasury, usdc, purse), call.fn);
+    assert.ok(!refusal(call, treasury, usdc, purse), call.fn);
+    assert.ok(refusal(call, treasury, usdc), call.fn);
+    assert.ok(refusal({ ...call, contract: other }, treasury, usdc, purse), call.fn);
+    assert.ok(refusal({ ...call, contract: treasury }, treasury, usdc, purse), call.fn);
   }
-  assert.ok(!ownerMay({ contract: purse, fn: "status", args: [] }, treasury, usdc, purse));
-  assert.ok(!ownerMay({ ...calls.setFrozen(treasury, true), contract: purse }, treasury, usdc, purse));
+  assert.ok(refusal({ contract: purse, fn: "status", args: [] }, treasury, usdc, purse));
+  assert.ok(refusal({ ...calls.setFrozen(treasury, true), contract: purse }, treasury, usdc, purse));
 });

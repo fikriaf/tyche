@@ -9,6 +9,7 @@ use stellar_xdr::{
     SorobanAuthorizationEntry, SorobanAuthorizedFunction, SorobanAuthorizedInvocation,
     SorobanCredentials, VecM, WriteXdr,
 };
+use std::sync::LazyLock;
 
 /// How long a signature stays valid: about five minutes.
 pub const VALID_LEDGERS: u32 = 60;
@@ -137,6 +138,7 @@ pub fn parse(call: &str) -> Result<InvokeContractArgs, String> {
 }
 
 const NOWHERE: &str = "This sends the money to the treasury itself, so nothing would move.";
+const LOST: &str = "This sends the money to the USDC contract, where it would be lost.";
 
 /// What signing `call` does. Fails unless the text tells the whole truth about it.
 pub fn describe(call: &InvokeContractArgs, treasury: &ScAddress, usdc: &ScAddress) -> Result<String, String> {
@@ -151,6 +153,9 @@ pub fn describe(call: &InvokeContractArgs, treasury: &ScAddress, usdc: &ScAddres
         }
         if to == treasury {
             return Err(NOWHERE.into());
+        }
+        if to == usdc {
+            return Err(LOST.into());
         }
         return Ok(format!("Send {} USDC from the treasury to {to}. This can't be undone.", usd(amount)?));
     }
@@ -195,6 +200,7 @@ pub fn describe(call: &InvokeContractArgs, treasury: &ScAddress, usdc: &ScAddres
             Ok(format!("Give the agent a new key, {}. Its old key stops working.", hex::encode(agent.as_slice())))
         }
         ("withdraw_all", [ScVal::Address(to)]) if to == treasury => Err(NOWHERE.into()),
+        ("withdraw_all", [ScVal::Address(to)]) if to == usdc => Err(LOST.into()),
         ("withdraw_all", [ScVal::Address(to)]) => {
             Ok(format!("Send all the USDC in the treasury to {to}. This can't be undone."))
         }
@@ -231,6 +237,41 @@ fn describe_purse(call: &InvokeContractArgs) -> Option<Result<String, String>> {
         ("take_back", []) => Some(Ok(format!("Move all the USDC in the purse {purse} back to the treasury."))),
         _ => None,
     }
+}
+
+/// Where `call` lets money go, as the text shows it. None for Solana: there the text has the token account, which the
+/// owner has never seen before.
+pub fn receiver(call: &InvokeContractArgs) -> Option<String> {
+    match (&*call.function_name.to_string(), &call.args[..]) {
+        ("transfer", [_, ScVal::Address(to), _])
+        | ("withdraw_all", [ScVal::Address(to)])
+        | ("set_payee", [ScVal::Address(to), ScVal::Bool(true)]) => Some(to.to_string()),
+        ("set_destination", [ScVal::U32(domain), ScVal::Bytes(account), ScVal::Bool(true)]) if *domain != SOLANA => {
+            account.get(12..).map(checksummed)
+        }
+        _ => None,
+    }
+}
+const GAP: usize = 8;
+/// Which characters of `receiver` the text leaves out: two groups of four, in another place for each request. Nobody
+/// outside this app can foresee the place, so an address that only begins or ends like the right one doesn't help.
+fn gap(call: &str, receiver: &str) -> std::ops::Range<usize> {
+    static SECRET: LazyLock<String> = LazyLock::new(|| Key::random().expect("the system has random numbers").code);
+    let number = Keccak256::digest(format!("{} {call}", *SECRET));
+    let start = 4 * (1 + usize::from(number[0]) % ((receiver.len() - GAP) / 4));
+    start..start + GAP
+}
+/// The text with the gap in it, so that nobody can sign without having the address from somewhere else.
+pub fn covered(text: &str, call: &str, receiver: &str) -> String {
+    let mut shown = receiver.to_string();
+    shown.replace_range(gap(call, receiver), &"\u{2022}".repeat(GAP));
+    text.replace(receiver, &shown)
+}
+/// Whether `typed` fills the gap, or is the whole address. Upper and lower case count the same, because not every
+/// wallet writes an EVM address with its checksum.
+pub fn fills(call: &str, receiver: &str, typed: &str) -> bool {
+    let typed: String = typed.split_whitespace().collect();
+    typed.eq_ignore_ascii_case(&receiver[gap(call, receiver)]) || typed.eq_ignore_ascii_case(receiver)
 }
 
 /// Every digit of an amount in Stellar's 7-decimal units.
@@ -294,6 +335,31 @@ mod tests {
     }
 
     #[test]
+    fn money_goes_only_where_the_owner_knows_the_address() {
+        let mut places = std::collections::HashSet::new();
+        for (call, text) in calls() {
+            let to = receiver(&call);
+            // Taking a permission away sends nothing, and on Solana the text has an address the owner does not know.
+            let says_where = ["Let the agent send money to 0x", "Send ", "Let the agent pay G", "Let the agent pay C"];
+            assert_eq!(to.is_some(), says_where.iter().any(|s| text.starts_with(s)), "{text}");
+            let Some(to) = to else { continue };
+            for n in 0..200 {
+                let call = format!("request {n}");
+                let shown = covered(&text, &call, &to);
+                assert!(text.contains(&to) && !shown.contains(&to) && shown.contains(&"\u{2022}".repeat(8)), "{shown}");
+                let missing = &to[gap(&call, &to)];
+                assert!(fills(&call, &to, missing) && fills(&call, &to, &format!(" {} ", missing.to_lowercase())));
+                assert!(fills(&call, &to, &to), "the whole address, pasted");
+                for wrong in ["", &missing[1..], &shown, "xxxxxxxx"] {
+                    assert!(!fills(&call, &to, wrong), "{wrong}");
+                }
+                places.insert(gap(&call, &to).start);
+            }
+        }
+        assert!(places.len() > 8, "always in the same place: {places:?}");
+    }
+
+    #[test]
     fn refuses_what_it_cannot_explain() {
         let all = calls();
         let refused = |n: usize, change: &dyn Fn(&mut InvokeContractArgs)| {
@@ -331,6 +397,10 @@ mod tests {
         let itself = ScVal::Address(TREASURY.parse().unwrap());
         refused(7, &|c| arg(c, 1, itself.clone()));
         refused(9, &|c| arg(c, 0, itself.clone()));
+        // Money that nobody could ever get back.
+        let coin = ScVal::Address(USDC.parse().unwrap());
+        refused(7, &|c| arg(c, 1, coin.clone()));
+        refused(9, &|c| arg(c, 0, coin.clone()));
         refused(9, &|c| c.contract_address = other.clone());
         refused(9, &|c| arg(c, 0, ScVal::Bool(true)));
         // The purse's orders sent to the treasury or USDC, the treasury's to the purse, and what the purse's owner can't order.

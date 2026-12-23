@@ -255,14 +255,22 @@ export async function createTreasury() {
 
 /** The call went to the owner's signer app instead. Nothing has happened yet. */
 export const ASKED = "asked";
+let front = 0;
+globalThis.addEventListener?.("focus", () => void (front = Date.now()));
+/**
+ * Whether a click may sign. A hostile site can lie on top, ask for a double click and vanish after the first one, so
+ * that the second lands here. The signer app waits like this too.
+ */
+export const isMeant = (now = Date.now()) => now - front > 700;
 /** Signs the call here and lets the server pay the fee. Without the owner key here, the signer app is asked to. */
-async function send(state: Live, call: Call): Promise<typeof ASKED | void> {
+async function send(state: Live, call: Call, isUrgent = false): Promise<typeof ASKED | void> {
   if (isLocked(state)) throw new Error("Your key is locked. Unlock it first.");
   const body = { call: invokeArgs(call).toXdr("base64") };
   if (!holdsKey(state)) {
     await api("request", body);
     return ASKED;
   }
+  if (!isUrgent && !isMeant()) throw new Error("Nothing was signed: this window had only just come to the front. If you meant it, press again.");
   const auth = await signCall(owner!, state.treasury, call, state);
   await api("owner", { ...body, auth: auth.toXdr("base64") }).catch(({ message, status }) => {
     // 409 is about an earlier try of the same withdrawal, and says so itself.
@@ -276,7 +284,7 @@ export const setApproved = (state: Live, approved: boolean, { domain, account }:
 /** The server makes the key. It works only once the owner has signed for it. */
 export const renewAgent = async (state: Live) =>
   send(state, calls.setAgent(state.treasury, fromHex((await api<{ agent: string }>("agent-key", {})).agent)));
-export const setFrozen = (state: Live, frozen: boolean) => send(state, calls.setFrozen(state.treasury, frozen));
+export const setFrozen = (state: Live, frozen: boolean) => send(state, calls.setFrozen(state.treasury, frozen), frozen);
 export const setLimits = (state: Live, limits: Omit<Policy, "max_fee">) =>
   send(state, calls.setPolicy(state.treasury, { ...limits, max_fee: BigInt(state.status.policy.max_fee) }));
 const recordReturn = (state: Live, total: bigint) => send(state, calls.recordReturn(state.treasury, total));

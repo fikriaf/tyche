@@ -4,6 +4,8 @@ A USDC treasury on Stellar that obeys only post-quantum (ML-DSA-65) signatures, 
 
 Built for [Stellar Hacks: Full Orbit](https://dorahacks.io/hackathon/stellar-hacks-full-orbit/detail).
 
+It runs at [tyche.tantira.tech](https://tyche.tantira.tech) on Stellar testnet. The dashboard there has one account, its owner's. To try it yourself, [start your own](#how-to-run) with one command.
+
 ## What it does
 
 The treasury is a smart account: a contract that holds USDC and checks every signature itself, using the ML-DSA check added in Protocol 30. It knows two keys.
@@ -37,7 +39,7 @@ Everything works on a local network that runs Circle's own contracts. On testnet
 | Chat helper | Partial: it answers five kinds of questions from the numbers on screen, with fixed rules and no AI, and says so. It cannot sign or send | `npm run check` |
 | Email alerts, several users per treasury | Not built | |
 | Bridge on the local network | Working. Circle's own contracts burn the USDC on a local Stellar network and mint it on private copies of Base Sepolia and Ethereum Sepolia. One part is ours: Circle's attesters sign with keys only Circle has, so [our own keys](backend/src/local.ts) sign there. The USDC is test money | [Run the whole product](#test) |
-| Bridge through Circle on testnet | Working. On December 23, the agent sent 20 USDC by itself and 19.947633 arrived on Base Sepolia. Circle kept the rest as its fee | [Transactions](#on-stellar) |
+| Bridge through Circle on testnet | Working. On December 23, the agent sent 20 USDC by itself and 19.947633 arrived on Base Sepolia. Circle kept the rest as its fee. That treasury has older code: the newest one has not used the bridge yet | [Transactions](#on-stellar) |
 | AI model picks the amount | Working: on 2026-12-23 `deepseek/deepseek-v4.1-flash-1214` made 6 of 6 decisions through OpenRouter, in 3 to 14 seconds each. When the model fails, a fixed rule decides. The contract's limits hold either way | Needs an `OPENROUTER_API_KEY` |
 | AI accountant on the Overview: explains the last 24 hours, this month or last month, next to a small statement | Working on the local network. The server works out every figure. The model only writes the words, and its text is dropped when it holds a number that is not in the figures. In a test with 3 made-up months it wrote a usable text 8 of 9 times (one was empty, and is now asked for again). Without a model a fixed rule writes the text | `npm run check`, or open the **Overview** |
 | Bringing money back from another chain | Not built. The owner records returns by hand | |
@@ -61,32 +63,40 @@ One wallet per chain, each with its own floor and target. The table in [`chains.
 
 On testnet since 2026-12-23. Every action is signed with ML-DSA-65, and the contract checks it.
 
+This treasury runs the code in this repository. The USDC transfers below it come from two treasuries with older code. **This one has not sent USDC over the bridge yet.**
+
 | What | Contract ID or transaction hash |
 |---|---|
-| Treasury | [`CCDOIHQBL7NGXSWENTKVP53KU57MR4JOGGH5PUQJ5CUTN26ISUMSTBDN`](https://stellar.expert/explorer/testnet/contract/CCDOIHQBL7NGXSWENTKVP53KU57MR4JOGGH5PUQJ5CUTN26ISUMSTBDN) |
-| Treasury created | [`c597b49fe7f3d1147562cac1fb0d4312e2b19fc5c6153093391b03ec87d22050`](https://stellar.expert/explorer/testnet/tx/c597b49fe7f3d1147562cac1fb0d4312e2b19fc5c6153093391b03ec87d22050) |
-| Owner approves the Base wallet | [`cfa8b4a0492dccddd6d4d0709f913f26006aefd0dfa16503d0c29d5790e664a7`](https://stellar.expert/explorer/testnet/tx/cfa8b4a0492dccddd6d4d0709f913f26006aefd0dfa16503d0c29d5790e664a7) |
-| Owner sets the limits | [`8074b6532fbf6b556d800f079beaa15d597847909a4c4a9e97d660cb2765853c`](https://stellar.expert/explorer/testnet/tx/8074b6532fbf6b556d800f079beaa15d597847909a4c4a9e97d660cb2765853c) |
-| Owner freezes the treasury | [`072d2214906610a460163d1b78b506a13ba9243d068a78c013843c5937e741d8`](https://stellar.expert/explorer/testnet/tx/072d2214906610a460163d1b78b506a13ba9243d068a78c013843c5937e741d8) |
-| Owner changes the agent's key | [`30b79b1cc54e91b030d8447c730d7432feab8c712197cb632f748567dc9393ee`](https://stellar.expert/explorer/testnet/tx/30b79b1cc54e91b030d8447c730d7432feab8c712197cb632f748567dc9393ee) |
-| Owner unfreezes the treasury | [`659862198eab1fa8f243b0c35b3eda9be931c44e8a90d2bbc69ec12004ceede5`](https://stellar.expert/explorer/testnet/tx/659862198eab1fa8f243b0c35b3eda9be931c44e8a90d2bbc69ec12004ceede5) |
-| Agent's key freezes the treasury | [`74b30b1f06b7745fd087a807b84136d5ef0598c24dbaa347a84d6996ddb45b41`](https://stellar.expert/explorer/testnet/tx/74b30b1f06b7745fd087a807b84136d5ef0598c24dbaa347a84d6996ddb45b41) |
-| Owner unfreezes it again | [`aaba93c91ac974a18c566c80bcda8d8bc855fd6e87a42edf334a56429b854b83`](https://stellar.expert/explorer/testnet/tx/aaba93c91ac974a18c566c80bcda8d8bc855fd6e87a42edf334a56429b854b83) |
+| Treasury | [`CCTPQF7HL2HFQ74JIWOEXCWACVT3KNGOQGR43GGVBJNBFWB5YUFK3AIM`](https://stellar.expert/explorer/testnet/contract/CCTPQF7HL2HFQ74JIWOEXCWACVT3KNGOQGR43GGVBJNBFWB5YUFK3AIM) |
+| Treasury created | [`c6628a4ef79224a81b131a97b7fbd9ae88a5c8f52a627ee06e3603dd8c70beb2`](https://stellar.expert/explorer/testnet/tx/c6628a4ef79224a81b131a97b7fbd9ae88a5c8f52a627ee06e3603dd8c70beb2) |
+| Owner approves the Base wallet | [`56f6a7a5c70a8a09c1064b79686bc63feedb354ab72269a954b811f3e9740ca2`](https://stellar.expert/explorer/testnet/tx/56f6a7a5c70a8a09c1064b79686bc63feedb354ab72269a954b811f3e9740ca2) |
+| Owner sets the limits | [`ab7b518141643e5b19b74d06ab271256381f9be427f06722e128dc736cee7d93`](https://stellar.expert/explorer/testnet/tx/ab7b518141643e5b19b74d06ab271256381f9be427f06722e128dc736cee7d93) |
+| Owner freezes the treasury | [`cbee3b254e64c39e7081d1425a6d21ac9a4f3cd96d2f22b59e921efb3754c133`](https://stellar.expert/explorer/testnet/tx/cbee3b254e64c39e7081d1425a6d21ac9a4f3cd96d2f22b59e921efb3754c133) |
+| Owner changes the agent's key | [`08fbdc392425d7d56287d2e4559fc753444ef30f315ab17367b419b9e33d0bf4`](https://stellar.expert/explorer/testnet/tx/08fbdc392425d7d56287d2e4559fc753444ef30f315ab17367b419b9e33d0bf4) |
+| Owner unfreezes the treasury | [`049c0521630a9d8513ceca02bebf68190bc8538ff75f5ab73972985c4445c7ed`](https://stellar.expert/explorer/testnet/tx/049c0521630a9d8513ceca02bebf68190bc8538ff75f5ab73972985c4445c7ed) |
+| Agent's key freezes the treasury | [`89669d8c43858d90af76802b61103218dfee37be4c87d8ccb449be7887a9737b`](https://stellar.expert/explorer/testnet/tx/89669d8c43858d90af76802b61103218dfee37be4c87d8ccb449be7887a9737b) |
+| Owner unfreezes it again | [`3bb5b078b99cf48e0ffbfac2ec1709c9883a9aedbcd24d5de2888499b9ac80d0`](https://stellar.expert/explorer/testnet/tx/3bb5b078b99cf48e0ffbfac2ec1709c9883a9aedbcd24d5de2888499b9ac80d0) |
+
+USDC over Circle's bridge, with the older code:
+
+| What | Contract ID or transaction hash |
+|---|---|
+| First treasury | [`CCDOIHQBL7NGXSWENTKVP53KU57MR4JOGGH5PUQJ5CUTN26ISUMSTBDN`](https://stellar.expert/explorer/testnet/contract/CCDOIHQBL7NGXSWENTKVP53KU57MR4JOGGH5PUQJ5CUTN26ISUMSTBDN) |
 | The test script sends 10 USDC to Base with the agent's key | [`f0331e23deb25f9b8ec3449c24b9998526df598701f767dec6aa9149e92ee7ad`](https://stellar.expert/explorer/testnet/tx/f0331e23deb25f9b8ec3449c24b9998526df598701f767dec6aa9149e92ee7ad) |
 | It arrives on Base Sepolia | [`0x9374dca88ffbdc67525f678307c7d9d650002fe62098630d89ddea6bfff76cde`](https://sepolia.basescan.org/tx/0x9374dca88ffbdc67525f678307c7d9d650002fe62098630d89ddea6bfff76cde) |
-| A second treasury | [`CCXCXTDD7X3ASC5Q5MUSFCWTJLOJBWENPC5TFEOEVD63L6ESUFJZHO4Y`](https://stellar.expert/explorer/testnet/contract/CCXCXTDD7X3ASC5Q5MUSFCWTJLOJBWENPC5TFEOEVD63L6ESUFJZHO4Y) |
+| Second treasury | [`CCXCXTDD7X3ASC5Q5MUSFCWTJLOJBWENPC5TFEOEVD63L6ESUFJZHO4Y`](https://stellar.expert/explorer/testnet/contract/CCXCXTDD7X3ASC5Q5MUSFCWTJLOJBWENPC5TFEOEVD63L6ESUFJZHO4Y) |
 | Its agent sends 20 USDC to Base by itself | [`b8a90bf0a8287cb0f0cbad3742d0cf0108939a66a5a8527a0cb7b0e874e6ed46`](https://stellar.expert/explorer/testnet/tx/b8a90bf0a8287cb0f0cbad3742d0cf0108939a66a5a8527a0cb7b0e874e6ed46) |
 | 19.947633 of it arrive on Base Sepolia | [`0x2894459f34ee4932dc3f5f9c6dc8bd16d3e612c96df5e13880cc20b1b0399a24`](https://sepolia.basescan.org/tx/0x2894459f34ee4932dc3f5f9c6dc8bd16d3e612c96df5e13880cc20b1b0399a24) |
 
 The signed transfer says why it was sent. The server's agent writes `low_balance` there, and the test script `e2e`.
 
-The code has changed since. SHA-256 of the wasm:
+SHA-256 of the wasm:
 
-- On testnet, both: `7b9031b04061364159cc3fcc3924c9dd83e4f1178cf6a0599dc98a3c5583b6b8`
-- In this repository: `de2deaa4afbccec385408725870b2ccfa1c0760aa7bd2e46ac5cb53acbfa0eb7`
+- In this repository and in the treasury at the top: `de2deaa4afbccec385408725870b2ccfa1c0760aa7bd2e46ac5cb53acbfa0eb7`
+- In the two older treasuries: `7b9031b04061364159cc3fcc3924c9dd83e4f1178cf6a0599dc98a3c5583b6b8`
 - The purse in this repository, which is not on testnet: `785ec2e93ad081bd8a30daeb7a697b7b137d1590d6a57ac8b16dd7368aa9a0b5`
 
-The treasuries on testnet have no `withdraw_all`, no check for the owner's own allowance, and none for a seventh decimal in the fee (see [Findings](#findings)). The dashboard uses `withdraw_all` to withdraw everything, so there it can only withdraw less than the full balance. A contract without an upgrade function can't get the new code: it takes a new treasury.
+The older treasuries have no `withdraw_all`, no check for the owner's own allowance, and none for a seventh decimal in the fee (see [Findings](#findings)). A contract without an upgrade function can't get new code: it takes a new treasury.
 
 ## How to run
 
@@ -168,7 +178,7 @@ A small desktop app (Tauri, in [`signer/`](signer)) that holds the owner key. **
 You need Rust, Node.js and, on a Mac, Xcode's command line tools. The first build takes about four minutes.
 
 ```bash
-cd signer && npx --yes @tauri-apps/cli@2 build --bundles app
+cd signer && npx --yes @tauri-apps/cli@2.13.1 build --bundles app
 ```
 
 ```bash
@@ -179,7 +189,7 @@ On Windows, use `--bundles nsis` to make an installer. The app is not signed by 
 
 1. **Create a key** and write down the recovery code. If you lose both, nobody can move the money any more.
 2. **Connect** to the server's address. If it has no treasury yet, enter the name and password you signed up with too. This creates a treasury that only your key controls. After that the key signs the app in by itself.
-3. Choose something on the page, then approve or refuse it in the app.
+3. Choose something on the page, then approve or refuse it in the app. When a request lets money go to an address, the app leaves out 8 characters of it. Fill them in from your own wallet, not from the web page: a hostile browser extension can change what the page shows and what it asks for.
 
 ### Settings
 
@@ -197,6 +207,7 @@ All optional. To change one, copy `.env.example` to `.env.local`, which git igno
 | `OPENROUTER_MODEL` | Which model | `deepseek/deepseek-v4.1-flash-1214` |
 | `AI_TIMEOUT_MS`, `AI_MAX_RETRIES` | How long the model may take for one amount or one text, and how often a failed request is repeated | `60000`, `1` |
 | `AI_MAX_CALLS`, `AI_MAX_TOKENS` | The most answers for one amount, and the longest answer in tokens | `8`, `4000` |
+| `DOMAIN` | The server's name on the internet, such as `treasury.example.com`, when a proxy in front speaks https. See [Deployment](document/deployment.md#on-a-server) | empty |
 | `HOST`, `PORT` | Where the app listens. Keep `127.0.0.1`, or put https in front: over plain http others on the network can read your password | `127.0.0.1`, `4000` |
 
 ## Test
@@ -305,7 +316,11 @@ Circle issues USDC, and no key of ours can overrule it.
 | A Base server that was one block behind made the agent refill a second time | Low | Fixed: the server never asks about an earlier block than before |
 | A Stellar server that didn't answer stopped the agent for five minutes | Low | Fixed: it waits 15 seconds |
 | The page counted a refill as spent when it was undelivered and 20 newer ones followed | Low | Fixed: it uses the server's own sum |
-| A withdrawal to the treasury's own address went through and moved nothing | Low | Fixed: the page, the server and the signer app refuse it |
+| A withdrawal to the treasury's own address went through and moved nothing | Low | Fixed: the page, the server and the signer app refuse it, also one to the USDC contract, where the money would be lost |
+| The server passed on an order that gives the agent a key which the server does not have. Its alarm for thefts was then blind. A thief who had read the server's keys could use an order from before the theft, and an open session could swap the key in a waiting request. Each needed the owner's signature | Medium | Fixed: the server passes on only a key that it has, and a theft voids the waiting request |
+| A session that the owner's key had opened went on after the owner got a new key | Low | Fixed: it ends within seconds |
+| A stranger could send nothing in the treasury's name ten thousand times and so hold up the retry of a withdrawal whose end was unknown | Low | Fixed: transfers of nothing are skipped, and the search goes on after the first ten thousand |
+| With the owner's key in the browser, another site could steal the second click of a double click, for example to approve a wallet | Medium | Fixed: the page signs nothing in the moment when its window comes to the front |
 
 Each fix rated Medium or High has a test that failed before it.
 

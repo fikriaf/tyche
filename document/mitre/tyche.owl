@@ -1,0 +1,272 @@
+<?xml version="1.0"?>
+<!-- How Tyche stands against thieves who come through the browser, the build or the owner's computer.
+     Written with the terms of MITRE D3FEND 1.6.0 and ATT&amp;CK. check.py compares it with d3fend.owl and with this repository. -->
+<rdf:RDF xmlns="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#"
+     xml:base="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl"
+     xmlns:d3f="http://d3fend.mitre.org/ontologies/d3fend.owl#"
+     xmlns:dcterms="http://purl.org/dc/terms/"
+     xmlns:owl="http://www.w3.org/2002/07/owl#"
+     xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+     xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#">
+    <owl:Ontology rdf:about="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl">
+        <owl:imports rdf:resource="http://d3fend.mitre.org/ontologies/d3fend/1.6.0/d3fend.owl"/>
+        <dcterms:title>Tyche's defences</dcterms:title>
+        <dcterms:license>MIT</dcterms:license>
+    </owl:Ontology>
+    <owl:AnnotationProperty rdf:about="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#result">
+        <rdfs:comment>How the attack ends: held, limited, open, or held in the signer app only.</rdfs:comment>
+    </owl:AnnotationProperty>
+    <owl:AnnotationProperty rdf:about="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#left">
+        <rdfs:comment>What the attacker still gets, or what the owner has to do.</rdfs:comment>
+    </owl:AnnotationProperty>
+    <owl:AnnotationProperty rdf:about="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#file">
+        <rdfs:comment>The file that has the proof.</rdfs:comment>
+    </owl:AnnotationProperty>
+    <owl:AnnotationProperty rdf:about="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#proof">
+        <rdfs:comment>The words in that file: a test's name where there is a test.</rdfs:comment>
+    </owl:AnnotationProperty>
+
+    <!-- Attacks, each a kind of ATT&amp;CK technique -->
+
+    <owl:NamedIndividual rdf:about="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#ExtensionReadsOwnerKey">
+        <rdf:type rdf:resource="http://d3fend.mitre.org/ontologies/d3fend.owl#T1555.003"/>
+        <rdfs:label>A browser extension copies the owner's key</rdfs:label>
+        <rdfs:comment>It reads the page's storage, or the password while it is typed.</rdfs:comment>
+        <result>held in the signer app only</result>
+        <left>With the key in the browser, everything is gone. That mode is for demos.</left>
+    </owl:NamedIndividual>
+
+    <owl:NamedIndividual rdf:about="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#ExtensionSwapsWithdrawalAddress">
+        <rdf:type rdf:resource="http://d3fend.mitre.org/ontologies/d3fend.owl#T1565.002"/>
+        <rdfs:label>An extension or a hijacked server swaps the address of a withdrawal</rdfs:label>
+        <rdfs:comment>The page shows the owner's address, and the request to sign has the thief's. The Bybit theft of 2025 worked like this.</rdfs:comment>
+        <result>held in the signer app only</result>
+        <left>An owner who takes the missing characters from the web page instead of their own wallet. On Solana the app shows the token account, which the owner does not know, and asks for nothing.</left>
+    </owl:NamedIndividual>
+
+    <owl:NamedIndividual rdf:about="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#ExtensionSwapsDepositAddress">
+        <rdf:type rdf:resource="http://d3fend.mitre.org/ontologies/d3fend.owl#T1565.003"/>
+        <rdfs:label>An extension shows its own address where the treasury's should be</rdfs:label>
+        <rdfs:comment>The owner sends money to it from another wallet.</rdfs:comment>
+        <result>open</result>
+        <left>This program is not asked. The page and the signer app both show the address, and the page says to compare them.</left>
+    </owl:NamedIndividual>
+
+    <owl:NamedIndividual rdf:about="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#ExtensionRidesTheSession">
+        <rdf:type rdf:resource="http://d3fend.mitre.org/ontologies/d3fend.owl#T1185"/>
+        <rdfs:label>An extension uses the owner's open session</rdfs:label>
+        <rdfs:comment>It can call every route that the page can call.</rdfs:comment>
+        <result>limited</result>
+        <left>It sees the balances, puts requests in front of the signer app, and lets the agent buy from approved payees inside the purse's limits.</left>
+    </owl:NamedIndividual>
+
+    <owl:NamedIndividual rdf:about="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#ClickStolenByAnotherSite">
+        <rdf:type rdf:resource="http://d3fend.mitre.org/ontologies/d3fend.owl#T1204.001"/>
+        <rdfs:label>Another site steals a click</rdfs:label>
+        <rdfs:comment>It puts this page in a frame, or on top of it and vanishes between two clicks.</rdfs:comment>
+        <result>held</result>
+        <left>Nothing that we know of.</left>
+    </owl:NamedIndividual>
+
+    <owl:NamedIndividual rdf:about="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#ClonedSiteAsksToSignIn">
+        <rdf:type rdf:resource="http://d3fend.mitre.org/ontologies/d3fend.owl#T1566.002"/>
+        <rdfs:label>A copy of the page asks the owner to sign in</rdfs:label>
+        <rdfs:comment>It passes on what it gets.</rdfs:comment>
+        <result>limited</result>
+        <left>A stolen password opens the dashboard and moves no money. A signature made for the copy opens nothing here.</left>
+    </owl:NamedIndividual>
+
+    <owl:NamedIndividual rdf:about="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#HijackedPackage">
+        <rdf:type rdf:resource="http://d3fend.mitre.org/ontologies/d3fend.owl#T1195.001"/>
+        <rdfs:label>A package or build tool is hijacked</rdfs:label>
+        <rdfs:comment>It runs while this is built, or inside the server.</rdfs:comment>
+        <result>limited</result>
+        <left>A release that nobody finds out about within two weeks. In the server it has the agent's key and what that may do. The signer app has packages of its own.</left>
+    </owl:NamedIndividual>
+
+    <owl:NamedIndividual rdf:about="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#NetworkRedirectsCircle">
+        <rdf:type rdf:resource="http://d3fend.mitre.org/ontologies/d3fend.owl#T1557"/>
+        <rdfs:label>The network sends Circle's address somewhere else</rdfs:label>
+        <rdfs:comment>It could give a wrong fee, or say that money arrived.</rdfs:comment>
+        <result>held</result>
+        <left>Nothing is sent while the real one can't be reached.</left>
+    </owl:NamedIndividual>
+
+    <owl:NamedIndividual rdf:about="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#AgentKeyCopied">
+        <rdf:type rdf:resource="http://d3fend.mitre.org/ontologies/d3fend.owl#T1552.001"/>
+        <rdfs:label>Someone copies the agent's key from the server</rdfs:label>
+        <rdfs:comment>It signs transfers of its own.</rdfs:comment>
+        <result>limited</result>
+        <left>The day's limit, once, to a wallet that the owner approved.</left>
+    </owl:NamedIndividual>
+
+    <owl:NamedIndividual rdf:about="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#MalwareOnTheOwnersComputer">
+        <rdf:type rdf:resource="http://d3fend.mitre.org/ontologies/d3fend.owl#T1204.002"/>
+        <rdfs:label>The owner runs a program from a fake job offer</rdfs:label>
+        <rdfs:comment>It can read what the owner can read, and draw over other windows.</rdfs:comment>
+        <result>open</result>
+        <left>Everything. Keep the signer app on a computer that is used for nothing else.</left>
+    </owl:NamedIndividual>
+
+    <!-- Defences, each a kind of D3FEND technique. DefensiveTechnique itself where D3FEND has none that fits -->
+
+    <owl:NamedIndividual rdf:about="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#SignedOrders">
+        <rdf:type rdf:resource="http://d3fend.mitre.org/ontologies/d3fend.owl#MessageAuthentication"/>
+        <rdfs:label>Every order carries the owner's ML-DSA-65 signature</rdfs:label>
+        <rdfs:comment>The contract checks it. No server, page or agent can stand in.</rdfs:comment>
+        <file>smart-contract/treasury/src/test.rs</file>
+        <proof>agent_cannot_sign_for_the_account</proof>
+        <d3f:counters rdf:resource="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#ExtensionRidesTheSession"/>
+        <d3f:counters rdf:resource="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#ClonedSiteAsksToSignIn"/>
+        <d3f:counters rdf:resource="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#AgentKeyCopied"/>
+    </owl:NamedIndividual>
+
+    <owl:NamedIndividual rdf:about="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#KeyOutsideTheBrowser">
+        <rdf:type rdf:resource="http://d3fend.mitre.org/ontologies/d3fend.owl#Kernel-basedProcessIsolation"/>
+        <rdfs:label>The owner's key is in another program than the browser</rdfs:label>
+        <rdfs:comment>The signer app keeps it in the system's keychain. Extensions run in the browser and can't reach it.</rdfs:comment>
+        <file>signer/src/main.rs</file>
+        <proof>fn entry()</proof>
+        <d3f:counters rdf:resource="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#ExtensionReadsOwnerKey"/>
+        <d3f:counters rdf:resource="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#ExtensionRidesTheSession"/>
+    </owl:NamedIndividual>
+
+    <owl:NamedIndividual rdf:about="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#WordsFromTheSignedBytes">
+        <rdf:type rdf:resource="http://d3fend.mitre.org/ontologies/d3fend.owl#ContentValidation"/>
+        <rdfs:label>The signer app says what the bytes do, or refuses</rdfs:label>
+        <rdfs:comment>The words come from the bytes that get signed, not from the page.</rdfs:comment>
+        <file>signer/src/signing.rs</file>
+        <proof>refuses_what_it_cannot_explain</proof>
+        <d3f:counters rdf:resource="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#ExtensionSwapsWithdrawalAddress"/>
+        <d3f:counters rdf:resource="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#ExtensionRidesTheSession"/>
+    </owl:NamedIndividual>
+
+    <owl:NamedIndividual rdf:about="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#GapInTheAddress">
+        <rdf:type rdf:resource="http://d3fend.mitre.org/ontologies/d3fend.owl#DefensiveTechnique"/>
+        <rdfs:label>The signer app leaves out 8 characters of an address</rdfs:label>
+        <rdfs:comment>The owner fills them in from their own wallet. The place is different for each request and can't be foreseen, so a similar address does not pass.</rdfs:comment>
+        <file>signer/src/signing.rs</file>
+        <proof>money_goes_only_where_the_owner_knows_the_address</proof>
+        <d3f:counters rdf:resource="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#ExtensionSwapsWithdrawalAddress"/>
+    </owl:NamedIndividual>
+
+    <owl:NamedIndividual rdf:about="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#CompareTheDepositAddress">
+        <rdf:type rdf:resource="http://d3fend.mitre.org/ontologies/d3fend.owl#DefensiveTechnique"/>
+        <rdfs:label>The page asks to compare the treasury's address with the signer app</rdfs:label>
+        <rdfs:comment>People have to do it. Nothing forces them.</rdfs:comment>
+        <file>frontend/src/parts.tsx</file>
+        <proof>Compare the address with the one in your signer app</proof>
+        <d3f:counters rdf:resource="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#ExtensionSwapsDepositAddress"/>
+    </owl:NamedIndividual>
+
+    <owl:NamedIndividual rdf:about="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#NoFrameNoOpener">
+        <rdf:type rdf:resource="http://d3fend.mitre.org/ontologies/d3fend.owl#ApplicationConfigurationHardening"/>
+        <rdfs:label>No other site may frame the page, open it and keep a hand on it, or read from it</rdfs:label>
+        <rdfs:comment>Headers on every answer, errors too.</rdfs:comment>
+        <file>backend/test/withdraw.test.ts</file>
+        <proof>no answer can be framed or read by another site, errors included</proof>
+        <d3f:counters rdf:resource="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#ClickStolenByAnotherSite"/>
+    </owl:NamedIndividual>
+
+    <owl:NamedIndividual rdf:about="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#NoClickRightAfterFocus">
+        <rdf:type rdf:resource="http://d3fend.mitre.org/ontologies/d3fend.owl#DefensiveTechnique"/>
+        <rdfs:label>A click signs nothing in the moment when the window comes to the front</rdfs:label>
+        <rdfs:comment>0.7 seconds. The signer app waits a second. Freezing never waits.</rdfs:comment>
+        <file>frontend/test/treasury.test.ts</file>
+        <proof>a click that lands as the window comes to the front signs nothing, except to freeze</proof>
+        <d3f:counters rdf:resource="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#ClickStolenByAnotherSite"/>
+    </owl:NamedIndividual>
+
+    <owl:NamedIndividual rdf:about="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#SessionOnlyHere">
+        <rdf:type rdf:resource="http://d3fend.mitre.org/ontologies/d3fend.owl#CredentialTransmissionScoping"/>
+        <rdfs:label>The session goes to this server only</rdfs:label>
+        <rdfs:comment>The cookie is HttpOnly and SameSite=Strict, and the server refuses calls from other sites.</rdfs:comment>
+        <file>backend/test/account.test.ts</file>
+        <proof>the cookie is out of reach of scripts and other sites, and the disk holds no password</proof>
+        <d3f:counters rdf:resource="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#ClickStolenByAnotherSite"/>
+        <d3f:counters rdf:resource="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#ClonedSiteAsksToSignIn"/>
+    </owl:NamedIndividual>
+
+    <owl:NamedIndividual rdf:about="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#SignInNamesTheServer">
+        <rdf:type rdf:resource="http://d3fend.mitre.org/ontologies/d3fend.owl#CredentialTransmissionScoping"/>
+        <rdfs:label>Signing in with the key names the server's address</rdfs:label>
+        <rdfs:comment>What a copy of the page collects opens nothing here.</rdfs:comment>
+        <file>backend/test/guard.test.ts</file>
+        <proof>a sign-in made for another server's address opens nothing here</proof>
+        <d3f:counters rdf:resource="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#ClonedSiteAsksToSignIn"/>
+    </owl:NamedIndividual>
+
+    <owl:NamedIndividual rdf:about="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#LimitsInTheContract">
+        <rdf:type rdf:resource="http://d3fend.mitre.org/ontologies/d3fend.owl#OperationalLogicValidation"/>
+        <rdfs:label>The contract limits the agent</rdfs:label>
+        <rdfs:comment>Per transfer, per day, outside Stellar at once, the fee, and only to wallets that the owner approved.</rdfs:comment>
+        <file>smart-contract/treasury/src/test.rs</file>
+        <proof>limits_are_inclusive_and_enforced</proof>
+        <d3f:counters rdf:resource="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#AgentKeyCopied"/>
+        <d3f:counters rdf:resource="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#HijackedPackage"/>
+    </owl:NamedIndividual>
+
+    <owl:NamedIndividual rdf:about="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#FreezeAfterATheft">
+        <rdf:type rdf:resource="http://d3fend.mitre.org/ontologies/d3fend.owl#AccountLocking"/>
+        <rdfs:label>The server freezes the treasury after a transfer that it did not make</rdfs:label>
+        <rdfs:comment>It compares the contract's own count and sum with what it signed.</rdfs:comment>
+        <file>backend/test/agent.test.ts</file>
+        <proof>a transfer is ours only if we wrote it down, word for word</proof>
+        <d3f:counters rdf:resource="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#AgentKeyCopied"/>
+    </owl:NamedIndividual>
+
+    <owl:NamedIndividual rdf:about="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#NewAgentKey">
+        <rdf:type rdf:resource="http://d3fend.mitre.org/ontologies/d3fend.owl#CredentialRotation"/>
+        <rdfs:label>The owner can give the agent a new key</rdfs:label>
+        <rdfs:comment>The old one stops at once.</rdfs:comment>
+        <file>scripts/e2e-local.ts</file>
+        <proof>agent pays with its new key</proof>
+        <d3f:counters rdf:resource="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#AgentKeyCopied"/>
+    </owl:NamedIndividual>
+
+    <owl:NamedIndividual rdf:about="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#PackagesWait">
+        <rdf:type rdf:resource="http://d3fend.mitre.org/ontologies/d3fend.owl#TrustedLibrary"/>
+        <rdfs:label>npm packages wait two weeks and run nothing while they are installed</rdfs:label>
+        <rdfs:comment>Every version is exact, and the images of the demo are named by their hash.</rdfs:comment>
+        <file>.npmrc</file>
+        <proof>min-release-age=14</proof>
+        <d3f:counters rdf:resource="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#HijackedPackage"/>
+    </owl:NamedIndividual>
+
+    <owl:NamedIndividual rdf:about="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#LockedPackages">
+        <rdf:type rdf:resource="http://d3fend.mitre.org/ontologies/d3fend.owl#SoftwareInventory"/>
+        <rdfs:label>Lock files name every package and its hash</rdfs:label>
+        <rdfs:comment>npm ci takes nothing else.</rdfs:comment>
+        <file>package-lock.json</file>
+        <proof>"integrity"</proof>
+        <d3f:counters rdf:resource="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#HijackedPackage"/>
+    </owl:NamedIndividual>
+
+    <owl:NamedIndividual rdf:about="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#ContractMatchesItsHash">
+        <rdf:type rdf:resource="http://d3fend.mitre.org/ontologies/d3fend.owl#ServiceBinaryVerification"/>
+        <rdfs:label>The contract that is built is the one in the README</rdfs:label>
+        <rdfs:comment>Every pull request builds it and compares the hash.</rdfs:comment>
+        <file>.github/workflows/check.yml</file>
+        <proof>The contracts build to the hashes in the README</proof>
+        <d3f:counters rdf:resource="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#HijackedPackage"/>
+    </owl:NamedIndividual>
+
+    <owl:NamedIndividual rdf:about="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#CertificatesAreChecked">
+        <rdf:type rdf:resource="http://d3fend.mitre.org/ontologies/d3fend.owl#EncryptedTunnels"/>
+        <rdfs:label>Circle, Stellar and Base are asked over TLS, and a wrong certificate ends the call</rdfs:label>
+        <rdfs:comment>Without a fee from Circle nothing is sent.</rdfs:comment>
+        <file>backend/test/withdraw.test.ts</file>
+        <proof>without a fee from Circle nothing is sent, and one transfer once it is back</proof>
+        <d3f:counters rdf:resource="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#NetworkRedirectsCircle"/>
+    </owl:NamedIndividual>
+
+    <owl:NamedIndividual rdf:about="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#OnlyTheServersOwnAgentKey">
+        <rdf:type rdf:resource="http://d3fend.mitre.org/ontologies/d3fend.owl#DomainLogicValidation"/>
+        <rdfs:label>The server passes on no key for the agent that it does not have</rdfs:label>
+        <rdfs:comment>Else its alarm for thefts would be blind. A theft also voids a request that is waiting.</rdfs:comment>
+        <file>backend/test/loop.test.ts</file>
+        <proof>only a key that this server has becomes the agent's, and a theft voids the request for it</proof>
+        <d3f:counters rdf:resource="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#AgentKeyCopied"/>
+        <d3f:counters rdf:resource="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/mitre/tyche.owl#ExtensionRidesTheSession"/>
+    </owl:NamedIndividual>
+</rdf:RDF>

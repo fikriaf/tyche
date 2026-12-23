@@ -28,6 +28,15 @@ The money is USDC, held by the treasury contract on Stellar. This is the worst c
 | Circle as the issuer of USDC | The balance is frozen, for the owner too. Circle can't take it back: that feature is off today for its USDC on Stellar | Nothing. This is true for all USDC |
 | A wallet on another chain | What it holds | `max_exposure`, if the owner records returns honestly |
 
+## Thieves who don't break the contract
+
+They come through a browser extension, a copy of the page, a hijacked package or a fake job offer. [`document/mitre`](document/mitre/README.md) lists those ways in the terms of MITRE D3FEND and ATT&CK, with the test for each defence and what is left. In short:
+
+- **Use the signer app.** With the owner's key in the browser, any extension that may read the page can take everything.
+- **Fill in the missing characters from your own wallet.** The app leaves them out so that a swapped address can't be signed by habit.
+- **Compare the treasury's address** on the page with the one in the signer app before you send money to it.
+- Keep the signer app on a computer where you don't run programs from strangers.
+
 ## What is quantum-safe and what is not
 
 Safe against a quantum computer, as far as ML-DSA-65 (FIPS 204) is: every order to move or manage the treasury's money. The contract stores only hashes of the public keys.
@@ -97,7 +106,7 @@ What it does not protect against: someone who controls the server or its files, 
 - **The agent believes one server per chain and Circle's API.** It reads the newest block, five blocks back on Ethereum, ten on Polygon and the last final one on Solana. A wrong answer makes it send too much or nothing, inside the limits. No limit uses a price.
 - **All wallets share the limits.** Someone with the agent's key can send everything they allow to one of them, and leave the others empty. An approval counts for one address on one chain, also when you own the same address elsewhere.
 - **A wallet that you take out of the settings stays approved** until you remove it. The dashboard lists such wallets under Rules. Money that was on its way still arrives there.
-- **The treasury on testnet runs an older version** without `withdraw_all` ([README](README.md#on-stellar)). Freeze it, then withdraw the balance with a plain transfer.
+- **Two older treasuries on testnet have no `withdraw_all`** ([README](README.md#on-stellar)). Freeze them, then withdraw the balance with a plain transfer. A contract can't be upgraded: a fix needs a new treasury.
 - **The server's memory of withdrawals and web payments is a file in `.local/`.** If it is lost, look up the address before you repeat one.
 - **The automatic freeze needs the server.** It does not work while the server is down. It does not wait for another chain, a web service or the model. Two servers with one key, or an old backup of `.local/`, set it off by mistake.
 - **A freeze signature works for about five minutes.** Until then anyone can send it again after you unfreeze. Changing the agent's key ends that.

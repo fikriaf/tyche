@@ -42,8 +42,26 @@ Contract IDs and transaction hashes are in the [root README](../README.md#on-ste
 
 ## Frontend and backend
 
-- **Hosting:** none. The app has one account, speaks plain http and holds the agent's key, so it is made to run on your own computer. `compose.yaml` opens its port only on `127.0.0.1`.
-- **Live URL:** none. [How to run](../README.md#how-to-run) needs one command.
+- **Your own computer** is the place it was made for. `compose.yaml` opens its port only on `127.0.0.1`.
+- **A server** works too, see below. [tyche.tantira.tech](https://tyche.tantira.tech) runs that way, on testnet. The server then holds the agent's key, and whoever takes it over can do what the agent can. The owner's key stays in the signer app.
+
+### On a server
+
+It needs Docker and a proxy that speaks https, such as Traefik, Caddy or [Coolify](https://coolify.io). Build the `Dockerfile` and set:
+
+| Variable | Value |
+|---|---|
+| `STELLAR_NETWORK` | `testnet` |
+| `HOST` | `0.0.0.0` |
+| `DOMAIN` | The name in the https address. Without it the server answers 421 |
+| `BASE_WALLET` | Your wallet on Base Sepolia, or another one from the [README](../README.md#settings) |
+
+- **Keep `/app/.local` in a volume.** It has the agent's key, the key that pays the fees and the account. Without it, each new version starts with nothing.
+- **Never let two versions run at once.** Each would take the other's transfers for a theft and freeze the treasury. In Coolify, set **Advanced > Container naming** to **Consistent name**: it stops the old version before it starts the new one.
+- **Coolify can start the old code again.** It names the image `HEAD` when no commit is set, and **Redeploy** uses that image if it exists. After a push, choose **Redeploy (without cache)**.
+- **Don't publish the port.** Only the proxy may reach it, because the server believes the proxy about who asks.
+- The code for the first sign up is in the server's log. Use it soon: whoever has it owns the account.
+- Connect the signer app to the https address.
 
 ## Before submitting
 

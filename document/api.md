@@ -46,7 +46,7 @@ All of them need a session. The one exception is a freeze through `/api/owner`: 
 | POST | `/api/attack` | For tests: tries an attack against the live contract without sending it. Body: `kind` | |
 | POST | `/api/demo/spend` | For demos: a wallet spends money. Body: `amount` in USDC, and `domain`, the chain's number (the first wallet without it) | The local network |
 
-`call` is `InvokeContractArgs` and `auth` is `SorobanAuthorizationEntry`, both as XDR in base64. `/api/owner` accepts only the owner functions of the treasury and its purse, and USDC transfers out of the treasury.
+`call` is `InvokeContractArgs` and `auth` is `SorobanAuthorizationEntry`, both as XDR in base64. `/api/owner` accepts only the owner functions of the treasury and its purse, and USDC transfers out of the treasury, but not to the treasury itself or to the USDC contract. A new key for the agent has to be one that this server made, or the answer is 409. `/api/request` has the same rules.
 
 `/api/pay` needs no signature, because it uses the agent's key. So every session can make the agent buy from approved payees, inside the purse's limits. `purse` in `/api/state` holds the purse's address, balance, limits, payees and last 20 payments.
 

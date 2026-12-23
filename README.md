@@ -163,7 +163,8 @@ Known limits:
 |---|---|
 | [`smart-contract/`](smart-contract) | Treasury contract, its tests and the local bridge stand-in |
 | [`backend/`](backend) | Agent, API and shared signing code |
-| [`frontend/`](frontend) | Landing page, dashboard and the documentation at `/docs`, with the API reference |
+| [`frontend/`](frontend) | Landing page, dashboard, and the documentation at `/docs`: a guide, the developer portal and the API reference |
+| [`examples/`](examples) | Scripts that watch a treasury, export its payments and sign owner actions. The documentation shows the same files |
 | [`scripts/`](scripts) | Demo, end-to-end run, copy of Circle's testnet contracts |
 | [`document/`](document/README.md) | Development documentation, still an outline |
 

@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#1a0302" />
+    <title>Quantum-safe treasury</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body>
+    <canvas id="scene" aria-hidden="true"></canvas>
+
+    <header>
+      <a class="brand" href="#top"><img src="/icon.svg" alt="" width="38" height="38" /> Cross-chain agent</a>
+      <nav id="nav" aria-label="Sections" hidden>
+        <a class="pill" href="#agent">Agent</a>
+        <a class="pill" href="#owner-section">Owner</a>
+        <a class="pill" href="#attack">Attack it</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="hero" id="top">
+        <span class="tag" id="tag-safe" hidden>On Stellar</span>
+        <span class="tag" id="tag-out" hidden>On Base</span>
+        <h1>Quantum-safe treasury</h1>
+        <div id="split" hidden>
+          <p class="split"><span id="safe"></span><span id="out"></span><span id="limit"></span></p>
+          <div class="gauge" aria-hidden="true">
+            <i id="bar-safe"></i><i id="bar-gone"></i><i id="bar-out"></i><b id="bar-limit"></b>
+          </div>
+        </div>
+        <div class="foot">
+          <p class="lines" id="where"></p>
+          <a class="down" href="#agent" id="down" hidden>Scroll to see it work</a>
+          <div>
+            <div id="setup" hidden>
+              <p>
+                Dollars on Stellar that obey only ML-DSA signatures. An agent tops up your wallet on Base, inside limits
+                the contract enforces.
+              </p>
+              <p>
+                Your owner key is made in this browser and stays here. A backup file downloads when you start. Whoever
+                holds it controls the money, and nobody can recover it for you.
+              </p>
+              <button id="create" class="pill main">Create treasury</button>
+              <p id="setup-note" role="status"></p>
+            </div>
+            <p id="thought" class="thought" role="status" hidden></p>
+          </div>
+        </div>
+      </section>
+
+      <p id="offline" class="notice" role="alert" hidden></p>
+
+      <div id="live" hidden>
+        <section id="agent" class="step" aria-labelledby="agent-h">
+          <div class="panel">
+            <h2 id="agent-h">It moves money when Base runs low.</h2>
+            <p id="job"></p>
+            <button id="spend" class="pill" hidden>Spend 40 USDC from the Base wallet</button>
+            <h3>Transfers</h3>
+            <ol id="transfers"></ol>
+          </div>
+        </section>
+
+        <section id="owner-section" class="step right" aria-labelledby="owner-h">
+          <div class="panel">
+            <h2 id="owner-h">You set the rules.</h2>
+            <p id="owner-note" role="status"></p>
+            <fieldset id="owner">
+              <legend class="hidden">Owner controls</legend>
+              <div class="row">
+                <button id="approve" class="pill"></button>
+                <button id="freeze" class="pill"></button>
+              </div>
+              <form id="limits">
+                <h3>Limits in USDC</h3>
+                <label>Per transfer <input name="per_transfer" inputmode="decimal" required /></label>
+                <label>Per day <input name="per_day" inputmode="decimal" required /></label>
+                <label>Outside at once <input name="max_exposure" inputmode="decimal" required /></label>
+                <button class="pill">Save limits</button>
+              </form>
+              <form id="clear">
+                <h3>Money that was spent or came back</h3>
+                <label>Total so far <input name="returned" inputmode="decimal" required /></label>
+                <button class="pill">Save total</button>
+              </form>
+              <form id="withdraw">
+                <h3>Withdraw on Stellar</h3>
+                <p class="wide">Freeze transfers first if you withdraw everything.</p>
+                <label>Amount <input name="amount" inputmode="decimal" required /></label>
+                <label class="wide">To address <input name="to" autocomplete="off" spellcheck="false" required /></label>
+                <button class="pill">Withdraw</button>
+              </form>
+            </fieldset>
+            <div class="row last">
+              <button id="backup" class="pill">Download key backup</button>
+              <label class="pill">Use a key backup <input id="restore" type="file" accept="application/json" /></label>
+            </div>
+          </div>
+        </section>
+
+        <section id="attack" class="step" aria-labelledby="attack-h">
+          <div class="panel">
+            <h2 id="attack-h">Now try to rob it.</h2>
+            <p>
+              Suppose someone took over the agent's server. Each attempt runs against the live contract, which decides.
+              Nothing is sent.
+            </p>
+            <ul id="attacks"></ul>
+          </div>
+        </section>
+      </div>
+    </main>
+  </body>
+</html>

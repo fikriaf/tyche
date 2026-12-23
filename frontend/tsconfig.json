@@ -1,0 +1,5 @@
+{
+  "extends": "../backend/tsconfig.json",
+  "compilerOptions": { "module": "esnext", "moduleResolution": "bundler", "types": ["vite/client"], "lib": ["esnext", "dom", "dom.iterable"] },
+  "include": ["src"]
+}

@@ -1,0 +1,13 @@
+.env
+.env.*
+!.env.example
+.DS_Store
+.cursor/
+node_modules/
+target/
+dist/
+.local/
+# Owner key backups downloaded from the dashboard
+treasury-owner-key*.json
+# Written by cargo test
+test_snapshots/

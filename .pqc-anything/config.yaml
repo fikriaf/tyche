@@ -1,0 +1,11 @@
+# Read by pqc-anything, which checks this repo for quantum-vulnerable cryptography.
+assets:
+  # The agent's outgoing HTTPS calls to Stellar, Circle, Base and OpenRouter.
+  # Only package.json, which sets the Node version: the backend also keeps keys
+  # on disk, so "persisted: false" would be wrong for it.
+  # No endpoints: the tool reads an asset that lists them as a server.
+  - name: outgoing-connections
+    paths: ["package.json"]
+    counterparty: external
+    persisted: false
+    exposure: internet

@@ -6,7 +6,7 @@
 //   node scripts/e2e-solana.ts
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, openSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { ed25519 } from "@noble/curves/ed25519.js";
@@ -17,6 +17,7 @@ import { TOKENS, TOKEN_ACCOUNTS, pda, tokenAccount } from "../backend/src/solana
 import {
   calls, fromBase58, fromHex, invokeArgs, keyFromSeed, signCall, toBase58, toBytes32, toHex,
 } from "../backend/src/treasury.ts";
+import { withKey } from "../examples/session.ts";
 
 const SOLANA = CHAINS.find((c) => c.isSolana)!;
 const RPC = "http://127.0.0.1:8899";
@@ -37,8 +38,8 @@ const until = async <T>(what: string, look: () => Promise<T | undefined | false>
 
 const sponsor = Keypair.random(), owner = keyFromSeed(crypto.getRandomValues(new Uint8Array(32)));
 const seed = crypto.getRandomValues(new Uint8Array(32)), wallet = toBase58(ed25519.getPublicKey(seed));
-const file = join(root, ".local/local.json");
-assert.ok(!existsSync(file), "a local treasury already exists; stop the server, delete .local/local.json and start again");
+const file = join(root, ".local/local.json"), accountFile = join(root, ".local/local-account.json");
+for (const old of [file, accountFile]) assert.ok(!existsSync(old), `stop the server, delete ${old} and start again`);
 mkdirSync(join(root, ".local"), { recursive: true });
 const agentSeed = toHex(crypto.getRandomValues(new Uint8Array(32)));
 writeFileSync(file, JSON.stringify({ sponsor: sponsor.secret(), agentSeed, wallets: [], transfers: [] }), { mode: 0o600 });
@@ -60,19 +61,25 @@ const stop = (server: ChildProcess) => new Promise((done) => server.once("exit",
 let server = serve();
 process.on("exit", (code) => {
   for (const program of programs) program.kill();
-  rmSync(file, { force: true });
+  for (const made of [file, accountFile]) rmSync(made, { force: true });
   if (code) console.error(`logs: ${work}`);
   else rmSync(work, { recursive: true, force: true });
 });
+const url = `http://127.0.0.1:${process.env.PORT}`;
+/** A server that starts again forgets it. */
+let session: { cookie?: string } = {};
 const api = async (path: string, body?: unknown) => {
-  const res = await fetch(`http://127.0.0.1:${process.env.PORT}/api/${path}`, body === undefined ? {} : {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  const res = await fetch(`${url}/api/${path}`, body === undefined ? { headers: session } : {
+    method: "POST", headers: { "content-type": "application/json", ...session }, body: JSON.stringify(body),
   });
   const said = await res.json();
   assert.ok(res.ok, `${path}: ${said.error}`);
+  if (path === "account/sign-up") session = { cookie: res.headers.getSetCookie()[0].split(";")[0] };
   return said;
 };
-await until("server", () => api("state"));
+const signIn = async () => { session = await until("a session", () => withKey(url, owner)); };
+const code = await until("server", async () => readFileSync(join(work, "server.log"), "utf8").match(/one-time code: (\S+)/)?.[1]);
+await api("account/sign-up", { name: "e2e", password: agentSeed, code });
 await api("setup", { owner: toHex(owner.publicKey) });
 const { treasury, status } = await api("state");
 await until("no Solana yet", async () => /^Could not act.*Can't check Solana/.test((await api("state")).thought));
@@ -195,6 +202,7 @@ pass("the agent sent USDC", `${amount}  ${hash}`);
 // The owner takes the wallet out of the settings while the money is on its way. Port 1 stands for a chain that is down.
 await stop(server);
 server = serve({ SOLANA_WALLET: "", BASE_WALLET: `0x${"11".repeat(20)}`, BASE_RPC: "http://127.0.0.1:1" });
+await signIn();
 s = await until("the other server", async () => { const s = await api("state"); return /Can't check Base/.test(s.thought) && s; });
 assert.deepEqual(s.oldWallets, [{ domain: SOLANA.domain, account }]);
 assert.equal(s.transfers[0].status, "burned");
@@ -216,6 +224,7 @@ s = await until("arrival", async () => { const s = await api("state"); return s.
 pass("the agent sees it arrive, without the wallet in the settings and with Base down");
 await stop(server);
 server = serve();
+await signIn();
 s = await until("the balance", async () => { const s = await api("state"); return s.wallets[0].balance && /above/.test(s.thought) && s; });
 assert.equal(BigInt(s.wallets[0].balance), BigInt(amount) - 200_000n);
 assert.equal(s.transfers.length, 1);

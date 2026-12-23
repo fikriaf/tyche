@@ -76,6 +76,6 @@ export const config = {
     network: `stellar:${network}` as const,
     /** What its packages are told instead, since they know no local network: testnet, at these addresses. */
     as: "stellar:testnet" as const,
-    rpc: local ? { url: "http://localhost:8000/rpc", horizonUrl: "http://localhost:8000" } : undefined,
+    rpc: local ? { url: `${stellar}/rpc`, horizonUrl: stellar } : undefined,
   },
 };

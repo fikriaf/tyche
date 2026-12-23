@@ -24,6 +24,7 @@ type Place = "in" | "treasury" | "base" | "spent" | "out"; // base: a wallet on 
 type Spot = Node<{ place: Place; title: string; value: string; note?: string; isWide: boolean; onPick?: () => void; isPicked?: boolean }, "spot">;
 
 const short = (address: string) => `${address.slice(0, 5)}…${address.slice(-5)}`;
+const nameOf = (address: string, { purse }: Live) => (address === purse?.address ? "Agent's purse" : short(address));
 const times = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 const ICONS = { in: ArrowDownLeft, treasury: Landmark, base: Wallet, spent: ReceiptText, out: ArrowUpRight };
 
@@ -75,7 +76,7 @@ function drawing(state: Live, list: Movement[], gone: bigint, width: number, fil
       const isPicked = typeof filter === "object" && filter.out === only.out && filter.other === only.other;
       return {
         id: `${place}${i}`,
-        title: one.other ? short(one.other) : "Created",
+        title: one.other ? nameOf(one.other, state) : "Created",
         value: amount(one.sum),
         note: times(one.count, place === "in" ? "deposit" : "withdrawal"),
         ...(one.other && { onPick: () => pick(isPicked ? "all" : only), isPicked }),
@@ -225,8 +226,8 @@ function Who({ of: m }: { of: Movement }): ReactNode {
   if (m.refill !== undefined) return <Text>Your {chainOf(m.refill).name} wallet</Text>;
   if (!m.other) return <Text color="secondary">{m.out ? "Destroyed" : "Created"}</Text>;
   return state.network === "testnet"
-    ? <Link href={`https://stellar.expert/explorer/testnet/${m.other.startsWith("C") ? "contract" : "account"}/${m.other}`} isExternalLink hasUnderline>{short(m.other)}</Link>
-    : <Text>{short(m.other)}</Text>;
+    ? <Link href={`https://stellar.expert/explorer/testnet/${m.other.startsWith("C") ? "contract" : "account"}/${m.other}`} isExternalLink hasUnderline>{nameOf(m.other, state)}</Link>
+    : <Text>{nameOf(m.other, state)}</Text>;
 }
 const COLUMNS: TableColumn<Movement>[] = [
   { key: "kind", header: "What", renderCell: (m) => <Kind of={m} /> },

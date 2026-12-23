@@ -36,6 +36,8 @@ const LIMITS = [
   ["per_day", "Per day, in USDC", "Resets at midnight UTC, so up to twice this can move around midnight."],
 ] as const;
 type Limit = (typeof LIMITS)[number][0];
+/** /bridge-fee becomes Bridge fee. */
+const wordsOf = (address: string) => new URL(address).pathname.slice(1).replaceAll("-", " ").replace(/^./, (c) => c.toUpperCase());
 
 function Open({ state, purse }: { state: Live; purse: Purse }) {
   const { canAct, refresh } = useTreasury();
@@ -77,7 +79,7 @@ function Open({ state, purse }: { state: Live; purse: Purse }) {
   }
   return (
     <div>
-      <Setting title="Money" about={<About>Whatever is in here is the most the agent can lose. You can take it back at any time, also while transfers are frozen.</About>}>
+      <Setting title="Money" about={<About>The agent can't pay more than what is in here. You can take it back at any time, also while transfers are frozen.</About>}>
         <Text type="large" weight="semibold" hasTabularNumbers>{exact(holds)}</Text>
         <Address value={purse.address} />
         <Form onSubmit={fund}>
@@ -158,7 +160,7 @@ function Open({ state, purse }: { state: Live; purse: Purse }) {
             <About>The test shop on this local network sells data for test money:</About>
             <HStack gap={2} wrap="wrap">
               {demo.urls.map((address) => (
-                <Button key={address} label={new URL(address).pathname.slice(1).replaceAll("-", " ")} size="sm" isDisabled={shop.busy} onClick={() => {
+                <Button key={address} label={wordsOf(address)} size="sm" isDisabled={shop.busy} onClick={() => {
                   setUrl(address);
                   pay(address);
                 }} />

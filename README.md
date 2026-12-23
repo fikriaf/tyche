@@ -128,7 +128,7 @@ The landing page explains the product. **Open dashboard** leads to the app.
 3. **Approve the wallets** on Base and Ethereum on the page, then in the signer app. The agent sends its first transfers within seconds.
 4. **Spend 40 USDC**, twice, to pull a wallet under its floor and watch the agent refill it.
 
-4. **Open Agent's purse** in the menu to let the agent buy something: create the purse, fund it, approve the test shop and choose **bridge fee**. The other two buttons show a payment over the limit and one to a payee you did not approve. Both are refused.
+4. **Open Agent's purse** in the menu to let the agent buy something: create the purse, fund it, approve the test shop and choose **Bridge fee**. The other two buttons show a payment over the limit and one to a payee you did not approve. Both are refused.
 
 To see the contracts refuse a stolen agent key, run the [test of the whole product](#test) against a fresh demo: it makes seven real attempts.
 

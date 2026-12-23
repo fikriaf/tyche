@@ -43,7 +43,7 @@ Contract IDs and transaction hashes are in the [root README](../README.md#on-ste
 ## Frontend and backend
 
 - **Your own computer** is the place it was made for. `compose.yaml` opens its port only on `127.0.0.1`.
-- **A server** works too, see below. The server then holds the agent's key, and whoever takes it over can do what the agent can. The owner's key stays in the signer app.
+- **A server** works too, see below. [tyche.tantira.tech](https://tyche.tantira.tech) runs that way, on testnet. The server then holds the agent's key, and whoever takes it over can do what the agent can. The owner's key stays in the signer app.
 
 ### On a server
 
@@ -57,7 +57,7 @@ It needs Docker and a proxy that speaks https, such as Traefik, Caddy or [Coolif
 | `BASE_WALLET` | Your wallet on Base Sepolia, or another one from the [README](../README.md#settings) |
 
 - **Keep `/app/.local` in a volume.** It has the agent's key, the key that pays the fees and the account. Without it, each new version starts with nothing.
-- **Never let two versions run at once.** Each would take the other's transfers for a theft and freeze the treasury. In Coolify, turn on **Consistent Container Names**: it stops the old version before it starts the new one.
+- **Never let two versions run at once.** Each would take the other's transfers for a theft and freeze the treasury. In Coolify, set **Advanced > Container naming** to **Consistent name**: it stops the old version before it starts the new one.
 - **Don't publish the port.** Only the proxy may reach it, because the server believes the proxy about who asks.
 - The code for the first sign up is in the server's log. Use it soon: whoever has it owns the account.
 - Connect the signer app to the https address.

@@ -165,9 +165,10 @@ export const developers: Record<string, Page> = {
             [<C>AI_MAX_RETRIES</C>, "How often a failed request to the model is repeated.", <C>1</C>],
             [<C>AI_MAX_CALLS</C>, "The most answers the model may give for one amount.", <C>8</C>],
             [<C>AI_MAX_TOKENS</C>, "The longest answer, in tokens.", <C>4000</C>],
+            [<C>DOMAIN</C>, <>The server's name on the internet, such as <C>treasury.example.com</C>, when a proxy in front speaks https.</>, "empty"],
             [<><C>HOST</C>, <C>PORT</C></>, "Where the server listens.", <><C>127.0.0.1</C>, <C>4000</C></>],
           ]} />
-          <Banner status="warning" title="Keep the server on your own computer" description="Leave HOST at 127.0.0.1. Over plain http, others on the network could read your password. If you must reach it from elsewhere, put https in front." />
+          <Banner status="warning" title="Never serve it over plain http" description="On your own computer, leave HOST at 127.0.0.1. On a server, put https in front and set DOMAIN. Over plain http, others on the network could read your password." />
         </>
       ) },
       { id: "test", title: "Run the tests", body: (

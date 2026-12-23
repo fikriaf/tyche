@@ -479,7 +479,7 @@ pub struct Signature {
       { id: "links", title: "Useful links", body: (
         <ul className="points">
           <li><A href="https://faucet.circle.com">Circle's faucet</A> gives free test USDC for Stellar and other test networks.</li>
-          <li><A href="https://stellar.expert/explorer/testnet">Stellar Expert</A> shows every transaction on testnet. Look at <A href="https://stellar.expert/explorer/testnet/contract/CCDOIHQBL7NGXSWENTKVP53KU57MR4JOGGH5PUQJ5CUTN26ISUMSTBDN">a treasury there</A> and <A href="https://stellar.expert/explorer/testnet/tx/f0331e23deb25f9b8ec3449c24b9998526df598701f767dec6aa9149e92ee7ad">its first transfer to Base</A>.</li>
+          <li><A href="https://stellar.expert/explorer/testnet">Stellar Expert</A> shows every transaction on testnet. Look at <A href="https://stellar.expert/explorer/testnet/contract/CCTPQF7HL2HFQ74JIWOEXCWACVT3KNGOQGR43GGVBJNBFWB5YUFK3AIM">a treasury there</A> and <A href="https://stellar.expert/explorer/testnet/tx/f0331e23deb25f9b8ec3449c24b9998526df598701f767dec6aa9149e92ee7ad">its first transfer to Base</A>.</li>
           <li><A href="https://developers.stellar.org/docs/tokens/cross-chain-transfers">Stellar's page on cross-chain transfers</A> lists Circle's contracts.</li>
         </ul>
       ) },

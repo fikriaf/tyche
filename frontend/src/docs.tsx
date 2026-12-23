@@ -5,6 +5,7 @@ import "@astryxdesign/core/astryx.css";
 import "./theme/tyche.css";
 import "./theme/layers.css";
 import "./dashboard.css";
+import "./offline.ts";
 import "./docs/docs.css";
 import { isValidElement, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -14,7 +15,7 @@ import { Heading } from "@astryxdesign/core/Heading";
 import { Kbd } from "@astryxdesign/core/Kbd";
 import { LayerProvider } from "@astryxdesign/core/Layer";
 import { Outline } from "@astryxdesign/core/Outline";
-import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from "@astryxdesign/core/SideNav";
+import { SideNav, SideNavItem, SideNavSection } from "@astryxdesign/core/SideNav";
 import { Text } from "@astryxdesign/core/Text";
 import type { SearchableItem, SearchSource } from "@astryxdesign/core/Typeahead";
 import { VStack } from "@astryxdesign/core/VStack";
@@ -25,6 +26,7 @@ import { developers } from "./docs/developers.tsx";
 import { guide } from "./docs/guide.tsx";
 import { Language, type Page } from "./docs/pieces.tsx";
 import { reference } from "./docs/reference.tsx";
+import { Home } from "./parts.tsx";
 import { tycheTheme } from "./theme/tyche.js";
 
 const PAGES: Record<string, Page> = { ...guide, ...developers, ...reference };
@@ -137,7 +139,7 @@ function Docs() {
         mobileNav={{ isOpen: isMenuOpen, onOpenChange: setMenuOpen }}
         sideNav={
           <SideNav
-            header={<SideNavHeading heading="Tyche" headingHref="/" icon={<img src="/icon.svg" alt="" width="32" height="32" />} />}
+            header={<Home />}
             topContent={
               <button type="button" className="search" onClick={() => setOpen(true)}>
                 <Search size={18} aria-hidden="true" /> Search <Kbd keys="mod+k" />

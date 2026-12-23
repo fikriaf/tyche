@@ -8,7 +8,7 @@ import { z } from "zod";
 import type { Decision, View } from "./rule.ts";
 import { USDC } from "./treasury.ts";
 
-export { decide, type Decision, type View } from "./rule.ts";
+export { decide, plan, type Decision, type View } from "./rule.ts";
 
 /** About a minute, in ledgers: two answers can come from two servers, and one of them can be behind. */
 export const LAG = 12;
@@ -49,8 +49,8 @@ export interface Past {
   status: string;
 }
 
-const JOB = `You keep a wallet on Base supplied with USDC from a treasury on Stellar.
-Money on Base is not quantum-safe, so send enough to keep working but no more than needed.
+const job = (chain: string) => `You keep a wallet on ${chain} supplied with USDC from a treasury on Stellar.
+Money there is not quantum-safe, so send enough to keep working but no more than needed.
 Read the treasury, and the past transfers to judge how fast the money is spent.
 Send enough for about a week. With too little history to tell, fill up to the target.
 Then call propose_transfer once and stop. You need no files, plans or helpers for this.`;
@@ -230,6 +230,45 @@ export async function advise(
     await agent.invoke(
       { messages: [{ role: "user", content: "The Base wallet is below its floor. Decide how much to send." }] },
       { signal: AbortSignal.timeout(ai.timeoutMs ?? 60_000) },
+  const agent = createDeepAgent({
+    model: new ChatOpenRouter({ model: ai.model, apiKey: ai.key, baseURL: ai.url, maxTokens: 4_000, maxRetries: 1 }),
+    systemPrompt: job(v.name),
+    middleware: [modelCallLimitMiddleware({ runLimit: 8 }), onlyOurs],
+    tools: [
+      tool(
+        () => JSON.stringify({
+          wallet: number(v.remote), on_its_way: number(v.inFlight), floor: number(v.floor), target: number(v.target),
+          treasury: number(v.treasury), bridge_fee: number(v.fee),
+          outside_stellar: number(v.usage.exposure), outside_limit: number(v.policy.max_exposure),
+          sent_today: number(v.usage.sent_today), daily_limit: number(v.policy.per_day),
+          least_you_may_send: number(rule.min), most_you_may_send: number(rule.amount),
+        }),
+        { name: "read_treasury", description: "Balances, limits and the range you may send, in USDC.", schema: z.object({}) },
+      ),
+      tool(
+        () => JSON.stringify(past.map((t) => ({ amount: number(t.amount), at: new Date(t.at).toISOString(), status: t.status }))),
+        { name: "read_past_transfers", description: "Earlier transfers to this wallet, oldest first.", schema: z.object({}) },
+      ),
+      tool(
+        ({ amount, why }: { amount: number; why: string }) => {
+          const units = BigInt(Math.round(amount * 1_000_000)) * 10n;
+          if (units < rule.min || units > rule.amount)
+            return `Refused. Send between ${number(rule.min)} and ${number(rule.amount)} USDC.`;
+          chosen ??= { amount: units, why: why.slice(0, 200) };
+          return "Accepted. You are done.";
+        },
+        {
+          name: "propose_transfer",
+          description: "Your decision: how much USDC to send now, and why in one sentence of at most 25 words.",
+          schema: z.object({ amount: z.number(), why: z.string() }),
+        },
+      ),
+    ],
+  });
+  try {
+    await agent.invoke(
+      { messages: [{ role: "user", content: "The wallet is below its floor. Decide how much to send." }] },
+      { signal: AbortSignal.timeout(60_000) },
     );
     if (!chosen) throw new Error("it stopped without a decision");
   } catch (error) {

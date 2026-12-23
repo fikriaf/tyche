@@ -89,8 +89,8 @@ fn recovery_code() -> Result<String> {
 }
 
 #[tauri::command]
-async fn connect(app: AppHandle, server: String) -> Result<()> {
-    let pairing = client::connect(&server, &need_key()?).await?;
+async fn connect(app: AppHandle, server: String, name: String, password: String) -> Result<()> {
+    let pairing = client::connect(&server, &need_key()?, &name, &password).await?;
     let file = file(&app)?;
     fs::create_dir_all(file.parent().expect("inside a folder")).map_err(say)?;
     fs::write(file, serde_json::to_vec(&pairing).map_err(say)?).map_err(say)
@@ -104,7 +104,7 @@ fn disconnect(app: AppHandle) -> Result<()> {
 #[tauri::command]
 async fn request(app: AppHandle) -> Result<Option<Asked>> {
     let pairing = need_pairing(&app)?;
-    Ok(pairing.request().await?.map(|call| Asked { text: pairing.read(&call), call }))
+    Ok(pairing.request(&need_key()?).await?.map(|call| Asked { text: pairing.read(&call), call }))
 }
 
 #[tauri::command]
@@ -114,14 +114,19 @@ async fn approve(app: AppHandle, sent: State<'_, Mutex<Option<Sent>>>, call: Str
 
 #[tauri::command]
 async fn reject(app: AppHandle, call: String) -> Result<()> {
-    need_pairing(&app)?.reject(&call).await
+    need_pairing(&app)?.reject(&need_key()?, &call).await
+}
+
+#[tauri::command]
+async fn freeze(app: AppHandle) -> Result<String> {
+    need_pairing(&app)?.freeze(&need_key()?).await
 }
 
 fn main() {
     tauri::Builder::default()
         .manage(Mutex::new(None::<Sent>))
         .invoke_handler(tauri::generate_handler![
-            view, create_key, use_code, recovery_code, connect, disconnect, request, approve, reject
+            view, create_key, use_code, recovery_code, connect, disconnect, request, approve, reject, freeze
         ])
         .run(tauri::generate_context!())
         .expect("the app window could not open");

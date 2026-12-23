@@ -60,6 +60,8 @@ pub enum Error {
     OverExposureLimit = 109,
     InvalidPolicy = 110,
     KeysMustDiffer = 111,
+    /// The owner gave the messenger an allowance by hand, and it is not used up.
+    AllowanceInUse = 112,
 }
 
 /// All amounts are in Stellar USDC units (7 decimals).
@@ -290,12 +292,16 @@ impl Treasury {
         if usage.exposure > policy.max_exposure {
             return Err(Error::OverExposureLimit);
         }
-        store.set(&DataKey::Usage, &usage);
-
         let usdc: Address = get(&env, &DataKey::Usdc);
         let messenger: Address = get(&env, &DataKey::Messenger);
+        let token = TokenClient::new(&env, &usdc);
+        // There is only one allowance per spender, so ours would replace the owner's.
+        if token.allowance(&me, &messenger) != 0 {
+            return Err(Error::AllowanceInUse);
+        }
+        store.set(&DataKey::Usage, &usage);
         // The allowance dies with this ledger, so nothing is left to abuse.
-        TokenClient::new(&env, &usdc).approve(&me, &messenger, &amount, &now);
+        token.approve(&me, &messenger, &amount, &now);
         MessengerClient::new(&env, &messenger).deposit_for_burn_with_hook(
             &me,
             &amount,
@@ -336,14 +342,26 @@ impl Treasury {
 
     /// Owner only. Stops `bridge`; the owner can still withdraw. If the agent's
     /// key was stolen, change it before unfreezing: whoever had it can have
-    /// signed transfers for any later time. Freeze before
-    /// withdrawing everything: otherwise the agent can move a little first, and
-    /// a withdrawal of the old balance fails. The same goes for an allowance the
-    /// owner gives the messenger by hand, which every `bridge` replaces.
+    /// signed transfers for any later time.
     pub fn set_frozen(env: Env, frozen: bool) {
         authorize(&env);
         env.storage().instance().set(&DataKey::Frozen, &frozen);
         FrozenSet { frozen }.publish(&env);
+    }
+
+    /// Owner only. Sends `to` all the USDC that is here when this lands. A plain
+    /// `transfer` of the whole balance fails when the agent moves a little first.
+    /// Signing it again also sends what has come in since.
+    pub fn withdraw_all(env: Env, to: Address) -> Result<(), Error> {
+        authorize(&env);
+        let me = env.current_contract_address();
+        let usdc = TokenClient::new(&env, &get(&env, &DataKey::Usdc));
+        let all = usdc.balance(&me);
+        if all <= 0 {
+            return Err(Error::InvalidAmount);
+        }
+        usdc.transfer(&me, &to, &all);
+        Ok(())
     }
 
     /// The agent's emergency stop, for when someone else uses its key and the

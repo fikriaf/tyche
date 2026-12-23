@@ -10,3 +10,4 @@ open Treasury
 #print axioms nothing_wraps
 #print axioms freeze_ok
 #print axioms only_the_owner_unfreezes
+#print axioms the_owners_allowance_stays

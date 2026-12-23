@@ -1,5 +1,5 @@
 //! What the owner sees and what the owner signs, both taken from the same bytes.
-//! Must match smart-contract/treasury and backend/src/treasury.ts.
+//! Must match smart-contract/treasury, smart-contract/purse and backend/src/treasury.ts.
 use ml_dsa::{ExpandedSigningKey, MlDsa65};
 use sha2::{Digest, Sha256};
 use sha3::Keccak256;
@@ -13,7 +13,12 @@ use stellar_xdr::{
 /// How long a signature stays valid: about five minutes.
 pub const VALID_LEDGERS: u32 = 60;
 const AUTH_CONTEXT: &[u8] = b"quantum-safe-treasury-v1/auth";
-const BASE_DOMAIN: u32 = 6;
+const SIGN_IN_CONTEXT: &[u8] = b"quantum-safe-treasury-v1/sign-in";
+/// Circle's number for each chain, and its name here. Must match backend/src/chains.ts.
+const EVM_CHAINS: [(u32, &str); 7] = [
+    (0, "Ethereum"), (1, "Avalanche"), (2, "Optimism"), (3, "Arbitrum"), (6, "Base"), (7, "Polygon"), (26, "Arc"),
+];
+const SOLANA: u32 = 5;
 
 /// The owner's ML-DSA-65 key.
 pub struct Key {
@@ -47,6 +52,14 @@ impl Key {
     /// How the treasury knows this key.
     pub fn hash(&self) -> String {
         hex::encode(Sha256::digest(self.public()))
+    }
+
+    /// Opens a session on the server at `host`. It names the server, so that no other one can use it, and its
+    /// context is its own, so that it can't move money.
+    pub fn sign_in(&self, host: &str, challenge: &str) -> Result<String, String> {
+        let message = format!("{host}\n{challenge}");
+        let signature = self.key.sign_deterministic(message.as_bytes(), SIGN_IN_CONTEXT);
+        Ok(hex::encode(signature.map_err(|e| e.to_string())?.encode()))
     }
 
     /// Signs `call` as the treasury account: the payload hash, then the treasury's address.
@@ -99,6 +112,14 @@ fn payload(
     })
 }
 
+/// The one request that this app makes by itself.
+pub fn freeze(treasury: &ScAddress) -> Result<String, String> {
+    let args = vec![ScVal::Bool(true)].try_into().map_err(|_| "too long")?;
+    let function_name = ScSymbol("set_frozen".try_into().expect("a short name"));
+    let call = InvokeContractArgs { contract_address: treasury.clone(), function_name, args };
+    call.to_xdr_base64(Limits::none()).map_err(|e| e.to_string())
+}
+
 fn xdr(value: &impl WriteXdr) -> Result<Vec<u8>, String> {
     value.to_xdr(Limits::none()).map_err(|e| e.to_string())
 }
@@ -115,6 +136,8 @@ pub fn parse(call: &str) -> Result<InvokeContractArgs, String> {
     InvokeContractArgs::from_xdr_base64(call, limits).map_err(|_| "This request is damaged.".into())
 }
 
+const NOWHERE: &str = "This sends the money to the treasury itself, so nothing would move.";
+
 /// What signing `call` does. Fails unless the text tells the whole truth about it.
 pub fn describe(call: &InvokeContractArgs, treasury: &ScAddress, usdc: &ScAddress) -> Result<String, String> {
     let name = call.function_name.to_string();
@@ -126,10 +149,13 @@ pub fn describe(call: &InvokeContractArgs, treasury: &ScAddress, usdc: &ScAddres
         if from != treasury {
             return Err("This request moves money that is not the treasury's.".into());
         }
+        if to == treasury {
+            return Err(NOWHERE.into());
+        }
         return Ok(format!("Send {} USDC from the treasury to {to}. This can't be undone.", usd(amount)?));
     }
     if call.contract_address != *treasury {
-        return Err("This request is for a contract that is not your treasury.".into());
+        return describe_purse(call).unwrap_or(Err("This request is for a contract that is not your treasury.".into()));
     }
     match (&*name, &call.args[..]) {
         ("set_policy", [ScVal::Map(Some(map))]) => {
@@ -144,18 +170,21 @@ pub fn describe(call: &InvokeContractArgs, treasury: &ScAddress, usdc: &ScAddres
                 usd(&transfer.val)?, usd(&day.val)?, usd(&outside.val)?, usd(&fee.val)?
             ))
         }
-        ("set_destination", [ScVal::U32(BASE_DOMAIN), ScVal::Bytes(wallet), ScVal::Bool(approved)]) => {
-            let Some((zeros, wallet)) = wallet.split_at_checked(12).filter(|(_, w)| w.len() == 20) else {
-                return Err(unknown());
+        ("set_destination", [ScVal::U32(domain), ScVal::Bytes(account), ScVal::Bool(approved)]) => {
+            let account: &[u8; 32] = account.as_slice().try_into().map_err(|_| unknown())?;
+            let (zeros, wallet) = account.split_at(12);
+            // An EVM address starts with 12 empty bytes here. No real Solana account does.
+            let is_evm = zeros == [0; 12];
+            let place = match EVM_CHAINS.iter().find(|(number, _)| number == domain) {
+                Some((_, name)) if is_evm => format!("{} on {name}", checksummed(wallet)),
+                None if *domain == SOLANA && !is_evm => format!("the USDC token account {} on Solana", base58(account)),
+                None if *domain != SOLANA => return Err(format!("This app does not know chain number {domain}.")),
+                _ => return Err("This address is not in the format of its chain.".into()),
             };
-            if zeros != [0; 12] {
-                return Err(unknown());
-            }
-            let wallet = checksummed(wallet);
             Ok(if *approved {
-                format!("Let the agent send money to {wallet} on Base.")
+                format!("Let the agent send money to {place}.")
             } else {
-                format!("Stop the agent from sending money to {wallet} on Base.")
+                format!("Stop the agent from sending money to {place}.")
             })
         }
         ("set_frozen", [ScVal::Bool(true)]) => Ok("Freeze transfers.".into()),
@@ -165,12 +194,42 @@ pub fn describe(call: &InvokeContractArgs, treasury: &ScAddress, usdc: &ScAddres
         ("set_agent", [ScVal::Bytes(agent)]) if agent.len() == 32 => {
             Ok(format!("Give the agent a new key, {}. Its old key stops working.", hex::encode(agent.as_slice())))
         }
+        ("withdraw_all", [ScVal::Address(to)]) if to == treasury => Err(NOWHERE.into()),
+        ("withdraw_all", [ScVal::Address(to)]) => {
+            Ok(format!("Send all the USDC in the treasury to {to}. This can't be undone."))
+        }
         ("record_return", [total]) => Ok(format!(
             "Save {} USDC as the total that came back, was spent or went to fees. \
              You can raise it later, but not lower it.",
             usd(total)?
         )),
         _ => Err(unknown()),
+    }
+}
+
+/// An order for the agent's purse, or None. This app can't know which contract is the purse, so the text names it. An
+/// order signed for a false one does nothing to the treasury: it allows no transfer, and no other call below it.
+fn describe_purse(call: &InvokeContractArgs) -> Option<Result<String, String>> {
+    let purse = &call.contract_address;
+    match (&*call.function_name.to_string(), &call.args[..]) {
+        ("set_limits", [ScVal::Map(Some(map))]) => {
+            let [day, payment] = &map.0[..] else { return None };
+            if [&day.key, &payment.key] != ["per_day", "per_payment"].map(symbol).each_ref() {
+                return None;
+            }
+            Some(usd(&payment.val).and_then(|payment| {
+                let day = usd(&day.val)?;
+                Ok(format!("Let the agent pay up to {payment} USDC at once and {day} USDC per day from the purse {purse}."))
+            }))
+        }
+        ("set_payee", [ScVal::Address(payee), ScVal::Bool(true)]) => {
+            Some(Ok(format!("Let the agent pay {payee} from the purse {purse}.")))
+        }
+        ("set_payee", [ScVal::Address(payee), ScVal::Bool(false)]) => {
+            Some(Ok(format!("Stop the agent from paying {payee} from the purse {purse}.")))
+        }
+        ("take_back", []) => Some(Ok(format!("Move all the USDC in the purse {purse} back to the treasury."))),
+        _ => None,
     }
 }
 
@@ -190,6 +249,26 @@ fn checksummed(wallet: &[u8]) -> String {
     let sum = hex::encode(Keccak256::digest(&address));
     let letters = address.chars().zip(sum.chars());
     format!("0x{}", letters.map(|(c, s)| if s > '7' { c.to_ascii_uppercase() } else { c }).collect::<String>())
+}
+
+/// How Solana writes an address. Every zero byte in front is a 1.
+fn base58(account: &[u8; 32]) -> String {
+    let mut digits: Vec<u8> = Vec::new();
+    for byte in account {
+        let mut carry = u32::from(*byte);
+        for digit in &mut digits {
+            carry += u32::from(*digit) << 8;
+            *digit = (carry % 58) as u8;
+            carry /= 58;
+        }
+        while carry > 0 {
+            digits.push((carry % 58) as u8);
+            carry /= 58;
+        }
+    }
+    digits.extend(account.iter().take_while(|byte| **byte == 0).map(|_| 0));
+    let letters = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+    digits.iter().rev().map(|digit| char::from(letters[usize::from(*digit)])).collect()
 }
 
 #[cfg(test)]
@@ -233,14 +312,48 @@ mod tests {
         refused(3, &|c| c.contract_address = other.clone());
         refused(7, &|c| c.contract_address = TREASURY.parse().unwrap());
         refused(3, &|c| c.args = vec![ScVal::Bool(true), ScVal::Bool(true)].try_into().unwrap());
-        // A wallet on another chain, or with bytes that would not be shown.
-        refused(1, &|c| arg(c, 0, ScVal::U32(0)));
+        // A chain without a name here, an address in another chain's format, or bytes that would not be shown.
+        for chain in [4, 27, u32::MAX, SOLANA] {
+            refused(1, &|c| arg(c, 0, ScVal::U32(chain)));
+        }
+        let solana = all.iter().position(|(_, text)| text.contains("on Solana")).unwrap();
+        for (chain, _) in EVM_CHAINS {
+            refused(solana, &|c| arg(c, 0, ScVal::U32(chain)));
+        }
+        refused(solana, &|c| arg(c, 1, ScVal::Bytes(ScBytes([7; 33].try_into().unwrap()))));
         refused(1, &|c| arg(c, 1, ScVal::Bytes(ScBytes([1; 32].try_into().unwrap()))));
         refused(1, &|c| arg(c, 1, ScVal::Bytes(ScBytes([0; 31].try_into().unwrap()))));
         refused(5, &|c| arg(c, 0, ScVal::Bytes(ScBytes([7; 31].try_into().unwrap()))));
         // Money that is not the treasury's, or less than nothing.
         refused(7, &|c| arg(c, 0, ScVal::Address(other.clone())));
         refused(7, &|c| arg(c, 2, ScVal::from(-1i128)));
+        // Money that would not leave the treasury.
+        let itself = ScVal::Address(TREASURY.parse().unwrap());
+        refused(7, &|c| arg(c, 1, itself.clone()));
+        refused(9, &|c| arg(c, 0, itself.clone()));
+        refused(9, &|c| c.contract_address = other.clone());
+        refused(9, &|c| arg(c, 0, ScVal::Bool(true)));
+        // The purse's orders sent to the treasury or USDC, the treasury's to the purse, and what the purse's owner can't order.
+        let purse = all[18].0.contract_address.clone();
+        for n in 18..22 {
+            refused(n, &|c| c.contract_address = TREASURY.parse().unwrap());
+            refused(n, &|c| c.contract_address = other.clone());
+        }
+        for n in [0, 1, 3, 5, 6, 7, 9] {
+            refused(n, &|c| c.contract_address = purse.clone());
+        }
+        refused(21, &|c| c.function_name = ScSymbol("take_all".try_into().unwrap()));
+        refused(21, &|c| c.args = vec![ScVal::Address(other.clone())].try_into().unwrap());
+        refused(19, &|c| arg(c, 0, ScVal::Bool(true)));
+        refused(19, &|c| arg(c, 1, ScVal::U32(1)));
+        // The treasury's limits are not the purse's.
+        refused(18, &|c| c.args = all[0].0.args.clone());
+        refused(18, &|c| {
+            let ScVal::Map(Some(map)) = &c.args[0] else { panic!() };
+            let mut limits = map.0.to_vec();
+            limits[1].val = ScVal::from(-1i128);
+            arg(c, 0, ScVal::Map(Some(ScMap(limits.try_into().unwrap()))));
+        });
         // Limits with a missing, an extra or a renamed entry.
         for name in ["per_day", "zzz"] {
             refused(0, &|c| {
@@ -253,6 +366,16 @@ mod tests {
                 arg(c, 0, ScVal::Map(Some(ScMap(all.try_into().unwrap()))));
             });
         }
+    }
+
+    #[test]
+    fn signs_in_and_freezes_like_the_server_expects() {
+        let key = Key::from_code(&"01".repeat(32)).unwrap();
+        let signature = hex::decode(key.sign_in("127.0.0.1:4000", "abc").unwrap()).unwrap();
+        // From signIn in backend/src/treasury.ts, without its extra randomness.
+        let theirs = "de4de83dd663bea14710daae95e9f50968cf3392f6dcf98df9738c55eeb5adfb";
+        assert_eq!(hex::encode(Sha256::digest(signature)), theirs);
+        assert_eq!(parse(&freeze(&TREASURY.parse().unwrap()).unwrap()).unwrap(), calls()[3].0);
     }
 
     #[test]

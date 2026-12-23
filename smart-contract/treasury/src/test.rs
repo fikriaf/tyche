@@ -905,20 +905,69 @@ fn a_transfer_does_not_outgrow_a_prepared_freeze() {
     assert_eq!(bytes_to_freeze(&used), bytes_to_freeze(&World::new()));
 }
 
-/// The agent can spoil a signed withdrawal of the exact balance by moving a
-/// little first. Freezing first stops that.
+/// A plain transfer of the whole balance fails when the agent moves a little first.
 #[test]
-fn freezing_first_protects_a_full_withdrawal() {
+fn the_agent_cannot_spoil_a_withdrawal_of_everything() {
     let w = World::new();
-    let safe = Address::generate(&w.env);
-    let all = w.balance();
+    let (env, safe, all) = (&w.env, Address::generate(&w.env), w.balance());
+    let usdc = TokenClient::new(env, &w.usdc);
+    let plain = w.entry(&w.owner, &w.usdc, "transfer", (&w.id, &safe, all).into_val(env), &w.id);
+    let everything = w.entry(&w.owner, &w.id, "withdraw_all", (&safe,).into_val(env), &w.id);
+
+    assert_eq!(w.send(USDC), Ok(()));
+    env.set_auths(&[plain]);
+    assert!(usdc.try_transfer(&w.id, &safe, &all).is_err());
+    env.set_auths(core::slice::from_ref(&everything));
+    w.client().withdraw_all(&safe);
+    assert_eq!((w.balance(), usdc.balance(&safe)), (0, all - USDC));
+
+    // Money that comes in later is not taken by the same signature.
+    StellarAssetClient::new(env, &w.usdc).mock_all_auths().mint(&w.id, &USDC);
+    env.set_auths(&[everything]);
+    assert!(w.client().try_withdraw_all(&safe).is_err());
+    assert_eq!(w.balance(), USDC);
+}
+
+#[test]
+fn only_the_owner_withdraws_everything_and_only_when_there_is_something() {
+    let w = World::new();
+    let (env, safe, other) = (&w.env, Address::generate(&w.env), Address::generate(&w.env));
+    env.set_auths(&[]);
+    assert!(w.client().try_withdraw_all(&safe).is_err());
+    w.auth(&w.agent, "withdraw_all", (&safe,).into_val(env));
+    assert!(w.client().try_withdraw_all(&safe).is_err());
+    w.auth(&w.owner, "withdraw_all", (&other,).into_val(env));
+    assert!(w.client().try_withdraw_all(&safe).is_err(), "signed for another address");
+    assert_eq!(w.balance(), 1_000 * USDC);
+
+    // Also while frozen, which is when it is needed most.
     w.set_frozen(true);
-    let args = (&w.id, &safe, all).into_val(&w.env);
-    let withdrawal = w.entry(&w.owner, &w.usdc, "transfer", args, &w.id);
-    assert_eq!(w.send(USDC), Err(Error::Frozen));
-    w.env.set_auths(&[withdrawal]);
-    TokenClient::new(&w.env, &w.usdc).transfer(&w.id, &safe, &all);
+    w.auth(&w.owner, "withdraw_all", (&safe,).into_val(env));
+    w.client().withdraw_all(&safe);
     assert_eq!(w.balance(), 0);
+    w.auth(&w.owner, "withdraw_all", (&safe,).into_val(env));
+    assert_eq!(w.client().try_withdraw_all(&safe), Err(Ok(Error::InvalidAmount)));
+}
+
+/// Circle's contract takes money through one allowance, and a transfer needs it for
+/// itself. One that the owner gave by hand must not be replaced or used up by that.
+#[test]
+fn a_transfer_leaves_the_owners_allowance_alone() {
+    let w = World::new();
+    let usdc = TokenClient::new(&w.env, &w.usdc);
+    let until = w.env.ledger().sequence() + 100;
+    let args = (&w.id, &w.messenger, 500 * USDC, until).into_val(&w.env);
+    w.auth_on(&w.owner, &w.usdc, "approve", args);
+    usdc.approve(&w.id, &w.messenger, &(500 * USDC), &until);
+
+    let refused = w.send(USDC);
+    assert_eq!(usdc.allowance(&w.id, &w.messenger), 500 * USDC);
+    assert_eq!(refused, Err(Error::AllowanceInUse));
+    assert_eq!((w.balance(), w.client().status().usage.transfers), (1_000 * USDC, 0));
+
+    // It stands in the way only until it is used or runs out.
+    w.env.ledger().set_sequence_number(until + 1);
+    assert_eq!(w.send(USDC), Ok(()));
 }
 
 /// The owner signs the same return twice because the first try seemed to fail.

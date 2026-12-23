@@ -45,7 +45,7 @@ structure Ledger where
 inductive Error where
   | unknownSigner | staleTransfer | frozen | invalidAmount | destinationNotApproved
   | feeTooHigh | overTransferLimit | overDailyLimit | overExposureLimit
-  | invalidPolicy | keysMustDiffer
+  | invalidPolicy | keysMustDiffer | allowanceInUse
 deriving DecidableEq, Repr
 
 inductive Outcome where
@@ -58,7 +58,8 @@ inductive Outcome where
 deriving DecidableEq, Repr
 
 inductive Op where
-  | bridge (key : Nat) (signed : Bool) (t : Transfer) (externalOk : Bool)
+  /-- `inUse`: Circle's contract still has an allowance that the owner gave it. -/
+  | bridge (key : Nat) (signed : Bool) (t : Transfer) (inUse externalOk : Bool)
   | recordReturn (auth : Bool) (total : Int)
   | setPolicy (auth : Bool) (p : Policy)
   | setFrozen (auth : Bool) (frozen : Bool)
@@ -66,6 +67,7 @@ inductive Op where
   | setAgent (auth : Bool) (agent : Nat)
   | setOwner (auth : Bool) (owner : Nat) (proofOk : Bool)
   | setDestination (auth : Bool) (dest : Nat) (approved : Bool)
+  | withdrawAll (auth : Bool) (balance : Int) (externalOk : Bool)
 
 def add128 (a b : Int) : Option Int :=
   if -170141183460469231731687303715884105728 ≤ a + b
@@ -83,7 +85,7 @@ def policyOk (p : Policy) : Bool :=
   !(p.perTransfer < 0 || p.perDay < 0 || p.maxExposure < 0 || p.maxFee < 0)
 
 def bridge (s : State) (l : Ledger) (key : Nat) (signed : Bool) (t : Transfer)
-    (externalOk : Bool) : State × Outcome :=
+    (inUse externalOk : Bool) : State × Outcome :=
   let u := usageNow s l
   if key ≠ s.agent then (s, .err .unknownSigner)
   else if ¬ signed then (s, .trap)
@@ -98,6 +100,7 @@ def bridge (s : State) (l : Ledger) (key : Nat) (signed : Bool) (t : Transfer)
     | some sent, some exposure, some transfers =>
       if sent > s.policy.perDay then (s, .err .overDailyLimit)
       else if exposure > s.policy.maxExposure then (s, .err .overExposureLimit)
+      else if inUse then (s, .err .allowanceInUse)
       else if ¬ externalOk then (s, .trap)
       else ({ s with usage := { u with sentToday := sent, exposure, transfers } }, .ok)
     | _, _, _ => (s, .overflow)
@@ -110,7 +113,7 @@ def recordReturn (s : State) (l : Ledger) (total : Int) : State × Outcome :=
     ({ s with usage := { u with exposure := u.exposure - amount, returned := total } }, .ok)
 
 def step (s : State) (l : Ledger) : Op → State × Outcome
-  | .bridge key signed t externalOk => bridge s l key signed t externalOk
+  | .bridge key signed t inUse externalOk => bridge s l key signed t inUse externalOk
   | .recordReturn auth total => if ¬ auth then (s, .trap) else recordReturn s l total
   | .setPolicy auth p =>
     if ¬ auth then (s, .trap)
@@ -134,6 +137,11 @@ def step (s : State) (l : Ledger) : Op → State × Outcome
   | .setDestination auth dest approved =>
     if ¬ auth then (s, .trap)
     else ({ s with approved := fun d => if d = dest then approved else s.approved d }, .ok)
+  | .withdrawAll auth balance externalOk =>
+    if ¬ auth then (s, .trap)
+    else if balance ≤ 0 then (s, .err .invalidAmount)
+    else if ¬ externalOk then (s, .trap)
+    else (s, .ok)
 
 def init (owner agent : Nat) (p : Policy) (l : Ledger) : Except Error State :=
   if owner = agent then .error .keysMustDiffer

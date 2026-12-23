@@ -2,17 +2,17 @@
 // the owner key in this browser, and the calls that key signs.
 import { Address } from "@stellar/stellar-sdk";
 import {
-  calls, evmToBytes32, fromHex, invokeArgs, keyFromSeed, keyHash, signCall, toHex, usd, type Call, type Key, type Policy,
+  calls, fromHex, invokeArgs, keyFromSeed, keyHash, signCall, toBytes32, toHex, usd, type Call, type Key, type Policy,
+  type PurseLimits,
 } from "../../backend/src/treasury.ts";
+import { change } from "./settings.ts";
 
 /** Amounts arrive as strings because JSON has no big integers. */
 export interface State {
   network: string;
   passphrase: string;
   ledger: number;
-  baseWallet: string;
-  floor: string;
-  target: string;
+  wallets: Wallet[];
   ai: string | null;
   aiStatus?: {
     configured: boolean;
@@ -38,17 +38,45 @@ export interface State {
     usdc: string;
     frozen: boolean;
     policy: Record<keyof Policy, string>;
-    usage: { sent_today: string; exposure: string; returned: string };
+    usage: { sent_today: string; exposure: string; returned: string; transfers: string };
   };
   balance?: string;
-  remote?: string | null;
-  approved?: boolean;
-  /** Earlier Base wallets the treasury would still pay. */
-  oldWallets?: string[];
+  /** Earlier wallets the treasury would still pay. */
+  oldWallets?: Pick<Wallet, "domain" | "account">[];
+  /** What the agent may spend on the web. Null while it can't be read. */
+  purse?: Purse | null;
   /** What the signer app was asked to sign, and how that ended. */
   request?: { call: string; answer?: string };
 }
-export type Transfer = { hash: string; amount: string; why: string; by: string; at: number; status: string };
+/** One that the agent keeps topped up. The optional parts are there once a treasury exists. */
+export interface Wallet {
+  /** Circle's number for the chain. */
+  domain: number;
+  name: string;
+  address: string;
+  /** Where its USDC is, and what the owner approves. On Solana this is another address. */
+  account: string;
+  floor: string;
+  target: string;
+  /** Null while the chain can't be read. */
+  balance?: string | null;
+  onTheWay?: string;
+  approved?: boolean;
+  /** Why nothing can arrive there now. */
+  trouble?: string;
+  thought?: string;
+}
+export type Transfer = { hash: string; amount: string; why: string; by: string; at: number; status: string; domain: number };
+export interface Purse {
+  address: string;
+  balance: string;
+  limits: Record<keyof PurseLimits, string>;
+  paidToday: string;
+  payees: string[];
+  payments: { url: string; payTo: string; amount: string; at: number; status: string; delivered: boolean; hash?: string }[];
+  /** A service on the local network that sells test data. */
+  demo?: { payTo: string; urls: string[] };
+}
 /** The state once a treasury exists. */
 export type Live = State & Required<Pick<State, "treasury" | "status">>;
 export const isLive = (state: State): state is Live => Boolean(state.treasury && state.status);
@@ -147,6 +175,7 @@ export function downloadBackup(name = "treasury-owner-key.json") {
   link.href = URL.createObjectURL(new Blob([JSON.stringify({ ownerSeed: seed })], { type: "application/json" }));
   link.download = name;
   link.click();
+  change({ backup: { key: ownerHash, at: Date.now() } });
   // Some browsers start the download a moment later, and this file may be the only copy.
   setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
 }
@@ -170,6 +199,7 @@ export async function restoreBackup(file: File, state: Live) {
     throw new Error("This browser holds the locked key of another treasury, and this one would erase it. Use another browser, or clear this site's data first.");
   if (owner && !holdsKey(state)) downloadBackup(`other-treasury-owner-key-${ownerHash.slice(0, 8)}.json`);
   useSeed(seed);
+  change({ backup: { key: ownerHash, at: Date.now() } });
 }
 /** Forgets the key, but only after the file shows that it can come back. */
 export async function removeKey(file: File, state: Live) {
@@ -181,8 +211,13 @@ export async function removeKey(file: File, state: Live) {
 
 // ---------- server ----------
 
+let touched = Date.now();
+for (const event of ["pointerdown", "keydown"]) globalThis.addEventListener?.(event, () => (touched = Date.now()), true);
+/** Without this the page's own questions would keep the session open after the person has left. */
+const isIdle = () => Date.now() - touched > 60_000;
+
 export async function api<T = unknown>(path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`/api/${path}`, body === undefined ? { signal: AbortSignal.timeout(30_000) } : {
+  const res = await fetch(`/api/${path}${body !== undefined || !isIdle() ? "" : path.includes("?") ? "&idle" : "?idle"}`, body === undefined ? { signal: AbortSignal.timeout(30_000) } : {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
@@ -200,7 +235,7 @@ const REASONS: Record<string, string> = {
   UnknownSigner: "This key may not sign for that.",
   StaleTransfer: "This signature was already used or has expired.",
   Frozen: "Transfers are frozen.",
-  InvalidAmount: "This total is already saved, or it is more than what went out.",
+  InvalidAmount: "The treasury is empty, or this total is already saved or more than what went out.",
   DestinationNotApproved: "The owner never approved this wallet.",
   FeeTooHigh: "The bridge fee is over the limit.",
   OverTransferLimit: "This is more than one transfer may move.",
@@ -209,6 +244,13 @@ const REASONS: Record<string, string> = {
   InvalidPolicy: "Limits cannot be negative.",
   InvalidSignature: "The ML-DSA signature is not valid.",
   KeysMustDiffer: "The agent and the owner need different keys.",
+  AllowanceInUse: "Circle's contract still has an allowance that the owner gave it.",
+  NotAPayment: "The agent may only make USDC payments.",
+  PayeeNotApproved: "The owner never approved this payee.",
+  OverPaymentLimit: "This is more than one payment may be.",
+  InvalidLimits: "Limits cannot be negative.",
+  InvalidPayee: "This address can't be a payee.",
+  TooManyPayees: "The purse can't hold more payees. Remove one first.",
   "nonce already exists for address": "The earlier try did go through. Nothing was done twice.",
 };
 
@@ -241,8 +283,8 @@ async function send(state: Live, call: Call): Promise<typeof ASKED | void> {
     throw Object.assign(new Error(said), { isSettled: status < 500 });
   });
 }
-export const setApproved = (state: Live, approved: boolean, wallet = state.baseWallet) =>
-  send(state, calls.setDestination(state.treasury, evmToBytes32(wallet), approved));
+export const setApproved = (state: Live, approved: boolean, { domain, account }: Pick<Wallet, "domain" | "account">) =>
+  send(state, calls.setDestination(state.treasury, domain, toBytes32(domain, account), approved));
 /** The server makes the key. It works only once the owner has signed for it. */
 export const renewAgent = async (state: Live) =>
   send(state, calls.setAgent(state.treasury, fromHex((await api<{ agent: string }>("agent-key", {})).agent)));
@@ -250,14 +292,22 @@ export const setFrozen = (state: Live, frozen: boolean) => send(state, calls.set
 export const setLimits = (state: Live, limits: Omit<Policy, "max_fee">) =>
   send(state, calls.setPolicy(state.treasury, { ...limits, max_fee: BigInt(state.status.policy.max_fee) }));
 const recordReturn = (state: Live, total: bigint) => send(state, calls.recordReturn(state.treasury, total));
-/** Refills that left Stellar, or may have, and are not on Base yet. */
+/** Refills that left Stellar, or may have, and have not arrived yet. */
 export const onItsWay = ({ transfers }: Pick<State, "transfers">) => transfers
   .filter((t) => ["sending", "burned", "undelivered"].includes(t.status))
   .reduce((sum, t) => sum + units(t.amount), 0n);
-/** Money that counts as outside but is no longer in the Base wallet: spent, or paid in bridge fees. */
-export function spent({ status, remote, transfers }: Pick<Live, "status" | "remote" | "transfers">) {
-  if (remote == null) return 0n;
-  const gone = units(status.usage.exposure) - units(remote) - onItsWay({ transfers });
+type Wallets = Pick<State, "wallets">;
+/** What the wallets hold together. Null while one of them can't be read. */
+export const inWallets = ({ wallets }: Wallets) =>
+  wallets.some((w) => w.balance == null) ? null : wallets.reduce((sum, w) => sum + units(w.balance), 0n);
+export const hasApproved = ({ wallets }: Wallets) => wallets.some((w) => w.approved);
+/** To follow "your" or "the". */
+export const walletWords = ({ wallets }: Wallets) => (wallets.length === 1 ? `${wallets[0].name} wallet` : "wallets");
+/** Money that counts as outside but is no longer in the wallets: spent, or paid in bridge fees. */
+export function spent({ status, wallets, transfers }: Pick<Live, "status" | "wallets" | "transfers">) {
+  const held = inWallets({ wallets });
+  if (held === null) return 0n;
+  const gone = units(status.usage.exposure) - held - onItsWay({ transfers });
   return gone > 0n ? gone : 0n;
 }
 let unclear: { amount: bigint; total: bigint } | undefined;
@@ -284,12 +334,24 @@ export const isAddress = (value: string) => {
     return false;
   }
 };
+/** Anyone may ask for a purse. It is empty, and only the owner's signature does anything with it. */
+export const createPurse = () => api("purse", {});
+export const setPurseLimits = (state: Live, limits: PurseLimits) => send(state, calls.setPurseLimits(state.purse!.address, limits));
+export function setPayee(state: Live, payee: string, approved: boolean) {
+  if (!/^[GC]/.test(payee) || !isAddress(payee)) throw new Error("This is not a Stellar address. Check it for missing or wrong characters.");
+  return send(state, calls.setPayee(state.purse!.address, payee, approved));
+}
+export const takeBack = (state: Live) => send(state, calls.takeBack(state.purse!.address));
+/** Not signed by the owner: the agent pays with its own key, inside the purse's limits. */
+export const buy = (url: string) => api<{ body: string; paid?: { amount: string; payTo: string } }>("pay", { url });
 /** Throws, in words for the person, when money can't or shouldn't go to `to`. */
 export const withdrawal = (state: Live, to: string, amount: bigint) => {
   if (!/^[GC]/.test(to) || !isAddress(to)) throw new Error("This is not a Stellar address. Check it for missing or wrong characters.");
   if (to === state.treasury) throw new Error("This is the treasury's own address. Enter the address of your wallet.");
   if (to === state.status.usdc) throw new Error("This is the USDC contract. Money sent there is lost.");
-  const call = calls.withdraw(state.treasury, state.status.usdc, to, amount);
+  // A refill can leave in between, so everything must not be a fixed amount.
+  const call = amount === units(state.balance) ? calls.withdrawAll(state.treasury, to)
+    : calls.withdraw(state.treasury, state.status.usdc, to, amount);
   return () => send(state, call);
 };
 
@@ -297,12 +359,6 @@ export const withdrawal = (state: Live, to: string, amount: bigint) => {
 
 /** One USDC on Stellar has 7 decimals. */
 export const units = (value: string | null | undefined) => BigInt(value ?? 0);
-export function toUnits(value: string) {
-  const input = value.trim();
-  if (!/^\d+(\.\d{1,7})?$/.test(input)) throw new Error("Enter an amount like 25 or 25.50.");
-  const [whole, part = ""] = input.split(".");
-  return BigInt(whole + part.padEnd(7, "0"));
-}
 export const plain = (value: bigint | string) => {
   const digits = String(value).padStart(8, "0");
   return `${digits.slice(0, -7)}.${digits.slice(-7)}`.replace(/\.?0+$/, "");

@@ -41,7 +41,7 @@ export function Vault({ state }: { state: State }) {
   useLayoutEffect(() => {
     const live = isLive(state);
     const moving = state.transfers.some((t) => t.status === "sending" || t.status === "burned");
-    const flow = moving ? 0.6 : units(state.remote) > 0n ? 1 : 0;
+    const flow = moving ? 0.6 : state.wallets.some((w) => units(w.balance)) ? 1 : 0;
     // Money never flies back: a new transfer starts from the vault.
     if (flow < (pose.flow ?? 0)) {
       pose.flow = 0;
@@ -49,7 +49,7 @@ export function Vault({ state }: { state: State }) {
     }
     show({
       flow,
-      base: state.approved && state.remote !== null ? 1 : 0,
+      base: state.wallets.some((w) => w.approved && w.balance !== null) ? 1 : 0,
       cold: live && state.status.frozen ? 1 : 0,
       locked: live ? 1 : 0,
       limits: live ? 1 : 0,

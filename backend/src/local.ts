@@ -1,8 +1,8 @@
-// The local network runs Circle's own contracts: their Stellar code, and a private copy
-// (fork) of Base Sepolia. One part of the bridge can't be copied: Circle's attesters, whose
+// The local network runs Circle's own contracts: their Stellar code, and private copies
+// (forks) of Base Sepolia and Ethereum Sepolia. One part of the bridge can't be copied: Circle's attesters, whose
 // keys only Circle has. So this file sets the contracts up with attesters of our own, and
 // answers like Circle's API: it signs a burn's message and delivers it to Circle's contract
-// on the fork.
+// on the right fork.
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -10,22 +10,20 @@ import { secp256k1 } from "@noble/curves/secp256k1.js";
 import { keccak_256 } from "@noble/hashes/sha3.js";
 import { Address, Keypair, StrKey, hash, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
 import * as chain from "./chain.ts";
-import { config } from "./config.ts";
-import { BASE_DOMAIN, USDC, evmToBytes32, fromHex, toHex } from "./treasury.ts";
+import { CHAINS, chainOf, type Chain } from "./chains.ts";
+import { config, type Wallet } from "./config.ts";
+import { USDC, evmToBytes32, fromHex, toBytes32, toHex } from "./treasury.ts";
 
 const STELLAR_DOMAIN = 27;
-/** Circle's TokenMessengerV2 on Base Sepolia. */
-const BASE_MESSENGER = "0x8FE6B999Dc680CcFDD5Bf7EB0974218be2542DAA";
-/** Takes what the Base wallet "spends". */
+/** Takes what a wallet "spends". */
 const SHOP = "0x000000000000000000000000000000000000bEEF";
-/** What delivery costs, in Base's 6-decimal units: 0.02 USDC. */
+/** What delivery costs, in 6-decimal units: 0.02 USDC. */
 const FEE = 20_000n;
 
-const { circle, baseWallet } = config;
 const text = (s: string) => new TextEncoder().encode(s);
 const u32 = (n: number) => nativeToScVal(n, { type: "u32" });
 
-// ---------- Base ----------
+// ---------- the EVM chains ----------
 
 const word = (n: bigint) => n.toString(16).padStart(64, "0");
 const address = (a: string) => toHex(evmToBytes32(a));
@@ -37,36 +35,37 @@ const blobs = (...hex: string[]) => {
   return tails.map((t) => { const here = word(BigInt(at)); at += t.length / 2; return here; }).join("") + tails.join("");
 };
 
-async function rpc(method: string, ...params: unknown[]): Promise<any> {
-  const res = await fetch(circle.baseRpc, {
+async function rpc(at: Chain, method: string, ...params: unknown[]): Promise<any> {
+  if (!config.rpc[at.domain]) throw new Error(`there is no local copy of ${at.name}`);
+  const res = await fetch(config.rpc[at.domain], {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
     signal: AbortSignal.timeout(60_000),
   });
   const { result, error } = await res.json();
-  if (error) throw new Error(`the local Base refused ${method}: ${error.message}`);
+  if (error) throw new Error(`the local ${at.name} refused ${method}: ${error.message}`);
   return result;
 }
-const read = async (to: string, signature: string, args = ""): Promise<string> =>
-  (await rpc("eth_call", { to, data: selector(signature) + args }, "latest")).slice(2);
-/** The fork lets any address send, so this can also act as Circle or as the Base wallet. */
-async function write(from: string, to: string, signature: string, args: string): Promise<string> {
-  await rpc("anvil_setBalance", from, "0xde0b6b3a7640000"); // 1 ETH, for the fees
-  const receipt = await rpc("eth_sendTransactionSync", { from, to, data: selector(signature) + args });
-  if (receipt.status !== "0x1") throw new Error(`the local Base reverted ${signature}`);
+const read = async (at: Chain, to: string, signature: string, args = ""): Promise<string> =>
+  (await rpc(at, "eth_call", { to, data: selector(signature) + args }, "latest")).slice(2);
+/** The fork lets any address send, so this can also act as Circle or as the wallet. */
+async function write(at: Chain, from: string, to: string, signature: string, args: string): Promise<string> {
+  await rpc(at, "anvil_setBalance", from, "0xde0b6b3a7640000"); // 1 ETH, for the fees
+  const receipt = await rpc(at, "eth_sendTransactionSync", { from, to, data: selector(signature) + args });
+  if (receipt.status !== "0x1") throw new Error(`the local ${at.name} reverted ${signature}`);
   return receipt.transactionHash;
 }
-const role = async (contract: string, name: string) => `0x${(await read(contract, `${name}()`)).slice(-40)}`;
+const role = async (at: Chain, contract: string, name: string) => `0x${(await read(at, contract, `${name}()`)).slice(-40)}`;
 
-/** The Base wallet pays someone. */
-export const spend = (amount: bigint) =>
-  write(baseWallet, circle.baseUsdc, "transfer(address,uint256)", address(SHOP) + word(amount / 10n));
+/** The wallet pays someone. */
+export const spend = ({ chain: at, address: wallet }: Wallet, amount: bigint) =>
+  write(at, wallet, at.usdc, "transfer(address,uint256)", address(SHOP) + word(amount / 10n));
 
 // ---------- setup ----------
 
 /** Two keys that stay the same as long as the sponsor does. Circle's contracts want two signatures. */
-const attesters = (sponsor: Keypair) =>
+export const attesters = (sponsor: Keypair) =>
   [1, 2].map((n) => {
     const key = hash(text(`local attester ${n} of ${sponsor.secret()}`));
     const id = `0x${toHex(keccak_256(secp256k1.getPublicKey(key, false).slice(1)).slice(-20))}`;
@@ -90,7 +89,7 @@ export async function deployCircle(sponsor: Keypair, usdc: string): Promise<stri
   const messenger = await chain.deploy(sponsor, wasm("token_messenger_minter"), [struct({
     admin, denylister: admin, fee_recipient: admin, min_fee_controller: admin, owner: admin, pauser: admin, rescuer: admin,
     token_controller: admin, message_transmitter: new Address(transmitter).toScVal(), message_body_version: u32(1),
-    remote_domains: list(u32(BASE_DOMAIN)), remote_token_messengers: list(bytes(address(BASE_MESSENGER))),
+    remote_domains: list(), remote_token_messengers: list(),
   })]);
   const token = new Address(usdc).toScVal();
   await chain.submit(sponsor, { contract: messenger, fn: "set_token_decimal_config", args: [token, u32(7), u32(6)] });
@@ -101,26 +100,35 @@ export async function deployCircle(sponsor: Keypair, usdc: string): Promise<stri
   return messenger;
 }
 
-/** Tells Circle's contracts on the fork about our attesters and our Stellar side. The Base wallet starts empty. */
-export async function connectBase(sponsor: Keypair, messenger: string, usdc: string) {
+/** Tells Circle's contracts on Stellar and on the wallet's chain about each other and our attesters. The wallet starts empty. */
+export async function connect(sponsor: Keypair, wallet: Wallet, messenger: string, usdc: string) {
+  const at = wallet.chain, domain = u32(at.domain);
+  const known = await chain.view<Uint8Array | undefined>(sponsor, { contract: messenger, fn: "get_remote_token_messenger", args: [domain] });
+  if (!known) await chain.submit(sponsor, {
+    contract: messenger, fn: "add_remote_token_messenger",
+    args: [domain, nativeToScVal(toBytes32(at.domain, at.messenger), { type: "bytes" })],
+  });
+
+  if (at.isSolana) return; // scripts/e2e-solana.ts does that side.
+
   const id = (contract: string) => toHex(StrKey.decodeContract(contract));
   const stellar = word(BigInt(STELLAR_DOMAIN));
-  const now = await read(BASE_MESSENGER, "remoteTokenMessengers(uint32)", stellar);
+  const now = await read(at, at.messenger, "remoteTokenMessengers(uint32)", stellar);
   if (now === id(messenger)) return;
 
-  const manager = await role(circle.baseTransmitter, "attesterManager");
+  const manager = await role(at, at.transmitter, "attesterManager");
   for (const a of attesters(sponsor))
-    if (!BigInt(`0x${await read(circle.baseTransmitter, "isEnabledAttester(address)", address(a.id))}`))
-      await write(manager, circle.baseTransmitter, "enableAttester(address)", address(a.id));
-  const minter = await role(BASE_MESSENGER, "localMinter");
-  await write(await role(minter, "tokenController"), minter, "linkTokenPair(address,uint32,bytes32)",
-    address(circle.baseUsdc) + stellar + id(usdc));
-  const balance = BigInt(`0x${await read(circle.baseUsdc, "balanceOf(address)", address(baseWallet))}`);
-  if (balance) await spend(balance * 10n);
+    if (!BigInt(`0x${await read(at, at.transmitter, "isEnabledAttester(address)", address(a.id))}`))
+      await write(at, manager, at.transmitter, "enableAttester(address)", address(a.id));
+  const minter = await role(at, at.messenger, "localMinter");
+  await write(at, await role(at, minter, "tokenController"), minter, "linkTokenPair(address,uint32,bytes32)",
+    address(at.usdc) + stellar + id(usdc));
+  const balance = BigInt(`0x${await read(at, at.usdc, "balanceOf(address)", address(wallet.address))}`);
+  if (balance) await spend(wallet, balance * 10n);
   // Last, because it marks the rest as done.
-  const owner = await role(BASE_MESSENGER, "owner");
-  if (BigInt(`0x${now}`)) await write(owner, BASE_MESSENGER, "removeRemoteTokenMessenger(uint32)", stellar);
-  await write(owner, BASE_MESSENGER, "addRemoteTokenMessenger(uint32,bytes32)", stellar + id(messenger));
+  const owner = await role(at, at.messenger, "owner");
+  if (BigInt(`0x${now}`)) await write(at, owner, at.messenger, "removeRemoteTokenMessenger(uint32)", stellar);
+  await write(at, owner, at.messenger, "addRemoteTokenMessenger(uint32,bytes32)", stellar + id(messenger));
 }
 
 // ---------- the part of Circle that signs and delivers ----------
@@ -147,12 +155,14 @@ async function deliver(sponsor: Keypair, burn: string) {
   }).join("");
   const out = { message: `0x${toHex(message)}`, attestation: `0x${attestation}`, status: "complete" };
 
+  const at = chainOf(new DataView(message.buffer).getUint32(8));
+  if (at.isSolana) return out;
   const nonce = toHex(message.subarray(12, 44));
-  if (BigInt(`0x${await read(circle.baseTransmitter, "usedNonces(bytes32)", nonce)}`)) return out;
+  if (BigInt(`0x${await read(at, at.transmitter, "usedNonces(bytes32)", nonce)}`)) return out;
   // Circle delivers only what asks for it and pays enough.
   const asks = toHex(message.subarray(148 + 228)).startsWith(toHex(text("cctp-forward")));
   if (!asks || number(148 + 132) < FEE) return { ...out, forwardState: "FAILED" };
-  await write(SHOP, circle.baseTransmitter, "receiveMessage(bytes,bytes)", blobs(toHex(message), attestation));
+  await write(at, SHOP, at.transmitter, "receiveMessage(bytes,bytes)", blobs(toHex(message), attestation));
   return out;
 }
 
@@ -164,7 +174,7 @@ export async function startAttesters(sponsor: Keypair): Promise<string> {
     const url = new URL(req.url!, "http://localhost");
     const reply = (code: number, body: unknown) => res.writeHead(code, { "content-type": "application/json" }).end(JSON.stringify(body));
     try {
-      if (url.pathname === `/v2/burn/USDC/fees/${STELLAR_DOMAIN}/${BASE_DOMAIN}`)
+      if (CHAINS.some((c) => url.pathname === `/v2/burn/USDC/fees/${STELLAR_DOMAIN}/${c.domain}`))
         return reply(200, [{ finalityThreshold: 2000, minimumFee: 0, forwardFee: { med: Number(FEE) } }]);
       if (url.pathname !== `/v2/messages/${STELLAR_DOMAIN}`) return reply(404, {});
       const job = queue.then(() => deliver(sponsor, url.searchParams.get("transactionHash") ?? ""));

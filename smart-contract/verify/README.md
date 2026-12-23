@@ -13,7 +13,7 @@ For every possible input and any sequence of calls:
 2. Every accepted transfer was within every limit at that moment: above zero, a
    multiple of 10, at most `per_transfer`, a fee of at most `max_fee` and at most
    a tenth of the amount, within `per_day` and `max_exposure`, to an approved
-   address, on a treasury that was not frozen, with
+   address, with no allowance by the owner in the way, on a treasury that was not frozen, with
    `now <= valid_until <= now + 720`.
 3. Sequence numbers are 0, 1, 2, … with no gap and no repeat, also across policy
    changes, freezes and new keys.
@@ -24,6 +24,9 @@ For every possible input and any sequence of calls:
 7. `freeze` succeeds only with the agent's signature, in time, on a treasury that
    is not frozen yet, and changes nothing but `frozen`. Only the owner's
    `set_frozen(false)` ends a freeze, and no transfer is accepted until then.
+8. `withdraw_all` succeeds only with the owner's signature and money to send. It
+   sends all of it and changes none of the contract's records.
+9. No transfer changes an allowance that the owner gave Circle's contract.
 
 ## How
 

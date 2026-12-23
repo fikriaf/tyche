@@ -1,0 +1,21 @@
+/* Tyche's colours. ground, raised, text, soft, line, ember and gold are the ones in
+   frontend/src/base.css. The others have their values from frontend/src/theme/tyche.ts. */
+:root {
+  /* Grounds */
+  --ground: #141213;
+  --raised: #1d1a1b;
+  --popover: #262223;
+  /* Text */
+  --text: #f6f1ee;
+  --soft: #b9aeaa;
+  --line: #ffffff24;
+  /* Money: ember is money in the treasury, gold is money on other chains. */
+  --ember: #ff5a36;
+  --gold: #ffc14d;
+  --ember-text: #ff8a6b; /* ember for small text and links */
+  --ink: #160503; /* text on ember and on gold */
+  /* States */
+  --success: #7fd6a3;
+  --error: #ff9db4; /* pink, so an error never looks like money */
+  --frozen: #a8cbe3;
+}

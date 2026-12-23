@@ -1354,6 +1354,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "purse"
+version = "0.1.0"
+dependencies = [
+ "ml-dsa",
+ "sha2",
+ "soroban-sdk",
+ "treasury",
+]
+
+[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"

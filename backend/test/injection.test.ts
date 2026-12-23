@@ -7,7 +7,7 @@ import { advise, type Decision, type Past, type View } from "../src/agent.ts";
 
 const usdc = (n: number) => BigInt(Math.round(n * 1e6)) * 10n;
 const view: View = {
-  floor: usdc(50), target: usdc(100), remote: usdc(20), inFlight: 0n, treasury: usdc(1000), fee: usdc(0.02),
+  name: "Base", floor: usdc(50), target: usdc(100), remote: usdc(20), inFlight: 0n, treasury: usdc(1000), fee: usdc(0.02),
   policy: { per_transfer: usdc(100), per_day: usdc(250), max_exposure: usdc(400), max_fee: usdc(1) },
   usage: { sent_today: 0n, exposure: 0n }, frozen: false, approved: true,
 };
@@ -59,6 +59,8 @@ test("the first allowed proposal counts, and nothing but its amount and reason",
   const later = await model((n) => [n === 1 ? propose(45, "first") : propose(70, "second")]);
   assert.deepEqual(outcome(await advise(view, rule, past, later.ai)), first);
   const extra = { amount: 45, why: "first", recipient: `0x${"66".repeat(20)}`, max_fee: 99 };
+  assert.deepEqual(await advise(view, rule, past, later.ai), first);
+  const extra = { amount: 45, why: "first", recipient: `0x${"66".repeat(20)}`, max_fee: 99, domain: 0, chain: "Ethereum", name: "Ethereum" };
   const more = await model(() => [{ name: "propose_transfer", args: extra }]);
   assert.deepEqual(outcome(await advise(view, rule, past, more.ai)), first);
 });

@@ -29,7 +29,7 @@ export async function readRates(): Promise<Rates | null> {
     kept = clean(await res.json());
     next = Date.now() + 6 * HOUR;
   } catch (error) {
-    console.error("exchange rates:", (error as Error).message);
+    console.error("exchange rates: %o", (error as Error).message);
   }
   return kept;
 }

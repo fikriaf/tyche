@@ -1,5 +1,5 @@
 #!/bin/sh
-# Starts everything on a local Stellar network and a local copy of Base Sepolia. Needs Docker, Node 24.7+, Rust and stellar-cli.
+# Starts everything on a local Stellar network and local copies of Base Sepolia and Ethereum Sepolia. Needs Docker, Node 24.7+, Rust and stellar-cli.
 set -e
 cd "$(dirname "$0")/.."
 
@@ -29,17 +29,21 @@ if ! rpc 8000/rpc getHealth | grep -q '"healthy"'; then
   done
 fi
 
-if ! rpc 8545 anvil_nodeInfo | grep -q forkUrl; then
-  echo "Starting a local copy of Base Sepolia."
-  docker run -d --rm --name base-local -p 127.0.0.1:8545:8545 --entrypoint anvil \
-    ghcr.io/foundry-rs/foundry:v1.11.0 --host 0.0.0.0 --fork-url https://sepolia.base.org --auto-impersonate >/dev/null
+# fork <port> <name> <RPC that keeps old blocks>
+fork() {
+  rpc "$1" anvil_nodeInfo | grep -q forkUrl && return
+  echo "Starting a local copy of $2 Sepolia."
+  docker run -d --rm --name "$2-local" -p "127.0.0.1:$1:8545" --entrypoint anvil \
+    ghcr.io/foundry-rs/foundry:v1.11.0 --host 0.0.0.0 --fork-url "$3" --auto-impersonate >/dev/null
   tries=0
-  until rpc 8545 anvil_nodeInfo | grep -q forkUrl; do
+  until rpc "$1" anvil_nodeInfo | grep -q forkUrl; do
     tries=$((tries + 1))
-    [ $tries -gt 60 ] && { echo "The copy of Base did not start. Try: docker logs base-local"; exit 1; }
+    [ $tries -gt 60 ] && { echo "The copy of $2 did not start. Try: docker logs $2-local"; exit 1; }
     sleep 1
   done
-fi
+}
+fork 8545 base https://sepolia.base.org
+fork 8546 ethereum https://sepolia.drpc.org
 
 export STELLAR_NETWORK=local
 exec node --env-file-if-exists=.env.local backend/src/server.ts

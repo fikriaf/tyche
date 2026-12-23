@@ -1,25 +1,25 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { StrKey } from "@stellar/stellar-sdk";
-import { describe, keyFromSeed, keyHash, readCall, toHex } from "../../backend/src/treasury.ts";
+import { describe, keyFromSeed, keyHash, readCall, toHex, toUnits } from "../../backend/src/treasury.ts";
 
 // treasury.ts opens the owner key it finds in the browser as it loads.
 const seed = "5a".repeat(32);
 Object.assign(globalThis, { localStorage: { getItem: (key: string) => (key === "owner-seed" ? seed : null) } });
-const { ASKED, exact, plain, recordSpent, spent, toUnits, withdrawal } = await import("../src/treasury.ts");
+const { ASKED, exact, plain, recordSpent, spent, withdrawal } = await import("../src/treasury.ts");
 const { blockedBy } = await import("../src/news.ts");
 type Live = Parameters<typeof recordSpent>[0];
 
 const USDC = 10_000_000;
-const refill = (amount: number, status: string) => ({ hash: "", amount: String(amount * USDC), why: "", by: "rule", at: 0, status });
+const refill = (amount: number, status: string) => ({ hash: "", amount: String(amount * USDC), why: "", by: "rule", at: 0, status, domain: 6 });
 const left = (exposure: number, remote: number | null, ...transfers: ReturnType<typeof refill>[]) =>
   Number(spent({
     status: { usage: { exposure: String(exposure * USDC), sent_today: "0", returned: "0" } },
-    remote: remote === null ? null : String(remote * USDC),
+    wallets: [{ balance: remote === null ? null : String(remote * USDC) }],
     transfers,
   } as unknown as Live)) / USDC;
 
-test("money counts as spent only when it is neither on Base nor on its way", () => {
+test("money counts as spent only when it is neither in a wallet nor on its way", () => {
   assert.equal(left(100, 60, refill(100, "arrived")), 40);
   assert.equal(left(200, 60, refill(100, "burned"), refill(100, "arrived")), 40);
   assert.equal(left(100, 0, refill(100, "burned")), 0);
@@ -30,6 +30,14 @@ test("money counts as spent only when it is neither on Base nor on its way", () 
 test("an unknown or larger Base balance never counts as spent", () => {
   assert.equal(left(100, null), 0);
   assert.equal(left(100, 500), 0);
+});
+test("what is spent counts all wallets, and nothing while one of them can't be read", () => {
+  const all = (...balances: (number | null)[]) => Number(spent({
+    status: { usage: { exposure: String(200 * USDC) } }, transfers: [],
+    wallets: balances.map((balance) => ({ balance: balance === null ? null : String(balance * USDC) })),
+  } as unknown as Live)) / USDC;
+  assert.equal(all(60, 100), 40);
+  assert.equal(all(60, null), 0);
 });
 
 const treasury = StrKey.encodeContract(new Uint8Array(32).fill(1));
@@ -77,9 +85,29 @@ test("a withdrawal can't go to the treasury itself, the USDC contract or a broke
   assert.throws(() => withdrawal(state, treasury.slice(0, -1), 1n), /not a Stellar address/);
 });
 
+test("withdrawing the full balance asks for everything, not for an amount that a refill can change", async () => {
+  const asks = live(0, "ab".repeat(32)), usdc = StrKey.encodeContract(new Uint8Array(32).fill(2));
+  const state = { ...asks, status: { ...asks.status, usdc }, balance: "500" } as Live;
+  const to = StrKey.encodeContract(new Uint8Array(32).fill(3));
+  const asked = async (amount: bigint) => {
+    const got = server([200, {}]);
+    await withdrawal(state, to, amount)();
+    return got[0][1];
+  };
+  assert.match(await asked(500n), /^Send all the USDC in the treasury/);
+  assert.match(await asked(499n), /^Send 0\.0000499 USDC/);
+});
+
+const agent = (thought: string, ...wallets: { approved: boolean; thought: string }[]) =>
+  ({ thought, wallets, status: { frozen: false } }) as unknown as Live;
 test("an agent that can't send is not shown as working", () => {
-  const says = (thought: string) => blockedBy({ thought, approved: true, status: { frozen: false } } as Live);
+  const says = (thought: string) => blockedBy(agent(thought, { approved: true, thought }));
   assert.ok(says("The treasury does not accept this server's agent key. The owner can give it a new one"));
   assert.ok(says("The bridge fee 1.20 USDC is over the limit"));
   assert.equal(says("Base holds 65.00 USDC, above the 50.00 USDC floor"), undefined);
+  assert.equal(says("Ethereum needs money but its share of today's limit leaves only 0.40 USDC"), "today's limit");
+  // A wallet the owner did not approve, or one with a high fee, does not stop the others.
+  const fine = { approved: true, thought: "Base has 65.00 USDC, above the 50.00 USDC floor" };
+  assert.equal(blockedBy(agent("", { approved: false, thought: "Arc needs money but today's limit leaves only 0 USDC" }, fine)), undefined);
+  assert.equal(blockedBy(agent("", { approved: true, thought: "The bridge fee 1.20 USDC is over the limit" }, fine)), undefined);
 });

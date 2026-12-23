@@ -11,6 +11,7 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { mergeGeometries, toCreasedNormals } from "three/addons/utils/BufferGeometryUtils.js";
+import { magma, rough } from "./magma.ts";
 import { cloud, dial, fade, ingot, plate, wear } from "./textures.ts";
 
 const TAU = Math.PI * 2;
@@ -29,7 +30,7 @@ const START = {
   cold: 0,
   /** The old kind of key: on screen, then broken. */
   oldKey: 0, broken: 0,
-  /** Money on its way to Base. */
+  /** Money on its way to a wallet. */
   base: 0, flow: 0,
   /** Limit rings, then the attacks they stop. */
   limits: 0, siege: 0,
@@ -37,6 +38,8 @@ const START = {
   locked: 1, turn: 0,
   /** 0 keys drawn out, 1 in their locks. */
   keys: 1,
+  /** 1 shows the logo instead of the machine. On the way to 0 its bars are drawn like bolts and the machine comes forward. */
+  logo: 0,
   /** The shutter in front of the money: 0 open, 1 shut. */
   iris: 0,
 };
@@ -123,10 +126,12 @@ function solid(pieces: Shapes, material: THREE.Material) {
   return mesh;
 }
 
-/** Points into the machine. `sides` shapes the handle, so the two keys never look alike. */
+const polygon = (sides: number, radius: number) => Array.from({ length: sides }, (_, i) =>
+  new THREE.Vector2(Math.cos((i / sides) * TAU), Math.sin((i / sides) * TAU)).multiplyScalar(radius));
+
+/** Points into the machine. `sides` shapes the handle, so the two keys never look alike. Each keyhole has its key's shape. */
 const key = (size: number, sides: number, teeth: number[]) => {
-  const outline = (radius: number) => Array.from({ length: sides }, (_, i) =>
-    new THREE.Vector2(Math.cos((i / sides) * TAU), Math.sin((i / sides) * TAU)).multiplyScalar(radius));
+  const outline = (radius: number) => polygon(sides, radius);
   const bow = new THREE.Shape(outline(0.38));
   bow.holes.push(new THREE.Path().absarc(0, 0, 0.2, 0, TAU, true));
   const collar = new THREE.Shape(outline(0.31));
@@ -226,6 +231,7 @@ export function createMachine(
     canvas.remove();
     return null;
   }
+  const touch = matchMedia("(pointer: coarse)").matches;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.autoUpdate = false; // depth of field draws the scene twice
@@ -286,11 +292,13 @@ export function createMachine(
   windows.position.z = 0.02 - FACE;
   crownPart.add(windows);
 
-  const lockPart = group(
+  const lockPart = new THREE.Group();
+  const wheel = group(
     solid([gear(56, 1.7, 1.82, 1.6, 0.32), ring(1.34, 1.24, 0.36)], bronze),
     // The lattice that ML-DSA is built on.
     solid(around(30, (a) => [1, -1].map((lean) => at(box(0.46, 0.035, 0.07).rotateZ(lean * 0.75), a, 1.47, lean * 0.05))), steel),
   );
+  lockPart.add(wheel);
   const bolts = Array.from({ length: 8 }, (_, i) => {
     const piece = solid([
       turned(0.1, 0.5).rotateZ(Math.PI / 2),
@@ -298,7 +306,7 @@ export function createMachine(
     ], nickel);
     const arm = group(piece);
     arm.rotation.z = (i / 8) * TAU + TAU / 16;
-    lockPart.add(arm);
+    wheel.add(arm);
     return piece;
   });
 
@@ -315,9 +323,29 @@ export function createMachine(
     const arm = group(leaf);
     arm.rotation.z = (i / 11) * TAU;
     arm.position.z = -0.23;
-    lockPart.add(arm);
+    wheel.add(arm);
     return leaf;
   });
+
+  // Where the keys go in. They stand still, held by the crown, while the wheel behind them turns.
+  const dark = new THREE.MeshBasicMaterial({ color: 0x040303 });
+  const keyholes = ([[-1.25, 6, 0.34, 0.265, 0.235, 1], [1.25, 40, 0.26, 0.195, 0.17, 0.68]] as const).map(
+    ([x, sides, outer, inner, slot, size]) => {
+      const y = -0.8, half = 0.045 * size, round = 0.095 * size, angle = Math.atan2(y, x);
+      const body = new THREE.Shape(polygon(sides, outer));
+      body.holes.push(new THREE.Path().absarc(0, 0, inner + 0.008, 0, TAU, true));
+      const start = Math.asin(half / round) - Math.PI / 2;
+      const hole = new THREE.Path().absarc(0, 0, round, start, Math.PI * 1.5 - Math.asin(half / round), false);
+      hole.lineTo(-half, -slot).lineTo(half, -slot).closePath();
+      const front = new THREE.Shape().absarc(0, 0, inner, 0, TAU);
+      front.holes.push(hole);
+      const plug = group(solid([extrude(front, 0.34, 32)], steel), new THREE.Mesh(new THREE.CircleGeometry(inner, 32), dark));
+      plug.children[1]!.position.z = -0.17;
+      const mount = group(solid([extrude(body, 0.34, 40)], bronze), plug);
+      mount.position.set(x, y, 0.4);
+      lockPart.add(solid([at(box(0.44, 0.2, 0.18), angle, 1.71, 0.36)], bronze), mount);
+      return plug;
+    });
 
   const glass = new THREE.Mesh(
     new THREE.CylinderGeometry(1.05, 1.05, 1.3, 64, 1, true).rotateX(Math.PI / 2),
@@ -418,8 +446,8 @@ export function createMachine(
   valvePart.add(gauge);
 
   const parts = {
-    owner: place(solid(key(1, 6, [0.2, 0.12, 0.22, 0.15]), nickel), [-1.25, -0.8, 1.55], [0.35, 0.9, 3.6]),
-    agent: place(solid(key(0.68, 28, [0.14, 0.2]), nickel), [1.25, -0.8, 1.45], [-0.5, -0.5, 3.2]),
+    owner: place(solid(key(1, 6, [0.16, 0.1, 0.17, 0.12]), nickel), [-1.25, -0.8, 1.5], [0.35, 0.9, 3.3]),
+    agent: place(solid(key(0.68, 28, [0.12, 0.17]), nickel), [1.25, -0.8, 1.545], [-0.5, -0.5, 2.75]),
     crown: place(crownPart, [0, 0, 1.1], [0, 0, 1.75]),
     lock: place(lockPart, [0, 0, 1.05], [0, 0, 0.45]),
     core: place(corePart, [0, 0, 0], [0, 0, -0.7]),
@@ -464,10 +492,8 @@ export function createMachine(
     new THREE.Vector3(0.6, 0, -0.2), new THREE.Vector3(1.8, 0, -0.2), new THREE.Vector3(3.4, 0, -0.2),
     new THREE.Vector3(4.3, 0.3, 0.2), base,
   ]);
-  const hexagon = (radius: number) =>
-    Array.from({ length: 6 }, (_, i) => new THREE.Vector2(Math.cos((i / 6) * TAU), Math.sin((i / 6) * TAU)).multiplyScalar(radius));
-  const frameShape = new THREE.Shape(hexagon(0.96));
-  frameShape.holes.push(new THREE.Path(hexagon(0.86)));
+  const frameShape = new THREE.Shape(polygon(6, 0.96));
+  frameShape.holes.push(new THREE.Path(polygon(6, 0.86)));
   const goldMetal = metal(0xffb84a, 0.4, brushed, 0.4, 1);
   goldMetal.emissive.set(0xff9a1a);
   goldMetal.emissiveIntensity = 0.25;
@@ -502,6 +528,25 @@ export function createMachine(
     };
   });
   scene.add(oldKey);
+
+  // ---------- the logo ----------
+
+  // The corners of public/icon.svg.
+  const lava = magma();
+  const logo = new THREE.Group();
+  const corner = ([x, y]: number[]) => new THREE.Vector2((x! - 1003) / 330, (1000 - y!) / 330);
+  // A card only ever shows the machine.
+  const bars = (options.card ? [] : [
+    [[509, 250], [826, 250], [613, 1435], [341, 1183]],
+    [[875, 550], [1192, 550], [1006, 1585], [825, 1750], [689, 1585]],
+    [[1349, 250], [1666, 250], [1498, 1183], [1136, 1435]],
+  ]).map((corners) => {
+    const bar = new THREE.Mesh(rough(extrude(new THREE.Shape(corners.map(corner)), 0.85), touch ? 0.12 : 0.07), lava.material);
+    bar.castShadow = bar.receiveShadow = true;
+    logo.add(bar);
+    return bar;
+  });
+  scene.add(logo);
 
   // ---------- attacks ----------
 
@@ -552,7 +597,7 @@ export function createMachine(
     return mesh;
   };
   const rings = ([[6.1, -4.5, 26], [6.8, -8, 30], [7.4, -12, 34]] as const).map(([radius, z, teeth], level) => {
-    const outline = new THREE.Shape().absarc(0, 0, radius + 9, 0, TAU);
+    const outline = new THREE.Shape().absarc(0, 0, radius + 24, 0, TAU); // past the edge of the widest screen
     const inside: THREE.Vector2[] = [];
     const windows: Shapes = [];
     for (let i = 0; i < teeth; i++) {
@@ -628,11 +673,11 @@ export function createMachine(
 
   let width = 1, height = 1;
   /** 0 is everything, 1 drops the lens blur and light shafts, 2 also shadows and extra pixels. */
-  let savings = matchMedia("(pointer: coarse)").matches ? 1 : 0;
+  let savings = touch ? 1 : 0;
   const fitCanvas = () => {
     lens.enabled = rays.enabled = savings < 1;
     sun.castShadow = savings < 2;
-    renderer.setPixelRatio(Math.min(devicePixelRatio, [1.25, 1.5, 1][savings]!));
+    renderer.setPixelRatio(Math.min(devicePixelRatio, [1.5, 1.5, 1][savings]!));
     renderer.setSize(width, height, false);
     composer.setPixelRatio(renderer.getPixelRatio());
     composer.setSize(width, height);
@@ -694,14 +739,30 @@ export function createMachine(
     }
     machine.rotation.set(
       s.pitch + Math.sin(time * 0.5) * 0.025 + lean.y * 0.16, s.yaw + Math.sin(time * 0.37) * 0.05 + lean.x * 0.26, Math.sin(time * 0.29) * 0.015);
+    const away = Math.max(1 - s.logo, 0), hidden = 1 - smoothstep(away, 0.25, 1);
+    machine.visible = hidden < 1;
+    machine.position.z = -13 * hidden;
+    logo.visible = s.logo > 0;
+    logo.rotation.copy(machine.rotation);
+    lava.uniforms.heat.value = 1 + away;
+    lava.uniforms.time.value = time;
+    // The outer bars go up and the middle one down, along their own slant.
+    bars.forEach((bar, i) => {
+      const drawn = Math.max(clamp(away * 1.5 - [0, 0.18, 0.09][i]!, 0, 1) ** 2 * 11, intro.open * [1.6, 2.6, 2.1][i]!) * (i === 1 ? -1 : 1);
+      bar.position.set(drawn * 0.18, drawn, 0);
+    });
     wall.rotation.set(lean.y * 0.05, lean.x * 0.07, 0);
     for (const { ringOf, pace } of rings) ringOf.rotation.z = (time + gears * 3) * pace;
-    lockPart.rotation.z += s.turn * TAU * 0.25 + gears * 0.05;
-    const out = 1 - s.keys;
+    wheel.rotation.z = lockPart.rotation.z + s.turn * TAU * 0.25 + gears * 0.05;
+    lockPart.rotation.z = 0;
+    // Straight in front of its keyhole until the tip is out, and only then free to float.
+    const out = 1 - s.keys, free = smoothstep(out, 0.75, 1);
     [parts.owner, parts.agent].forEach(({ object }, i) => {
-      object.position.z += out * (0.75 + Math.sin(time * 0.9 + i * 2) * 0.07);
-      object.position.y += out * Math.sin(time * 0.7 + i * 2.4) * 0.05;
-      object.rotation.z = (i ? -1 : 1) * (s.turn * Math.PI * 0.5 + out * (0.5 + Math.sin(time * 0.5 + i) * 0.35));
+      const turn = (i ? -1 : 1) * s.turn * Math.PI * 0.5;
+      keyholes[i]!.rotation.z = turn;
+      object.position.z += out * 1.1 + free * Math.sin(time * 0.9 + i * 2) * 0.07;
+      object.position.y += free * Math.sin(time * 0.7 + i * 2.4) * 0.03;
+      object.rotation.z = turn + free * Math.sin(time * 0.5 + i) * 0.3;
     });
     // Bolts fire one after another, not all at once.
     bolts.forEach((piece, i) => (piece.position.x = lerp(1.72, 2.12, settle(clamp(s.locked * 1.7 - i * 0.1, 0, 1)) * (1 - open))));
@@ -719,7 +780,7 @@ export function createMachine(
     handle.rotation.y = s.flow * TAU * 1.5;
 
     const warmth = 1 - s.cold * 0.92;
-    glow.intensity = 17 * warmth * (1 - open * 0.6) * (1 - s.iris * 0.6) * (1 + Math.sin(time * 1.7) * 0.08);
+    glow.intensity = 17 * Math.max(1 - hidden, s.logo) * warmth * (1 - open * 0.6) * (1 - s.iris * 0.6) * (1 + Math.sin(time * 1.7) * 0.08);
     scene.environmentIntensity = 0.72 - s.cold * 0.34;
     sun.intensity = 2.4 - s.cold * 1.2;
     stone.emissiveIntensity = warmth;
@@ -831,7 +892,7 @@ export function createMachine(
     grain.uniforms.time!.value = time % 10;
     parts.core.object.getWorldPosition(point).project(camera);
     (rays.uniforms.from!.value as THREE.Vector2).set((point.x + 1) / 2, (point.y + 1) / 2);
-    rays.uniforms.power!.value = 1.1 * warmth * (1 - s.iris * 0.7) * (1 - open * 0.5);
+    rays.uniforms.power!.value = 1.1 * (1 - hidden) * warmth * (1 - s.iris * 0.7) * (1 - open * 0.5);
     renderer.shadowMap.needsUpdate = savings < 2;
     composer.render();
     for (const listener of listeners) listener(where);

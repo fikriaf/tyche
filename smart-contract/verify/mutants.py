@@ -88,6 +88,20 @@ M = {
         "model": ("Op::SetFrozen { auth, frozen } => {\n            if !auth {", "Op::SetFrozen { auth, frozen } => {\n            if !auth && frozen {"),
         "source": ("pub fn set_frozen(env: Env, frozen: bool) {\n        authorize(&env);", "pub fn set_frozen(env: Env, frozen: bool) {\n        if frozen { authorize(&env); }"),
     },
+    "the owner's allowance is replaced": {
+        "lean": ("else if inUse then", "else if False then"),
+        "model": ("if in_use {", "if false {"),
+        "source": ("if token.allowance(&me, &messenger) != 0 {", "if false {"),
+    },
+    "the wrong allowance is looked at": {
+        "source": ("token.allowance(&me, &messenger)", "token.allowance(&me, &usdc)"),
+    },
+    "anyone can withdraw everything": {
+        "source": ("to: Address) -> Result<(), Error> {\n        authorize(&env);", "to: Address) -> Result<(), Error> {"),
+    },
+    "withdraw_all leaves something behind": {
+        "source": ("usdc.transfer(&me, &to, &all);", "usdc.transfer(&me, &to, &(all - 1));"),
+    },
     "sum wraps instead of aborting": {
         "lean": ("then some (a + b) else none\n\ndef add64", "then some (a + b) else some (a + b - 340282366920938463463374607431768211456)\n\ndef add64"),
         "model": ("usage.exposure.checked_add(amount)", "Some(usage.exposure.wrapping_add(amount))"),
@@ -142,13 +156,14 @@ for name, by in M.items():
     else:
         harness = [] if kind == "model" else ["--harness", "bridge_is_the_model", "--harness", "record_return_is_the_model",
                                                 "--harness", "bridge_never_returns_after_overflow",
-                                                "--harness", "freeze_is_the_model", "--harness", "set_frozen_is_the_model"]
+                                                "--harness", "withdraw_all_is_the_model", "--harness", "freeze_is_the_model", "--harness", "set_frozen_is_the_model"]
         r = subprocess.run(["cargo", "kani", "-p", kind, "-j", "3", "--output-format", "terse", "--solver", "cadical",
                             "--harness-timeout", "5m", "-Z", "unstable-options", *harness],
                            cwd=tree / "verify", capture_output=True, text=True)
         out = r.stdout + r.stderr
         assert "Complete - " in out, out[-3000:]
         why = rejections(out)
+        assert why or "VERIFICATION:- FAILED" not in out, "can't read this output: is this Kani 0.69?"
     # A timeout alone is not a rejection, and not a proof either.
     killed = bool(why)
     if not killed and r.returncode:

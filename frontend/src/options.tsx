@@ -1,18 +1,23 @@
 // The Settings page: how the dashboard behaves in this browser.
 import { Button } from "@astryxdesign/core/Button";
 import { HStack } from "@astryxdesign/core/HStack";
+import { Icon } from "@astryxdesign/core/Icon";
+import { IconButton } from "@astryxdesign/core/IconButton";
 import { Link } from "@astryxdesign/core/Link";
 import { Selector } from "@astryxdesign/core/Selector";
 import { Switch, type SwitchProps } from "@astryxdesign/core/Switch";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
+import { Eye, EyeOff } from "lucide-react";
+import { useState } from "react";
+import { AccountSettings } from "./account.tsx";
 import { mayAlert, turnOnAlerts } from "./alerts.ts";
 import { ConvertButton, currencies, RateNote } from "./convert.tsx";
 import { useCurrency, useRates } from "./money.ts";
 import { About, Address, CopyButton, explorer, Group, networkName, Row, useAct, useTreasury } from "./parts.tsx";
 import { PasswordButton } from "./password.tsx";
 import { change, useSettings } from "./settings.ts";
-import { hasPassword, lock, units } from "./treasury.ts";
+import { hasPassword, lock, units, walletWords } from "./treasury.ts";
 
 const Choice = (props: SwitchProps) => (
   <div className="row"><Switch labelPosition="start" labelSpacing="spread" width="100%" {...props} /></div>
@@ -21,6 +26,7 @@ const Choice = (props: SwitchProps) => (
 export function SettingsPage() {
   return (
     <VStack gap={5}>
+      <AccountSettings />
       <Notifications />
       <Security />
       <Currency />
@@ -44,6 +50,7 @@ function Notifications() {
       onChange={(on) => change({ alertOn: { ...alertOn, [kind]: on } })}
     />
   );
+  const where = walletWords(useTreasury().state);
   return (
     <Group title="Notifications" about={<About>News about your treasury while you are in another tab or app. Keep this page open in a tab.</About>}>
       <Choice
@@ -54,9 +61,9 @@ function Notifications() {
         onChange={(on) => (on ? void act(() => turnOnAlerts().then(() => change({ alerts: true }))) : change({ alerts: false }))}
       />
       {trouble && <div className="row">{trouble}</div>}
-      {one("arrived", "A refill arrives", "USDC from your treasury reached your Base wallet.")}
+      {one("arrived", "A refill arrives", `USDC from your treasury reached your ${where}.`)}
       {one("stopped", "Refills stop", "A limit or an empty treasury keeps the agent from sending.")}
-      {one("left", "Money leaves your Base wallet", "If it wasn't you, you can freeze transfers right away.")}
+      {one("left", `Money leaves your ${where}`, "If it wasn't you, you can freeze transfers right away.")}
       <Choice label="Email alerts" description="Not available yet. This server can't send email." value={false} isDisabled />
     </Group>
   );
@@ -137,17 +144,33 @@ function Display() {
   );
 }
 
+/** Hidden until asked for, so that a shared screen or a screenshot does not show it. */
+function AddressRow({ label, value }: { label: string; value: string }) {
+  const [isShown, setShown] = useState(false);
+  const what = `${isShown ? "Hide" : "Show"} ${label}`;
+  return (
+    <Row
+      label={label}
+      end={
+        <HStack gap={1}>
+          <IconButton label={what} tooltip={what} icon={<Icon icon={isShown ? EyeOff : Eye} />} variant="ghost" size="sm" onClick={() => setShown(!isShown)} />
+          <CopyButton value={value} isIcon what={label} />
+        </HStack>
+      }
+    >
+      {isShown ? <Address value={value} /> : <Text hasTabularNumbers>{`${value.slice(0, 4)}\u00a0****\u00a0${value.slice(-4)}`}</Text>}
+    </Row>
+  );
+}
+
 function Details() {
   const { state } = useTreasury();
-  const address = (label: string, value: string) => (
-    <Row label={label} end={<CopyButton value={value} isIcon what={label} />}><Address value={value} /></Row>
-  );
   return (
-    <Group title="Your treasury" about={<About>Limits and the approved wallet are in <Link href="#rules" hasUnderline>Rules</Link>.</About>}>
+    <Group title="Your treasury" about={<About>Limits and approved wallets are in <Link href="#rules" hasUnderline>Rules</Link>.</About>}>
       <Row label="Network"><Text>{networkName(state)}</Text></Row>
-      {address("Treasury address", state.treasury)}
-      {address("Base wallet", state.baseWallet)}
-      {address("USDC contract", state.status.usdc)}
+      <AddressRow label="Treasury address" value={state.treasury} />
+      {state.wallets.map((w) => <AddressRow key={w.domain} label={`${w.name} wallet`} value={w.address} />)}
+      <AddressRow label="USDC contract" value={state.status.usdc} />
       {state.network === "testnet" && (
         <div className="row"><Link href={explorer(state)} isExternalLink hasUnderline>View on Stellar Expert</Link></div>
       )}

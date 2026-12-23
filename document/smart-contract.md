@@ -18,14 +18,15 @@ A treasury that holds USDC and is its own account. It accepts only ML-DSA-65 sig
 | `set_frozen` | `frozen` | nothing | Owner |
 | `record_return` | `total` | nothing | Owner |
 | `set_agent` | `agent` | nothing | Owner |
+| `withdraw_all` | `to` | nothing | Owner |
 | `set_owner` | `public_key`, `proof` | nothing | Owner, and the new key signs `proof` |
 | `status` | none | `Status` | Anyone |
 | `is_approved` | `domain`, `recipient` | `bool` | Anyone |
 | `__check_auth` | payload, `signature`, contexts | nothing | Called by the network. Accepts only the owner |
 
-To withdraw, the owner signs a normal `transfer` on the USDC contract with the treasury as the sender.
+To withdraw an amount, the owner signs a normal `transfer` on the USDC contract with the treasury as the sender. To withdraw everything, the owner signs `withdraw_all`, which sends the balance at the moment it lands. A `transfer` of the whole balance would fail if the agent moved a little first.
 
-`bridge` checks in this order: agent's key, signature, sequence number and expiry, freeze, amount, fee, destination, limit per transfer, limit per day, limit outside Stellar. The fee may be at most `max_fee` and at most a tenth of the amount.
+`bridge` checks in this order: agent's key, signature, sequence number and expiry, freeze, amount, fee, destination, limit per transfer, limit per day, limit outside Stellar, no allowance by the owner in the way. The fee may be at most `max_fee` and at most a tenth of the amount.
 
 ### What is signed
 
@@ -49,7 +50,7 @@ Each kind of signature has its own FIPS 204 context, so one can never pass for a
 | `Frozen` | `bool` | instance | See below |
 | `Destination(domain, recipient)` | `bool` | persistent | Extended when it is approved and by each `bridge` to it |
 
-Below 30 days, an extension sets the time to live back to 90 days (at 5 seconds per ledger). `bridge`, `freeze` and every owner function extend the instance. A withdrawal and a read do not. Stellar archives persistent and instance entries that expire, and they can be restored.
+Below 30 days, an extension sets the time to live back to 90 days (at 5 seconds per ledger). `bridge`, `freeze` and every owner function, also `withdraw_all`, extend the instance. A plain USDC transfer and a read do not. Stellar archives persistent and instance entries that expire, and they can be restored.
 
 ## Events and errors
 
@@ -60,7 +61,7 @@ Below 30 days, an extension sets the time to live back to 90 days (at 5 seconds 
 | 101 `UnknownSigner` | error | The key is not the one this call needs |
 | 102 `StaleTransfer` | error | Wrong sequence number, expired, or valid for more than 720 ledgers (about an hour) |
 | 103 `Frozen` | error | Transfers are frozen, or were already when `freeze` was called |
-| 104 `InvalidAmount` | error | Zero, negative, not a multiple of 10, or a return that does not fit the books |
+| 104 `InvalidAmount` | error | Zero, negative, not a multiple of 10, a return that does not fit the books, or nothing to withdraw |
 | 105 `DestinationNotApproved` | error | The owner did not approve this address |
 | 106 `FeeTooHigh` | error | Negative, over `max_fee`, or over a tenth of the amount |
 | 107 `OverTransferLimit` | error | Over `per_transfer` |
@@ -68,8 +69,9 @@ Below 30 days, an extension sets the time to live back to 90 days (at 5 seconds 
 | 109 `OverExposureLimit` | error | More than `max_exposure` would be outside Stellar |
 | 110 `InvalidPolicy` | error | A limit is negative |
 | 111 `KeysMustDiffer` | error | Owner and agent would have the same key |
+| 112 `AllowanceInUse` | error | The owner gave Circle's contract an allowance by hand and it is not used up. A token has one allowance per spender, so `bridge` would replace it |
 
-A wrong signature has no code of its own: the network aborts the call. Errors of the USDC and Circle contracts pass through `bridge`.
+A wrong signature has no code of its own: the network aborts the call. Errors of the USDC and Circle contracts pass through `bridge`, and those of USDC through `withdraw_all`.
 
 ## Against Stellar's guide
 

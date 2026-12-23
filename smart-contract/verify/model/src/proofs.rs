@@ -47,6 +47,7 @@ fn any_op() -> Op {
             signed: kani::any(),
             transfer: any_transfer(),
             approved: kani::any(),
+            in_use: kani::any(),
             external_ok: kani::any(),
         },
         1 => Op::RecordReturn { auth: kani::any(), total: kani::any() },
@@ -54,6 +55,7 @@ fn any_op() -> Op {
         3 => Op::SetFrozen { auth: kani::any(), frozen: kani::any() },
         4 => Op::SetAgent { auth: kani::any(), agent: kani::any() },
         5 => Op::Freeze { key: kani::any(), signed: kani::any(), valid_until: kani::any() },
+        6 => Op::WithdrawAll { auth: kani::any(), balance: kani::any(), external_ok: kani::any() },
         _ => Op::SetOwner { auth: kani::any(), owner: kani::any(), proof_ok: kani::any() },
     }
 }
@@ -131,9 +133,10 @@ fn an_accepted_bridge_is_within_every_limit() {
     kani::assume(inv(&before));
     let now = any_ledger();
     let t = any_transfer();
-    let (key, signed, approved, external_ok) = (kani::any(), kani::any(), kani::any(), kani::any());
+    let (key, signed, approved) = (kani::any(), kani::any(), kani::any());
+    let (in_use, external_ok) = (kani::any(), kani::any());
     let mut s = before;
-    let op = Op::Bridge { key, signed, transfer: t, approved, external_ok };
+    let op = Op::Bridge { key, signed, transfer: t, approved, in_use, external_ok };
     if step(&mut s, now, op) == Ok {
         let p = before.policy;
         kani::cover!(t.amount == p.per_transfer, "the transfer limit is reachable");
@@ -143,7 +146,7 @@ fn an_accepted_bridge_is_within_every_limit() {
         assert!(0 <= t.max_fee && t.max_fee <= p.max_fee && t.max_fee <= t.amount / 10);
         assert!(s.usage.sent_today <= p.per_day && s.usage.sent_today >= t.amount);
         assert!(s.usage.exposure <= p.max_exposure && s.usage.exposure >= t.amount);
-        assert!(!before.frozen && approved && signed && key == before.agent);
+        assert!(!before.frozen && approved && !in_use && signed && key == before.agent);
         kani::cover!(t.valid_until as u64 == now.sequence as u64 + 720, "a full hour is allowed");
         // In u64, so the bound itself cannot wrap.
         assert!(now.sequence <= t.valid_until);

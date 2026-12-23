@@ -20,7 +20,7 @@ structure World where
   log : List Event
 
 def record (s : State) (l : Ledger) : Op → Outcome → List Event
-  | .bridge key _ t _, .ok => [{ day := dayOf l, now := l.sequence, transfer := t, signer := key, before := s }]
+  | .bridge key _ t _ _, .ok => [{ day := dayOf l, now := l.sequence, transfer := t, signer := key, before := s }]
   | _, _ => []
 
 def exec (w : World) (x : Ledger × Op) : World :=
@@ -103,14 +103,14 @@ theorem ite_elim {α : Type} {c : Prop} [Decidable c] {a b : α} (P : α → Pro
   · rw [ite_eq_right h]; exact h2 h
 
 /-- A bridge is refused and changes nothing, or it is accepted and `BridgeOk`. -/
-theorem bridge_cases (s : State) (l : Ledger) (key : Nat) (signed : Bool) (t : Transfer) (x : Bool) :
-    ((bridge s l key signed t x).2 ≠ .ok ∧ (bridge s l key signed t x).1 = s) ∨
-    ((bridge s l key signed t x).2 = .ok ∧
-      BridgeOk s l key signed t (bridge s l key signed t x).1) := by
+theorem bridge_cases (s : State) (l : Ledger) (key : Nat) (signed : Bool) (t : Transfer) (a x : Bool) :
+    ((bridge s l key signed t a x).2 ≠ .ok ∧ (bridge s l key signed t a x).1 = s) ∨
+    ((bridge s l key signed t a x).2 = .ok ∧
+      BridgeOk s l key signed t (bridge s l key signed t a x).1) := by
   let P (r : State × Outcome) : Prop :=
     (r.2 ≠ .ok ∧ r.1 = s) ∨ (r.2 = .ok ∧ BridgeOk s l key signed t r.1)
   have no {o : Outcome} (h : o ≠ .ok) : P (s, o) := Or.inl ⟨h, rfl⟩
-  suffices P (bridge s l key signed t x) from this
+  suffices P (bridge s l key signed t a x) from this
   unfold bridge
   rw [usageNow_eq]
   dsimp only
@@ -129,6 +129,7 @@ theorem bridge_cases (s : State) (l : Ledger) (key : Nat) (signed : Bool) (t : T
     obtain ⟨rfl, f3⟩ := add64_some h3
     refine ite_elim P (fun _ => no nofun) fun c9 => ?_
     refine ite_elim P (fun _ => no nofun) fun c10 => ?_
+    refine ite_elim P (fun _ => no nofun) fun _ => ?_
     refine ite_elim P (fun _ => no nofun) fun c11 => ?_
     exact Or.inr ⟨rfl, {
       signer := Decidable.not_not.mp c1
@@ -152,9 +153,9 @@ theorem bridge_cases (s : State) (l : Ledger) (key : Nat) (signed : Bool) (t : T
       after := rfl }⟩
   · exact no nofun
 
-theorem bridge_ok {s l key signed t x} (h : (bridge s l key signed t x).2 = .ok) :
-    BridgeOk s l key signed t (bridge s l key signed t x).1 := by
-  rcases bridge_cases s l key signed t x with r | r
+theorem bridge_ok {s l key signed t a x} (h : (bridge s l key signed t a x).2 = .ok) :
+    BridgeOk s l key signed t (bridge s l key signed t a x).1 := by
+  rcases bridge_cases s l key signed t a x with r | r
   · exact absurd h r.1
   · exact r.2
 
@@ -179,8 +180,8 @@ theorem recordReturn_ok {s l total} (h : (recordReturn s l total).2 = .ok) :
 theorem refused_changes_nothing (s : State) (l : Ledger) (op : Op)
     (h : (step s l op).2 ≠ .ok) : (step s l op).1 = s := by
   cases op with
-  | bridge key signed t x =>
-    rcases bridge_cases s l key signed t x with r | r
+  | bridge key signed t a x =>
+    rcases bridge_cases s l key signed t a x with r | r
     · exact r.2
     · exact absurd r.1 h
   | recordReturn auth total =>
@@ -212,9 +213,9 @@ theorem exec_cases (w : World) (l : Ledger) (op : Op) :
     (∃ s', s'.usage = w.st.usage ∧ exec w (l, op) = ⟨s', w.log⟩) := by
   by_cases h : (step w.st l op).2 = .ok
   · cases op with
-    | bridge key signed t x =>
+    | bridge key signed t a x =>
       right; left
-      have h' : (bridge w.st l key signed t x).2 = .ok := h
+      have h' : (bridge w.st l key signed t a x).2 = .ok := h
       exact ⟨key, signed, t, _, bridge_ok h', by simp [exec, step, record, h']⟩
     | recordReturn auth total =>
       cases auth with
@@ -251,6 +252,11 @@ theorem exec_cases (w : World) (l : Ledger) (op : Op) :
       simp only [step]; repeat' split
       all_goals rfl
     | setDestination auth d a =>
+      right; right; right
+      refine ⟨_, ?_, by simp only [exec, record, List.nil_append]; rfl⟩
+      simp only [step]; repeat' split
+      all_goals rfl
+    | withdrawAll auth b x =>
       right; right; right
       refine ⟨_, ?_, by simp only [exec, record, List.nil_append]; rfl⟩
       simp only [step]; repeat' split
@@ -569,8 +575,8 @@ theorem exec_frozen {w : World} (h : w.st.frozen = true) (l : Ledger) (op : Op)
     (exec w (l, op)).st.frozen = true ∧ (exec w (l, op)).log = w.log := by
   by_cases ok : (step w.st l op).2 = .ok
   · cases op with
-    | bridge key signed t x =>
-      have b := (bridge_ok (s := w.st) (l := l) (key := key) (signed := signed) (t := t) (x := x) ok).notFrozen
+    | bridge key signed t a x =>
+      have b := (bridge_ok (s := w.st) (l := l) (key := key) (signed := signed) (t := t) (a := a) (x := x) ok).notFrozen
       rw [h] at b; cases b
     | setFrozen auth f =>
       cases auth <;> cases f <;> simp_all [exec, step, record]
@@ -596,12 +602,27 @@ theorem only_the_owner_unfreezes (w : World) (ops : List (Ledger × Op)) (h : w.
     have rest := ih (exec w x) one.1 fun y hy => no y (List.mem_cons_of_mem _ hy)
     exact ⟨rest.1, rest.2.trans one.2⟩
 
+/-- No bridge is accepted, and so none replaces it, while Circle's contract still has
+an allowance that the owner gave it. -/
+theorem the_owners_allowance_stays (s : State) (l : Ledger) (key : Nat) (signed : Bool)
+    (t : Transfer) (x : Bool) : (step s l (.bridge key signed t true x)).2 ≠ .ok := by
+  let P (r : State × Outcome) : Prop := r.2 ≠ .ok
+  suffices P (bridge s l key signed t true x) from this
+  unfold bridge
+  dsimp only
+  iterate 8 refine ite_elim P (fun _ => nofun) fun _ => ?_
+  split
+  · refine ite_elim P (fun _ => nofun) fun _ => ?_
+    refine ite_elim P (fun _ => nofun) fun _ => ?_
+    exact ite_elim P (fun _ => nofun) fun no => absurd rfl no
+  · nofun
+
 /-- The proofs are not about an empty set: a treasury exists and accepts a bridge. -/
 example : ((do
     let s ← init 1 2 ⟨100, 100, 100, 10⟩ ⟨86400, 5⟩
     let w := run ⟨s, []⟩ [
       (⟨86400, 5⟩, .setDestination true 7 true),
-      (⟨86400, 5⟩, .bridge 2 true ⟨100, 7, 10, 0, 725⟩ true)]
+      (⟨86400, 5⟩, .bridge 2 true ⟨100, 7, 10, 0, 725⟩ false true)]
     pure w.log.length) : Except Error Nat) = .ok 1 := rfl
 
 end Treasury

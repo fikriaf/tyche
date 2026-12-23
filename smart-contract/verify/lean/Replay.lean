@@ -16,6 +16,7 @@ def code : Outcome → Int
   | .err .overExposureLimit => 109
   | .err .invalidPolicy => 110
   | .err .keysMustDiffer => 111
+  | .err .allowanceInUse => 112
   -- The caller only sees that the host aborted.
   | .trap => 99
   | .overflow => 99
@@ -29,8 +30,8 @@ def shown (s : State) (l : Ledger) : List Int :=
 /-- An operation and the fields that follow it on the line. -/
 def parse (name : String) (a : List Int) : Option (Op × List Int) :=
   match name, a with
-  | "bridge", k :: signed :: amount :: d :: fee :: sequence :: until_ :: ext :: rest =>
-    some (.bridge k.toNat (signed == 1) ⟨amount, d.toNat, fee, sequence.toNat, until_.toNat⟩ (ext == 1), rest)
+  | "bridge", k :: signed :: amount :: d :: fee :: sequence :: until_ :: inUse :: ext :: rest =>
+    some (.bridge k.toNat (signed == 1) ⟨amount, d.toNat, fee, sequence.toNat, until_.toNat⟩ (inUse == 1) (ext == 1), rest)
   | "return", auth :: total :: rest => some (.recordReturn (auth == 1) total, rest)
   | "policy", auth :: a :: b :: c :: d :: rest => some (.setPolicy (auth == 1) ⟨a, b, c, d⟩, rest)
   | "frozen", auth :: f :: rest => some (.setFrozen (auth == 1) (f == 1), rest)
@@ -38,6 +39,7 @@ def parse (name : String) (a : List Int) : Option (Op × List Int) :=
   | "agent", auth :: k :: rest => some (.setAgent (auth == 1) k.toNat, rest)
   | "owner", auth :: k :: proof :: rest => some (.setOwner (auth == 1) k.toNat (proof == 1), rest)
   | "dest", auth :: d :: yes :: rest => some (.setDestination (auth == 1) d.toNat (yes == 1), rest)
+  | "withdraw", auth :: balance :: ext :: rest => some (.withdrawAll (auth == 1) balance (ext == 1), rest)
   | _, _ => none
 
 def main (args : List String) : IO UInt32 := do

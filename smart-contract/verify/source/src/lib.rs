@@ -5,7 +5,7 @@
 mod proofs {
     use model::{Ledger, Op, Outcome, State};
     use soroban_sdk::{
-        model::{host, Approval, Burn, Cursor, Words},
+        model::{host, Approval, Burn, Cursor, Payment, Words},
         Address, BytesN, Env, Symbol,
     };
     use treasury::{Error, Policy, Signature, Transfer, Treasury, Usage};
@@ -66,6 +66,7 @@ mod proofs {
                 Error::OverExposureLimit => model::Error::OverExposureLimit,
                 Error::InvalidPolicy => model::Error::InvalidPolicy,
                 Error::KeysMustDiffer => model::Error::KeysMustDiffer,
+                Error::AllowanceInUse => model::Error::AllowanceInUse,
             }),
         }
     }
@@ -104,6 +105,8 @@ mod proofs {
         h.auth_ok = kani::any();
         h.signature_ok = kani::any();
         h.external_ok = kani::any();
+        h.balance = kani::any();
+        h.allowance = kani::any();
         h.entries = [(kani::any(), kani::any()), (kani::any(), kani::any())];
         kani::assume(h.entries[0].0 != h.entries[1].0);
         store(&s);
@@ -141,6 +144,7 @@ mod proofs {
             signed: h.signature_ok,
             transfer: t,
             approved: h.entries[0].1,
+            in_use: h.allowance != 0,
             external_ok: h.external_ok,
         };
         (transfer, op)
@@ -168,7 +172,7 @@ mod proofs {
         // Exactly the signed transfer is burned, once, and only when accepted.
         if got == Outcome::Ok {
             let amount = t.amount;
-            assert!(h.burns == 1 && h.approvals == 1 && h.events == 1);
+            assert!(h.burns == 1 && h.approvals == 1 && h.events == 1 && h.payments == 0);
             assert!(
                 h.burn
                     == Some(Burn {
@@ -192,7 +196,7 @@ mod proofs {
                     })
             );
         } else {
-            assert!(h.burns == 0 && h.approvals == 0 && h.events == 0);
+            assert!(h.burns == 0 && h.approvals == 0 && h.events == 0 && h.payments == 0);
         }
     }
 
@@ -228,6 +232,11 @@ mod proofs {
                 owner: host().hash,
                 proof_ok: host().signature_ok,
             },
+            Op::WithdrawAll { .. } => Op::WithdrawAll {
+                auth: host().auth_ok,
+                balance: host().balance,
+                external_ok: host().external_ok,
+            },
             Op::Bridge { .. } => unreachable!(),
         };
         let mut after = before;
@@ -240,6 +249,23 @@ mod proofs {
         assert!(got == want);
         assert!(load() == after);
         assert!(h.entries == entries && h.burns == 0 && h.approvals == 0);
+        // Only `withdraw_all` pays, and only when it succeeds.
+        let pays = got == Outcome::Ok && matches!(op, Op::WithdrawAll { .. });
+        assert!(h.payments == pays as u32);
+    }
+
+    /// Exactly the whole balance, to exactly the signed address.
+    #[kani::proof]
+    #[kani::solver(z3)]
+    fn withdraw_all_is_the_model() {
+        let to = Address(kani::any());
+        let op = Op::WithdrawAll { auth: true, balance: 0, external_ok: true };
+        same(op, || Treasury::withdraw_all(Env, to));
+        let h = host();
+        if h.payments == 1 {
+            let token = take::<Address>(USDC).0;
+            assert!(h.payment == Some(Payment { token, from: h.me, to: to.0, amount: h.balance }));
+        }
     }
 
     #[kani::proof]

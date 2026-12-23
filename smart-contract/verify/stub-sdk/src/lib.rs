@@ -109,6 +109,14 @@ pub mod model {
         pub until: u32,
     }
 
+    #[derive(Copy, Clone, PartialEq, Eq)]
+    pub struct Payment {
+        pub token: u128,
+        pub from: u128,
+        pub to: u128,
+        pub amount: i128,
+    }
+
     pub struct Host {
         pub me: u128,
         pub timestamp: u64,
@@ -127,6 +135,11 @@ pub mod model {
         pub burn: Option<Burn>,
         pub approvals: u32,
         pub approval: Option<Approval>,
+        /// What the token says the treasury has, and what the messenger may take.
+        pub balance: i128,
+        pub allowance: i128,
+        pub payments: u32,
+        pub payment: Option<Payment>,
         pub events: u32,
     }
 
@@ -145,6 +158,10 @@ pub mod model {
         burn: None,
         approvals: 0,
         approval: None,
+        balance: 0,
+        allowance: 0,
+        payments: 0,
+        payment: None,
         events: 0,
     };
 
@@ -389,6 +406,27 @@ pub mod token {
     impl TokenClient {
         pub fn new(_env: &Env, at: &Address) -> Self {
             TokenClient(*at)
+        }
+        pub fn balance(&self, of: &Address) -> i128 {
+            assert!(of.0 == host().me);
+            host().balance
+        }
+        pub fn allowance(&self, from: &Address, _spender: &Address) -> i128 {
+            assert!(from.0 == host().me);
+            host().allowance
+        }
+        pub fn transfer(&self, from: &Address, to: &Address, amount: &i128) {
+            let h = host();
+            if !h.external_ok {
+                trap();
+            }
+            h.payments += 1;
+            h.payment = Some(model::Payment {
+                token: self.0 .0,
+                from: from.0,
+                to: to.0,
+                amount: *amount,
+            });
         }
         pub fn approve(&self, from: &Address, spender: &Address, amount: &i128, until: &u32) {
             let h = host();

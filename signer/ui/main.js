@@ -1,0 +1,108 @@
+const { invoke } = window.__TAURI__.core;
+const $ = (id) => document.getElementById(id);
+const say = (text) => ($("note").textContent = text);
+
+let screen = "";
+function show(name) {
+  if (screen === name) return;
+  screen = name;
+  for (const section of document.querySelectorAll("section")) section.hidden = section.id !== name;
+}
+
+/** Runs a command with its button off, so one click counts once. */
+async function run(button, note, action) {
+  button.disabled = true;
+  say(note);
+  try {
+    say((await action()) ?? "");
+  } catch (error) {
+    say(String(error));
+  }
+  button.disabled = false;
+  await refresh();
+}
+
+let asked = null;
+function ask(request) {
+  if (request.call === asked?.call) return;
+  asked = request;
+  const { Ok, Err } = request.text;
+  $("text").textContent = Ok ?? Err;
+  $("approve").hidden = Ok === undefined;
+  say("");
+  // A click meant for something else must not land on a button that just appeared.
+  for (const id of ["approve", "reject"]) $(id).disabled = true;
+  setTimeout(() => {
+    for (const id of ["approve", "reject"]) $(id).disabled = false;
+  }, 1_000);
+  show("ask");
+}
+
+let busy = false;
+async function refresh() {
+  if (screen === "paper" || busy) return;
+  try {
+    const { has_key, server, treasury } = await invoke("view");
+    if (!has_key) return show("start");
+    if (!treasury) return show("join");
+    $("treasury").textContent = treasury;
+    $("at").textContent = server;
+    if (!asked) show("idle");
+    const request = await invoke("request");
+    if (busy) return;
+    if (request) return ask(request);
+    asked = null;
+    show("idle");
+  } catch (error) {
+    say(String(error));
+  }
+}
+
+function paper(code) {
+  $("shown").textContent = code.match(/.{4}/g).join(" ");
+  say("");
+  show("paper");
+}
+$("create").onclick = (e) => run(e.target, "", async () => paper(await invoke("create_key")));
+for (const button of document.querySelectorAll(".show"))
+  button.onclick = (e) => run(e.target, "", async () => paper(await invoke("recovery_code")));
+$("saved").onclick = () => {
+  $("shown").textContent = "";
+  show("");
+  refresh();
+};
+$("restore").onsubmit = (e) => {
+  e.preventDefault();
+  run(e.submitter, "", async () => {
+    await invoke("use_code", { code: $("code").value });
+    $("code").value = "";
+  });
+};
+$("connect").onsubmit = (e) => {
+  e.preventDefault();
+  run(e.submitter, "Connecting. A new treasury takes about half a minute.", () => invoke("connect", { server: $("server").value }));
+};
+$("disconnect").onclick = (e) => run(e.target, "", () => invoke("disconnect"));
+
+async function answer(button, note, action) {
+  busy = true; // the question must not change while it is being answered
+  await run(button, note, async () => {
+    try {
+      const done = await action(asked.call);
+      asked = null;
+      return done;
+    } finally {
+      busy = false;
+    }
+  });
+}
+$("approve").onclick = (e) => answer(e.target, "Signing and sending…", (call) => invoke("approve", { call }));
+$("reject").onclick = (e) => answer(e.target, "", async (call) => {
+  await invoke("reject", { call });
+  return "Rejected. Nothing was signed.";
+});
+
+(async function poll() {
+  await refresh();
+  setTimeout(poll, 2_000);
+})();

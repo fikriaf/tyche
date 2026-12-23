@@ -3,8 +3,15 @@
   "private": true,
   "type": "module",
   "dependencies": {
+    "@langchain/core": "1.5.7",
+    "@langchain/openrouter": "0.4.31",
+    "@noble/curves": "2.5.2",
+    "@noble/hashes": "2.5.1",
     "@noble/post-quantum": "0.8.1",
-    "@stellar/stellar-sdk": "17.5.0"
+    "@stellar/stellar-sdk": "17.5.0",
+    "deepagents": "1.18.0",
+    "langchain": "1.6.14",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/node": "26.6.12",

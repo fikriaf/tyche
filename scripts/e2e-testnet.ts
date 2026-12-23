@@ -1,0 +1,192 @@
+// Drives the product on the real Stellar testnet and stops at the first surprise.
+// Build the contract first (cd smart-contract && stellar contract build), then:
+//   node scripts/e2e-testnet.ts         goes on with the treasury of the last run
+//   node scripts/e2e-testnet.ts --new   makes a new one; the old one's keys stay in .local
+// It starts its own server on port 4100 and stops it at the end. Exit code 2 means that
+// all of it worked except the bridge, because the treasury has too little USDC.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { secp256k1 } from "@noble/curves/secp256k1.js";
+import { keccak_256 } from "@noble/hashes/sha3.js";
+import { Keypair, scValToNative } from "@stellar/stellar-sdk";
+import {
+  ERRORS, USDC, calls, evmToBytes32, exact, fromHex, invokeArgs, keyFromSeed, keyHash, signCall, signTransfer, toHex,
+  type Call, type Key,
+} from "../backend/src/treasury.ts";
+
+const AMOUNT = 10n * USDC;
+/** Circle keeps all of it, whatever its quote was. In December 2026 others paid 0.053 to 0.1 USDC. */
+const MAX_FEE = USDC / 10n;
+
+const root = resolve(import.meta.dirname, "..");
+const local = (name: string) => join(root, ".local", name);
+const random = () => toHex(crypto.getRandomValues(new Uint8Array(32)));
+const pass = (what: string, detail = "") => console.log(`ok  ${what}${detail && `  ${detail}`}`);
+
+// ---------- test-only identities, the same in every run ----------
+
+mkdirSync(local(""), { recursive: true });
+const keysFile = local("testnet-keys.json");
+if (!existsSync(keysFile))
+  writeFileSync(keysFile, JSON.stringify({ ownerSeed: random(), baseKey: toHex(secp256k1.utils.randomSecretKey()) }), { mode: 0o600 });
+const keys = JSON.parse(readFileSync(keysFile, "utf8"));
+const owner = keyFromSeed(fromHex(keys.ownerSeed));
+const baseWallet = `0x${toHex(keccak_256(secp256k1.getPublicKey(fromHex(keys.baseKey), false).slice(1)).slice(12))}`;
+
+// ---------- the server ----------
+
+const stateFile = local("testnet.json");
+const saved = () => JSON.parse(readFileSync(stateFile, "utf8"));
+if (process.argv.includes("--new") && existsSync(stateFile))
+  renameSync(stateFile, local(`testnet-${saved().treasury ?? Date.now()}.json`));
+
+// Set before the backend's modules are loaded, because they read it then.
+Object.assign(process.env, { STELLAR_NETWORK: "testnet", BASE_WALLET: baseWallet, HOST: "127.0.0.1", PORT: process.env.PORT ?? "4100" });
+delete process.env.OPENROUTER_API_KEY;
+const chain = await import("../backend/src/chain.ts");
+const { circleRemote } = await import("../backend/src/remote.ts");
+
+const log = openSync(local("testnet-server.log"), "a", 0o600);
+const server = spawn(process.execPath, ["backend/src/server.ts"], { cwd: root, stdio: ["ignore", log, log] });
+process.on("exit", () => server.kill());
+
+const url = `http://127.0.0.1:${process.env.PORT}`;
+const api = async (path: string, body?: unknown) => {
+  const res = await fetch(`${url}/api/${path}`, body === undefined ? {} : {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  return { ok: res.ok, code: res.status, ...(await res.json()) };
+};
+const until = async <T>(what: string, seconds: number, look: () => Promise<T | undefined | false>): Promise<T> => {
+  for (const end = Date.now() + seconds * 1_000; Date.now() < end;) {
+    const seen = await look().catch(() => undefined);
+    if (seen) return seen;
+    assert.equal(server.exitCode, null, "the server stopped, see .local/testnet-server.log");
+    await new Promise((r) => setTimeout(r, 1_000));
+  }
+  throw new Error(`timed out waiting for: ${what}`);
+};
+
+let s = await until("server", 60, async () => { const s = await api("state"); return s.ok && s; });
+assert.equal(s.network, "testnet");
+assert.equal(s.baseWallet, baseWallet, `something else answers on ${url}`);
+const start: number = s.ledger;
+pass("server is up", `testnet ledger ${start}, Base wallet ${baseWallet}`);
+
+// ---------- treasury ----------
+
+if (s.treasury) pass("going on with the treasury of an earlier run", s.treasury);
+else {
+  const made = await api("setup", { owner: toHex(owner.publicKey) });
+  assert.ok(made.ok, made.error);
+  pass("treasury created", made.treasury);
+  assert.equal((await api("setup", { owner: toHex(owner.publicKey) })).code, 409);
+  pass("a second treasury is refused");
+}
+s = await api("state");
+assert.ok(s.ok, s.error);
+assert.equal(s.status.owner, toHex(keyHash(owner.publicKey)));
+const treasury: string = s.treasury;
+chain.errorNames.set(treasury, ERRORS);
+
+const as = async (key: Key, make: (t: string, s: any) => Call) => {
+  const now = await api("state");
+  assert.ok(now.ok, now.error);
+  const call = make(treasury, now.status);
+  const auth = await signCall(key, treasury, call, now);
+  return api("owner", { call: invokeArgs(call).toXdr("base64"), auth: auth.toXdr("base64") });
+};
+/** The owner signs, the server relays, and the treasury must then say so itself. */
+const must = async (what: string, make: (t: string, s: any) => Call, holds: (s: any) => boolean) => {
+  const r = await as(owner, make);
+  assert.ok(r.ok, `${what}: ${r.error}`);
+  s = await api("state");
+  assert.ok(s.ok, s.error);
+  assert.ok(holds(s), `${what}: the treasury does not show it`);
+  pass(what, `ledger ${(await chain.server.getTransaction(r.hash) as any).ledger}  ${r.hash}`);
+};
+
+const wallet = evmToBytes32(baseWallet);
+await must("owner approves the Base wallet", (t) => calls.setDestination(t, wallet, true), (s) => s.approved);
+const policy = { per_transfer: 50n * USDC, per_day: 100n * USDC, max_exposure: 200n * USDC, max_fee: USDC };
+await must("owner sets the limits", (t) => calls.setPolicy(t, policy), (s) =>
+  Object.entries(policy).every(([k, v]) => BigInt(s.status.policy[k]) === v));
+
+const attack = async (kind: string, want: string) => {
+  const r = await api("attack", { kind });
+  assert.equal(r.blocked, true, `${kind}: ${r.error ?? "not blocked"}`);
+  assert.equal(r.reason, want, kind);
+  pass(`attack blocked: ${kind}`, r.reason);
+};
+await attack("over_limit", "OverTransferLimit");
+await attack("wrong_address", "DestinationNotApproved");
+await attack("steal_usdc", "UnknownSigner");
+await attack("raise_limits", "UnknownSigner");
+await attack("forged_signature", "InvalidSignature");
+const stranger = await as(keyFromSeed(fromHex(random())), (t) => calls.setFrozen(t, true));
+assert.equal(stranger.error, "UnknownSigner");
+pass("a stranger's key is refused");
+
+await must("owner freezes", (t) => calls.setFrozen(t, true), (s) => s.status.frozen);
+await attack("over_limit", "Frozen");
+
+// ---------- the agent's key ----------
+
+const payer = Keypair.fromSecret(saved().sponsor);
+/** What the agent signs when it sends money, with the key the server holds at that moment. */
+const transfer = async (seed: string) => signTransfer(keyFromSeed(fromHex(seed)), treasury, {
+  amount: AMOUNT, maxFee: MAX_FEE, recipient: wallet, reason: "e2e",
+  sequence: BigInt(s.status.usage.transfers), ledger: (await chain.server.getLatestLedger()).sequence,
+});
+const oldSeed: string = saved().agentSeed;
+const { agent } = await api("agent-key", {});
+await must("owner gives the agent a new key", (t) => calls.setAgent(t, fromHex(agent)), (s) => s.status.agent === agent);
+await must("owner unfreezes", (t) => calls.setFrozen(t, false), (s) => !s.status.frozen);
+assert.equal(await chain.refusal(payer, await transfer(oldSeed), []), "UnknownSigner");
+pass("the agent's old key is refused");
+assert.equal(toHex(keyHash(keyFromSeed(fromHex(saved().agentSeed)).publicKey)), agent);
+pass("the server uses the new key");
+
+// ---------- the money ----------
+
+const onBase = async () => (await circleRemote.read([])).balance;
+const quote = await circleRemote.fee(AMOUNT).catch((e) => e as Error);
+const circle = quote instanceof Error ? `gives no quote: ${quote.message}` : `quotes ${exact(quote)} USDC`;
+console.log(`    Circle's API ${circle}`);
+console.log(`    the server's agent says: ${s.thought}`);
+
+if (!(quote instanceof Error) && (s.transfers.length || BigInt(s.balance) >= AMOUNT)) {
+  // The server's agent gets its quote, so it sends by itself, maybe before this line.
+  const t = await until("the agent's transfer to arrive", 1_800, async () => {
+    const [t] = (await api("state")).transfers;
+    return t?.status === "arrived" && t;
+  });
+  pass("the agent topped up the Base wallet", `${exact(t.amount)} USDC  ${t.hash}`);
+} else if (BigInt(s.balance) >= AMOUNT) {
+  // Without a quote the server's agent does not send, so this sends in its place, with its key.
+  const before = await until("the Base balance", 60, async () => ({ usdc: await onBase() }));
+  const { hash } = await chain.submit(payer, await transfer(saved().agentSeed));
+  pass("USDC burned on Stellar for the Base wallet", `ledger ${(await chain.server.getTransaction(hash) as any).ledger}  ${hash}`);
+  const after = await until("the money on Base", 1_800, async () => {
+    const now = await onBase();
+    return now > before.usdc && now;
+  });
+  pass("USDC arrived on Base", `${exact(before.usdc)} -> ${exact(after)} USDC in ${baseWallet}`);
+} else {
+  const reason = await chain.refusal(payer, await transfer(saved().agentSeed), []);
+  assert.ok(reason, "the treasury let more out than it has");
+  console.log(`NOT RUN: the bridge. The treasury has ${exact(s.balance)} USDC and the test needs ${exact(AMOUNT)}.`);
+  console.log(`    The same transfer with the agent's real key, simulated, stops at: ${reason}`);
+  console.log(`    Send Circle's testnet USDC to ${treasury}, then run this again without --new`);
+  process.exitCode = 2;
+}
+
+// ---------- what anyone can look up ----------
+
+const { events } = await chain.server.getEvents({ startLedger: start, filters: [{ type: "contract", contractIds: [treasury] }], limit: 100 });
+console.log(`\nEvents of ${treasury} in this run, from the network:`);
+for (const e of events) console.log(`    ledger ${e.ledger}  ${String(scValToNative(e.topic[0])).padEnd(16)} ${e.txHash}`);
+console.log(process.exitCode ? "everything worked except what is marked NOT RUN" : "everything worked");
+process.exit();

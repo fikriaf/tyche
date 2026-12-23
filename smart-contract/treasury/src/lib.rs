@@ -32,27 +32,32 @@ const STANDARD_FINALITY: u32 = 2000;
 /// CCTP moves 6 decimals and Stellar USDC has 7, so the last digit must be zero.
 const CCTP_UNIT: i128 = 10;
 
+/// The agent's signatures work for at most about an hour before they expire.
+const MAX_VALID_LEDGERS: u32 = 720;
+
 const SECONDS_PER_DAY: u64 = 86_400;
 const LEDGERS_PER_DAY: u32 = 17_280;
 const TTL_THRESHOLD: u32 = 30 * LEDGERS_PER_DAY;
 const TTL_EXTEND_TO: u32 = 90 * LEDGERS_PER_DAY;
 
+/// Numbered from 101 because USDC numbers its own errors from 1, and those come
+/// through `bridge` too.
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 #[repr(u32)]
 pub enum Error {
-    UnknownSigner = 1,
-    /// Already used, out of order, or past `valid_until`.
-    StaleTransfer = 2,
-    Frozen = 3,
-    InvalidAmount = 4,
-    DestinationNotApproved = 5,
-    FeeTooHigh = 6,
-    OverTransferLimit = 7,
-    OverDailyLimit = 8,
-    OverExposureLimit = 9,
-    InvalidPolicy = 10,
-    KeysMustDiffer = 11,
+    UnknownSigner = 101,
+    /// Already used, out of order, past `valid_until`, or valid for too long.
+    StaleTransfer = 102,
+    Frozen = 103,
+    InvalidAmount = 104,
+    DestinationNotApproved = 105,
+    FeeTooHigh = 106,
+    OverTransferLimit = 107,
+    OverDailyLimit = 108,
+    OverExposureLimit = 109,
+    InvalidPolicy = 110,
+    KeysMustDiffer = 111,
 }
 
 /// All amounts are in Stellar USDC units (7 decimals).
@@ -64,7 +69,8 @@ pub struct Policy {
     pub per_day: i128,
     /// Most USDC that may sit on other chains at once.
     pub max_exposure: i128,
-    /// Highest bridge fee the agent may accept per transfer.
+    /// Highest bridge fee the agent may accept per transfer. A tenth of the
+    /// amount is the most in any case.
     pub max_fee: i128,
 }
 
@@ -80,7 +86,7 @@ pub struct Transfer {
     /// Must equal [`Usage::transfers`], so each signature works once and only
     /// one of several retries can land.
     pub sequence: u64,
-    /// Last ledger this may land in.
+    /// Last ledger this may land in, at most `MAX_VALID_LEDGERS` from now.
     pub valid_until: u32,
 }
 
@@ -90,7 +96,7 @@ pub struct Usage {
     pub day: u64,
     pub sent_today: i128,
     pub exposure: i128,
-    /// Lifetime total the owner has recorded as returned or spent.
+    /// Lifetime total the owner has recorded as returned, spent or paid in fees.
     pub returned: i128,
     /// Bridge transfers made so far.
     pub transfers: u64,
@@ -138,6 +144,7 @@ pub struct Bridged {
     pub amount: i128,
     pub max_fee: i128,
     pub reason: Symbol,
+    pub sequence: u64,
 }
 
 #[contractevent]
@@ -224,6 +231,9 @@ impl Treasury {
         let day = env.ledger().timestamp() / SECONDS_PER_DAY;
         let usage = Usage { day, sent_today: 0, exposure: 0, returned: 0, transfers: 0 };
         store.set(&DataKey::Usage, &usage);
+        OwnerSet { owner }.publish(&env);
+        AgentSet { agent }.publish(&env);
+        PolicySet { policy }.publish(&env);
         Ok(())
     }
 
@@ -247,7 +257,9 @@ impl Treasury {
         let Transfer { amount, domain, recipient, max_fee, reason, sequence, valid_until } =
             transfer;
 
-        if sequence != usage.transfers || env.ledger().sequence() > valid_until {
+        let now = env.ledger().sequence();
+        if sequence != usage.transfers || now > valid_until || valid_until - now > MAX_VALID_LEDGERS
+        {
             return Err(Error::StaleTransfer);
         }
         if get::<bool>(&env, &DataKey::Frozen) {
@@ -256,7 +268,8 @@ impl Treasury {
         if amount <= 0 || amount % CCTP_UNIT != 0 {
             return Err(Error::InvalidAmount);
         }
-        if max_fee < 0 || max_fee > policy.max_fee || max_fee >= amount {
+        // At most a tenth, or a stolen agent key could burn the money as fees.
+        if max_fee < 0 || max_fee > policy.max_fee || max_fee > amount / 10 {
             return Err(Error::FeeTooHigh);
         }
         if !Self::is_approved(env.clone(), domain, recipient.clone()) {
@@ -280,7 +293,7 @@ impl Treasury {
         let usdc: Address = get(&env, &DataKey::Usdc);
         let messenger: Address = get(&env, &DataKey::Messenger);
         // The allowance dies with this ledger, so nothing is left to abuse.
-        TokenClient::new(&env, &usdc).approve(&me, &messenger, &amount, &env.ledger().sequence());
+        TokenClient::new(&env, &usdc).approve(&me, &messenger, &amount, &now);
         MessengerClient::new(&env, &messenger).deposit_for_burn_with_hook(
             &me,
             &amount,
@@ -293,7 +306,7 @@ impl Treasury {
             &Bytes::from_array(&env, FORWARD_HOOK),
         );
 
-        Bridged { domain, recipient, amount, max_fee, reason }.publish(&env);
+        Bridged { domain, recipient, amount, max_fee, reason, sequence }.publish(&env);
         Ok(())
     }
 
@@ -319,7 +332,9 @@ impl Treasury {
         DestinationSet { domain, recipient, approved }.publish(&env);
     }
 
-    /// Owner only. Stops `bridge`; the owner can still withdraw. Freeze before
+    /// Owner only. Stops `bridge`; the owner can still withdraw. If the agent's
+    /// key was stolen, change it before unfreezing: whoever had it can have
+    /// signed transfers for any later time. Freeze before
     /// withdrawing everything: otherwise the agent can move a little first, and
     /// a withdrawal of the old balance fails. The same goes for an allowance the
     /// owner gives the messenger by hand, which every `bridge` replaces.
@@ -329,8 +344,10 @@ impl Treasury {
         FrozenSet { frozen }.publish(&env);
     }
 
-    /// Owner only. Free up exposure after money came back or was spent. The
-    /// contract cannot see other chains, so it relies on the owner here.
+    /// Owner only. Free up exposure after money came back, was spent or went to
+    /// bridge fees. The contract cannot see other chains, so it relies on the
+    /// owner here. A total that is too high cannot be lowered: reduce
+    /// `max_exposure` by the difference instead.
     ///
     /// `total` is the lifetime total, not the new amount, so signing the same
     /// return twice counts it once. Take it from your own books: adding to

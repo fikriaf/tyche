@@ -80,6 +80,8 @@ form .pill { justify-self: start; }
 form label { font-size: 0.9375rem; color: var(--soft); }
 form input { display: block; width: 100%; font: 400 1.0625rem/1.3 "Share Tech Mono", monospace; color: var(--text); background: #ffffff14; border: 1px solid var(--line); padding: 0.5rem 0.625rem; }
 .row { display: flex; flex-wrap: wrap; gap: 0.625rem; margin-bottom: 1.25rem; }
+#old-wallets:not(:empty) { margin-bottom: 1.25rem; }
+#old-wallets .pill { text-transform: none; overflow-wrap: anywhere; }
 .row.last { margin: 0; padding-top: 1.25rem; border-top: 1px solid var(--line); }
 .bad { color: var(--hot); font-weight: 600; }
 .notice { position: fixed; z-index: 3; inset: 5rem var(--gutter) auto; max-width: none; padding: 0.75rem 1rem; background: var(--hot); color: var(--void); font-weight: 600; }

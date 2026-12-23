@@ -1,0 +1,14 @@
+# Only what the build needs. Keys and .env files never enter an image.
+*
+!package.json
+!package-lock.json
+!backend
+!frontend
+!smart-contract
+**/node_modules
+**/dist
+**/target
+**/test_snapshots
+**/.env*
+**/.local
+**/treasury-owner-key*.json

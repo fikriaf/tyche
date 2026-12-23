@@ -8,7 +8,7 @@ Built for [Stellar Hacks: Full Orbit](https://dorahacks.io/hackathon/stellar-hac
 
 The treasury is a smart account: a contract that holds USDC and checks every signature itself, using the ML-DSA check added in Protocol 30. It knows two keys.
 
-- **Owner key:** controls everything: limits, approved wallets, freezing, withdrawals and key changes.
+- **Owner key:** controls everything: limits, approved wallets, freezing, withdrawals and key changes. It belongs in the [signer app](#the-signer-app), not in a web page.
 - **Agent key:** can only ask for a bridge transfer to a wallet the owner approved, within a limit per transfer, per day and in total outside Stellar. It cannot sign for the account, so whoever steals it cannot take the USDC directly, raise the limits or block the owner.
 
 When the Base wallet runs low, the agent sends USDC through Circle's CCTP bridge. The dashboard shows how much money is behind quantum-safe keys and how much is outside, and has buttons that attack the live contract with the agent's real key.
@@ -19,40 +19,43 @@ Teams that hold USDC on Stellar for the long term but pay for things on Base. Th
 
 ## Status
 
-Works on a local Stellar network. **It is not on testnet yet**, and no transfer has gone through Circle's live bridge.
+Everything works on a local network that runs Circle's own contracts. On Stellar testnet the treasury runs too, but it holds no USDC yet, so **no transfer has gone through Circle's live bridge.**
 
 | Feature | State | How to verify |
 |---|---|---|
-| Treasury contract: ML-DSA signatures, limits, freeze, key changes | Working | `npm run check:contract` |
-| Agent tops up the wallet, stops at every limit | Working on the local network | `npm run demo`, then `node scripts/e2e-local.ts` |
-| Dashboard with owner controls and attack buttons | Working on the local network | `npm run demo` |
-| Bridge on the local network | Mocked: Circle has no contracts there, so [a stand-in](smart-contract/mock-messenger/src/lib.rs) burns the USDC and plays the part of Base. The USDC is test money | |
-| Bridge through Circle on testnet | Partial: the contract passes a test against a copy of Circle's real testnet code and state. The live route is written but has never been run | [Test against Circle's code](#test) |
-| AI model picks the amount | Partial: tested with fake replies only. Without a working key, a fixed rule picks the amount | |
+| Treasury contract: ML-DSA signatures, limits, freeze, key changes | Working. The tests run Circle's own contract code from [`smart-contract/circle/`](smart-contract/circle) | `npm run check:contract` |
+| Signer app for the owner key | Working on macOS. The Windows build has not been tried | [The signer app](#the-signer-app) |
+| Owner withdrawals, also when a try seems to fail | Working on a local Stellar network | `npm run check` |
+| Agent tops up the wallet, stops at every limit | Working on the local network | [Run the whole product](#test) |
+| Dashboard with owner controls and attack buttons | Working on the local network | [How to run](#how-to-run) |
+| Bridge on the local network | Working. Circle's own contracts burn the USDC on a local Stellar network and mint it on a private copy of Base Sepolia. One part is ours: Circle's attesters sign with keys only Circle has, so [our own keys](backend/src/local.ts) sign there. The USDC is test money | [Run the whole product](#test) |
+| Bridge through Circle on testnet | Partial: the contract passes a test against a copy of Circle's real testnet code and state. The live route is written, but it has not sent anything yet, for lack of test USDC | [Test against Circle's code](#test) |
+| AI model picks the amount | Working: on 2026-12-23 `deepseek/deepseek-v4.1-flash-1214` made 6 of 6 decisions through OpenRouter, in 3 to 14 seconds each. When the model fails, a fixed rule decides. The contract's limits hold either way | Needs an `OPENROUTER_API_KEY` |
 | Bringing money back from Base | Not built. The owner records returns by hand | |
 | LayerZero, Axelar, mainnet | Not built | |
 
 ## On Stellar
 
-These are from a run on a local network on 2026-12-23, so nobody else can look them up. Running the demo creates your own.
+On testnet since 2026-12-23. The owner's actions are signed with ML-DSA-65, and the contract checks them.
 
 | What | Contract ID or transaction hash |
 |---|---|
-| Treasury | `CBYRKW5JCOEDLB5RC2M2WDNAVV44YXBFIFZOSV54BPUN6K67Q3PNPRAF` |
-| Owner approves the Base wallet | `cc56bc42a6db650620c2636d35686df4343dc4149d3f72cde3dc7bcbc743cd92` |
-| Agent sends 100 USDC | `fbb646ed285ac4d7366278fb45ae60d23f736c6faf20b257dfc3b466600200c7` |
-| Owner freezes the treasury | `53b05ba860e60c3f5362aed62b850a27b8f2d0d4b746f55c79504ac68d391dd3` |
+| Treasury | [`CBZVZY235H3HTCST5P4733DHDVQN3DH4H4WJUKM63SE4JZITTV4XICWT`](https://stellar.expert/explorer/testnet/contract/CBZVZY235H3HTCST5P4733DHDVQN3DH4H4WJUKM63SE4JZITTV4XICWT) |
+| Code uploaded | [`f0b9bb12df0ecfe94ff26020dbd1befe478ceaae13612ebde4a2ba5f488a16e3`](https://stellar.expert/explorer/testnet/tx/f0b9bb12df0ecfe94ff26020dbd1befe478ceaae13612ebde4a2ba5f488a16e3) |
+| Treasury created | [`696299e276af154a047f6f4ccc77a23dcba4352c5080d9020779cd4e459c7d9c`](https://stellar.expert/explorer/testnet/tx/696299e276af154a047f6f4ccc77a23dcba4352c5080d9020779cd4e459c7d9c) |
+| Owner approves the Base wallet | [`d497ca62e5632f737d27997c07207852459da85259515e1fabb196f4c4055386`](https://stellar.expert/explorer/testnet/tx/d497ca62e5632f737d27997c07207852459da85259515e1fabb196f4c4055386) |
+| Owner sets the limits | [`c1304f0cc07d4cd3ba4ebb9141d4822790b098b710387ed89bb28fa4306156dc`](https://stellar.expert/explorer/testnet/tx/c1304f0cc07d4cd3ba4ebb9141d4822790b098b710387ed89bb28fa4306156dc) |
+| Owner freezes the treasury | [`f7b64efe6b01e0fe19332f5d9f2bc362fc459b99dcd60c65d4c16395560cae8d`](https://stellar.expert/explorer/testnet/tx/f7b64efe6b01e0fe19332f5d9f2bc362fc459b99dcd60c65d4c16395560cae8d) |
+| Owner changes the agent's key | [`4c34a23b3bc3d711f48d59c24c463451426bd988299d3b3adaf358b94ea4811e`](https://stellar.expert/explorer/testnet/tx/4c34a23b3bc3d711f48d59c24c463451426bd988299d3b3adaf358b94ea4811e) |
+| Owner unfreezes the treasury | [`2072339f78af36a4aa01088723a10dfef81e47b04befaf11648356f180aeca50`](https://stellar.expert/explorer/testnet/tx/2072339f78af36a4aa01088723a10dfef81e47b04befaf11648356f180aeca50) |
 
-Treasury code (SHA-256 of the wasm): `f377426e7c70e1929f51924dc1f9f1824ae83cf5be1c1f139238749458cc97f8`
+Treasury code there and here (SHA-256 of the wasm): `d04f99f6ad152fc9cce9fd8fa33c33fd1d546a3d264fa879c703154563f5d063`
 
 ## How to run
 
-You need macOS or Linux with:
+### With Docker only
 
-- Docker, running. The first start downloads a Stellar image of about 3.4 GB
-- Node.js 24.7 or newer
-- Rust 1.91 or newer
-- [Stellar CLI](https://developers.stellar.org/docs/tools/cli/install-cli) 30 (`brew install stellar-cli`)
+Docker builds the contract and the dashboard, and runs the app next to its own private Stellar network and a private copy of Base Sepolia. The first start downloads several gigabytes. The copy reads from `sepolia.base.org` while it runs, so stay online.
 
 ```bash
 git clone https://github.com/rade-nugroho/Stellar.git
@@ -63,17 +66,54 @@ cd Stellar
 ```
 
 ```bash
+docker compose up --build
+```
+
+If port 4000 is taken, put `PORT=4001` in front. To start over, run `docker compose down`.
+
+### Without building in Docker
+
+You need macOS or Linux with:
+
+- Docker, running, for the local Stellar network and the copy of Base
+- Node.js 24.7 or newer
+- Rust 1.91 or newer
+- [Stellar CLI](https://developers.stellar.org/docs/tools/cli/install-cli) 30 (`brew install stellar-cli`)
+
+Clone the repository as above, then:
+
+```bash
 npm run demo
 ```
 
-Then open <http://127.0.0.1:4000>:
+To start over, stop the demo and delete `.local/local.json`.
 
-1. **Create treasury.** Your owner key is made in the browser, and a backup file downloads.
-2. **Approve the Base wallet.** The agent sends its first transfer within seconds.
+### Then open <http://127.0.0.1:4000>
+
+1. **Create the treasury** by connecting the [signer app](#the-signer-app) to `http://127.0.0.1:4000`. For a quick demo, the page can make a key in the browser instead.
+2. **Approve the Base wallet** on the page, then in the signer app. The agent sends its first transfer within seconds.
 3. **Spend 40 USDC**, twice, to pull the wallet under its floor and watch the agent refill it.
 4. **Try to rob it** with the buttons at the bottom of the page.
 
-To start over, stop the demo and delete `.local/local.json`.
+### The signer app
+
+A small desktop app (Tauri, in [`signer/`](signer)) that holds the owner key. **This is the recommended place for it.** The page only asks. The app shows in plain words what you would sign, worked out from the exact bytes, and signs when you click. The key stays in the macOS Keychain or the Windows Credential Manager. A key in the browser is for demos: whoever controls the page could take it.
+
+You need Rust, Node.js and, on a Mac, Xcode's command line tools. The first build takes about four minutes.
+
+```bash
+cd signer && npx --yes @tauri-apps/cli@2 build --bundles app
+```
+
+```bash
+open "target/release/bundle/macos/Treasury Signer.app"
+```
+
+On Windows, use `--bundles nsis` to make an installer. The app is not signed by Apple or Microsoft, so build it on the computer that will use it.
+
+1. **Create a key** and write down the recovery code. If you lose both, nobody can move the money any more.
+2. **Connect** to the server's address. If it has no treasury yet, this creates one that only your key controls.
+3. Choose something on the page, then approve or refuse it in the app.
 
 ### Settings
 
@@ -81,13 +121,13 @@ All optional. To change one, copy `.env.example` to `.env.local`, which git igno
 
 | Variable | Purpose | Default |
 |---|---|---|
-| `STELLAR_NETWORK` | `local` or `testnet`. `npm run demo` always uses `local` | `local` |
+| `STELLAR_NETWORK` | `local` or `testnet`. Docker and `npm run demo` always use `local` | `local` |
 | `BASE_WALLET` | Wallet on Base that the agent tops up | a burn address |
 | `AGENT_FLOOR` | The agent acts below this many USDC | `50` |
 | `AGENT_TARGET` | The agent fills up to this many USDC | `100` |
 | `AGENT_INTERVAL_MS` | How often the agent looks | `5000` |
-| `OPENROUTER_API_KEY` | **Secret.** Lets a model pick the amount | empty |
-| `OPENROUTER_MODEL` | Which model | `anthropic/claude-haiku-5.5` |
+| `OPENROUTER_API_KEY` | **Secret.** Lets a deep agent pick the amount. `npm run demo` prefers a key your shell already exports | empty |
+| `OPENROUTER_MODEL` | Which model | `deepseek/deepseek-v4.1-flash-1214` |
 | `HOST`, `PORT` | Where the app listens | `127.0.0.1`, `4000` |
 
 ## Test
@@ -98,16 +138,28 @@ Contract tests, with real ML-DSA signatures:
 npm run check:contract
 ```
 
-Types and agent tests:
+Types, agent and withdrawal tests:
 
 ```bash
 npm install && npm run check
+```
+
+The signer app:
+
+```bash
+cd signer && cargo test
 ```
 
 The whole product on the local network. Start the demo without creating a treasury, then in a second terminal:
 
 ```bash
 node scripts/e2e-local.ts
+```
+
+The product on Stellar testnet, with a new treasury. It needs the internet and about two minutes. Without USDC it tests everything but the bridge, and says where to send some. After that, run it without `--new`:
+
+```bash
+node scripts/e2e-testnet.ts --new
 ```
 
 The contract against Circle's real testnet code. The first command downloads it:
@@ -122,10 +174,30 @@ cd smart-contract && cargo test -- --include-ignored
 
 ## Security
 
-AI reviewers checked the contract, and a second round checked the fixes. No way was found to steal funds or to forge or reuse a signature. **It has had no professional audit, so do not put real money in it.**
+**This has had no professional audit, so do not put real money in it.** AI reviewers checked the contract, and a second round checked the fixes. They found no way to steal funds or to forge or reuse a signature. [SECURITY.md](SECURITY.md) says who can do what, what to do in an emergency and how to report a flaw.
+
+### What is quantum-safe
+
+Only the Stellar side: every order to move or manage the treasury's money needs an ML-DSA-65 signature, which the contract checks. These parts still use signatures that a large quantum computer could break:
+
+- **Base:** the wallet there and everything it holds. The contract caps how much that can be.
+- **Circle's attesters,** which confirm each bridge transfer (secp256k1).
+- **The account that pays the fees** (Ed25519). It has no rights over the treasury. Losing it costs the XLM in it.
+- **Stellar's own validators** (Ed25519). If they fail, no contract on Stellar can help.
+
+### Circle can stop the money
+
+Circle issues USDC, and no key of ours can overrule it.
+
+- **It can freeze a balance.** Its issuer account has `auth_revocable` on, on testnet and on mainnet. The treasury is a contract, and that does not protect it: while its balance is frozen it can't send or receive USDC, and the owner can't withdraw either. We tried this on a local network with a test coin that has the same settings.
+- **It can't take the money back today.** `auth_clawback_enabled` is off on both networks. Checked on 2026-12-23.
+- **It can stop the bridge.** Its contracts have functions to pause, to block single addresses and to replace the code. The owner can still withdraw on Stellar then.
+
+### Findings
 
 | Finding | Severity | State |
 |---|---|---|
+| A withdrawal that landed but looked failed was paid again when the owner retried it | High | Fixed: the server writes each withdrawal down before it sends it. The same one again is held until Stellar says how the last try ended and the owner was told |
 | The agent could cancel the owner's pending transactions, including a freeze. Both keys signed for the same account, and Stellar keeps one list of used nonces per account | Medium | Fixed: the agent no longer signs for the account. It signs a transfer that `bridge` checks itself, with its own sequence number and expiry |
 | A return that was signed again after a failed send counted twice, which let more money out than the limit allows | Medium | Fixed: the owner signs the lifetime total, so the same total counts once |
 | Approving a wallet did not extend how long the approval is stored | Low | Fixed |
@@ -133,27 +205,27 @@ AI reviewers checked the contract, and a second round checked the fixes. No way 
 | The agent can make a withdrawal of the full balance fail by moving a tiny amount first | Medium | Open: freeze first, then withdraw. The agent cannot block a freeze |
 | Each agent transfer replaces an allowance the owner gave Circle's contract by hand | Low | Open: freeze first |
 
-Each fix in the contract has a test that failed before it.
+Each fix has a test that failed before it.
 
-Known limits:
+### Known limits
 
-- **Protection ends at Stellar.** USDC on Base is as safe as that wallet. The contract caps how much can be there.
 - **The contract cannot see Base.** The cap is only right if the owner records returns honestly, from their own books.
 - **The daily limit resets at midnight UTC,** so up to twice the limit can move around midnight.
 - **There is no upgrade function.** If Circle replaces its bridge contract, the owner withdraws and creates a new treasury.
-- **An owner signature stays valid for about five minutes,** even if sending it failed. Anyone who has it can still send it in that time.
-- **The agent can pay twice in a rare case.** If someone else submits its signed transfer first, the money still goes to the approved wallet, but the agent counts its own try as failed and may top up again, inside the limits.
-- **A dependency has a known flaw.** `npm audit` reports a [high-severity crash bug](https://github.com/advisories/GHSA-6746-99mh-37fc) in axios, which the newest Stellar SDK pins. The contract does not use it.
+- **An owner signature stays valid for about five minutes,** even if sending it failed. Anyone who has it can still send it in that time, but only once.
+- **The server's memory of withdrawals is a file in `.local/`.** If it is lost, look up the address before you repeat a withdrawal.
+- **Circle may fail to deliver a transfer.** The dashboard says so. The money is not lost: anyone can finish it by passing Circle's message and attestation to `receiveMessage` on Circle's contract on Base. There is no button for that.
 - **The dashboard sends owner actions through the app's server,** which also pays the fees. A server that is down or taken over can refuse to pass on a freeze. The signature works from any Stellar account, but the app offers no second route yet.
-- **The app is for one person on one machine.** The owner key sits in the browser's storage, and whoever opens a new instance first creates its treasury.
+- **The app is for one person on one machine.** Whoever opens a new instance first creates its treasury.
 
 ## Repository
 
 | Folder | Contents |
 |---|---|
-| [`smart-contract/`](smart-contract) | Treasury contract, its tests and the local bridge stand-in |
+| [`smart-contract/`](smart-contract) | Treasury contract, its tests and Circle's own contracts to test against |
 | [`backend/`](backend) | Agent, API and shared signing code |
 | [`frontend/`](frontend) | Dashboard |
+| [`signer/`](signer) | Desktop app that holds the owner key |
 | [`scripts/`](scripts) | Demo, end-to-end run, copy of Circle's testnet contracts |
 | [`document/`](document/README.md) | Development documentation, still an outline |
 

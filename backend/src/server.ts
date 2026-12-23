@@ -1,15 +1,17 @@
 // One process: the agent loop, a small JSON API, and the built dashboard.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { isIP } from "node:net";
 import { extname, join, resolve } from "node:path";
-import { Address, Keypair, Operation, Asset, nativeToScVal, xdr } from "@stellar/stellar-sdk";
-import { advise, decide, usd, type View } from "./agent.ts";
+import { Address, Keypair, nativeToScVal, xdr } from "@stellar/stellar-sdk";
+import { advise, decide, fate, type View } from "./agent.ts";
 import * as chain from "./chain.ts";
 import { config } from "./config.ts";
-import { circleRemote, mockRemote, type Remote } from "./remote.ts";
+import { connectBase, deployCircle, spend, startAttesters } from "./local.ts";
+import { circleRemote as remote } from "./remote.ts";
 import {
-  BASE_DOMAIN, ERRORS, USDC, bytes, calls, evmToBytes32, fromHex, keyFromSeed, keyHash, policyVal, signCall, signTransfer, toHex,
-  type Call, type Key, type Status,
+  BASE_DOMAIN, ERRORS, USDC, VALID_LEDGERS, bytes, calls, describe, evmToBytes32, expires, fromHex, invokeArgs, keyFromSeed,
+  keyHash, ownerSigned, policyVal, signCall, signTransfer, toHex, usd, readCall, type Call, type Key, type Status,
 } from "./treasury.ts";
 
 const root = resolve(import.meta.dirname, "../..");
@@ -25,31 +27,55 @@ interface Transfer {
   why: string;
   by: "ai" | "rule";
   at: number;
-  /** sending: outcome unknown. burned: left Stellar. arrived: on Base. */
-  status: "sending" | "burned" | "arrived" | "failed";
+  /** Its number in the treasury, and the last ledger it can land in. */
+  sequence: number;
+  validUntil: number;
+  /** sending: outcome unknown. burned: left Stellar. undelivered: Circle gave up. arrived: on Base. */
+  status: "sending" | "burned" | "undelivered" | "arrived" | "failed";
+}
+/** The last try of one withdrawal. The network takes its signature at most once, until it expires. */
+interface Withdrawal {
+  auth: string;
+  /** The ledgers it can land in. */
+  from: number;
+  until: number;
+  at: number;
+  landed: boolean;
+  /** The owner was told how it ended. Only a signature that expires later was made after that. */
+  told: number;
 }
 interface Saved {
   sponsor: string;
   agentSeed: string;
+  /** Waits here until the owner gives it the agent's place. */
+  nextAgentSeed?: string;
   treasury?: string;
+  /** Every Base wallet this server was ever set to. The treasury may still approve old ones. */
+  wallets: string[];
   transfers: Transfer[];
+  /** By call. A withdrawal is the one call that does harm when it is repeated: it pays again. */
+  withdrawals?: Record<string, Withdrawal>;
 }
 
+function randomSeed() {
+  return toHex(crypto.getRandomValues(new Uint8Array(32)));
+}
 const file = join(root, `.local/${config.network}.json`);
 const saved: Saved = existsSync(file)
   ? JSON.parse(readFileSync(file, "utf8"))
-  : { sponsor: Keypair.random().secret(), agentSeed: toHex(crypto.getRandomValues(new Uint8Array(32))), transfers: [] };
+  : { sponsor: Keypair.random().secret(), agentSeed: randomSeed(), wallets: [], transfers: [] };
 function save() {
   mkdirSync(join(root, ".local"), { recursive: true });
   writeFileSync(`${file}.tmp`, JSON.stringify(saved, null, 2), { mode: 0o600 });
   renameSync(`${file}.tmp`, file);
 }
+saved.wallets = [...new Set([...(saved.wallets ?? []), config.baseWallet])];
 save();
 
 if (saved.treasury) chain.errorNames.set(saved.treasury, ERRORS);
 
 const sponsor = Keypair.fromSecret(saved.sponsor);
-const agent: Key = keyFromSeed(fromHex(saved.agentSeed));
+let agent: Key = keyFromSeed(fromHex(saved.agentSeed));
 const wallet = evmToBytes32(config.baseWallet);
 const network = async () => ({
   passphrase: config.passphrase,
@@ -62,16 +88,26 @@ const ask = async (s: Status, amount: bigint, maxFee: bigint, over: { to?: Uint8
     sequence: s.usage.transfers, ledger: (await network()).ledger,
   });
 
-const status = () => chain.view<Status>(sponsor, { contract: saved.treasury!, fn: "status", args: [] });
+const holds = (s: Status, key: Key) => toHex(s.agent) === toHex(keyHash(key.publicKey));
+async function status() {
+  const s = await chain.view<Status>(sponsor, { contract: saved.treasury!, fn: "status", args: [] });
+  const next = saved.nextAgentSeed && keyFromSeed(fromHex(saved.nextAgentSeed));
+  if (next && holds(s, next)) {
+    agent = next;
+    saved.agentSeed = saved.nextAgentSeed!;
+    delete saved.nextAgentSeed;
+    save();
+  }
+  return s;
+}
 const balance = (usdc: string) =>
   chain.view<bigint>(sponsor, { contract: usdc, fn: "balance", args: [new Address(saved.treasury!).toScVal()] });
-const approved = () =>
+const approved = (address = config.baseWallet) =>
   chain.view<boolean>(sponsor, {
     contract: saved.treasury!,
     fn: "is_approved",
-    args: [nativeToScVal(BASE_DOMAIN, { type: "u32" }), bytes(wallet)],
+    args: [nativeToScVal(BASE_DOMAIN, { type: "u32" }), bytes(evmToBytes32(address))],
   });
-const remoteFor = (s: Status): Remote => (config.local ? mockRemote(sponsor, s.messenger) : circleRemote);
 
 // ---------- setup ----------
 
@@ -84,13 +120,14 @@ async function setup(ownerPublicKey: string) {
   try {
     // Fails harmlessly if a previous attempt already funded it.
     await chain.fund(sponsor.publicKey()).catch(() => {});
-    let { usdc, messenger } = config.circle as { usdc: string; messenger: string };
+    let { usdc, messenger } = config.circle;
     let issuer: Keypair | undefined;
     if (config.local) {
       issuer = Keypair.random();
       await chain.fund(issuer.publicKey());
       usdc = await chain.issueTestUsdc(issuer);
-      messenger = await chain.deploy(sponsor, wasm("mock_messenger"), []);
+      messenger = await deployCircle(sponsor, usdc);
+      await connectBase(sponsor, messenger, usdc);
     }
     const treasury = await chain.deploy(sponsor, wasm("treasury"), [
       bytes(keyHash(owner)),
@@ -119,28 +156,34 @@ async function setup(ownerPublicKey: string) {
 
 let thought = "Waiting for a treasury";
 
-async function look(s: Status): Promise<View> {
-  const remote = remoteFor(s);
-  // Settle old transfers before reading the balance, so money is never counted as missing.
-  for (const t of saved.transfers) {
-    if (t.status === "sending") {
-      const tx = await chain.server.getTransaction(t.hash);
-      if (tx.status === "SUCCESS") t.status = "burned";
-      // Transactions expire after 60 s; past that, unknown means it never landed.
-      else if (tx.status === "FAILED" || Date.now() - t.at > 180_000) t.status = "failed";
+/** Left Stellar or may still leave it, and is not on Base yet. */
+const onTheWay = () =>
+  saved.transfers.filter((t) => t.status !== "arrived" && t.status !== "failed").reduce((sum, t) => sum + BigInt(t.amount), 0n);
+
+/** `ledger` must be from before `s`. */
+async function look(s: Status, ledger: number): Promise<View> {
+  for (const t of saved.transfers.filter((t) => t.status === "sending")) {
+    const confirmed = (await chain.server.getTransaction(t.hash)).status === "SUCCESS";
+    const next = fate(t, confirmed, s.usage.transfers, ledger);
+    if (next === "burned" && !confirmed) {
+      // Someone else submitted it first, or this RPC has forgotten our transaction.
+      const hash = await chain.bridgedIn(saved.treasury!, t.sequence, t.validUntil - VALID_LEDGERS, t.validUntil + 1);
+      if (!hash) continue;
+      t.hash = hash;
     }
-    if (t.status === "burned" && (await remote.arrived(t.hash))) t.status = "arrived";
+    t.status = next;
   }
+  const open = saved.transfers.filter((t) => t.status === "burned" || t.status === "undelivered");
+  const there = await remote.read(open.map((t) => t.hash));
+  for (const t of open)
+    t.status = there.minted.includes(t.hash) ? "arrived" : there.undelivered.includes(t.hash) ? "undelivered" : "burned";
   save();
-  const inFlight = saved.transfers
-    .filter((t) => t.status === "sending" || t.status === "burned")
-    .reduce((sum, t) => sum + BigInt(t.amount), 0n);
-  const [here, there, ok] = await Promise.all([balance(s.usdc), remote.balance(), approved()]);
+  const [here, ok] = await Promise.all([balance(s.usdc), approved()]);
   return {
     floor: config.floor,
     target: config.target,
-    remote: there,
-    inFlight,
+    remote: there.balance,
+    inFlight: onTheWay(),
     treasury: here,
     fee: await remote.fee(config.target),
     policy: s.policy,
@@ -152,15 +195,31 @@ async function look(s: Status): Promise<View> {
 
 async function tick() {
   if (!saved.treasury) return;
+  const { ledger } = await network();
   const s = await status();
-  const view = await look(s);
+  if (!holds(s, agent)) {
+    thought = "The treasury does not accept this server's agent key. The owner can give it a new one";
+    return;
+  }
+  const view = await look(s, ledger);
+  const stuck = saved.transfers.find((t) => t.status === "undelivered");
+  if (saved.transfers.some((t) => t.status === "sending")) {
+    // The next one would need the same number, so only one of them could land.
+    thought = "Waiting to learn whether the last transfer went through";
+    return;
+  }
   const rule = decide(view);
-  thought = rule.why;
+  thought = rule.send || !stuck ? rule.why
+    : `Circle did not deliver ${usd(BigInt(stuck.amount))}. The money is not lost, but someone has to finish it on Base (see the README)`;
   if (!rule.send) return;
 
-  const { amount, why, by } = await advise(view, rule, config.ai);
+  const past = saved.transfers.slice(-20).map((t) => ({ amount: BigInt(t.amount), at: t.at, status: t.status }));
+  const { amount, why, by } = await advise(view, rule, past, config.ai);
   const call = await ask(s, amount, view.fee);
-  const transfer: Transfer = { hash: "", amount: String(amount), why, by, at: Date.now(), status: "sending" };
+  const transfer: Transfer = {
+    hash: "", amount: String(amount), why, by, at: Date.now(), status: "sending",
+    sequence: Number(s.usage.transfers), validUntil: call.validUntil,
+  };
   const { hash } = await chain.submit(sponsor, call, [], (hash) => {
     // Written before sending, so a crash cannot make the agent pay twice.
     transfer.hash = hash;
@@ -214,8 +273,32 @@ class BadRequest extends Error {
   }
 }
 
+/** What the page asks the owner's signer app to sign, and how that ended. */
+let request: { call: string; answer?: string } | undefined;
+
 const needTreasury = () => {
   if (!saved.treasury) throw new BadRequest("create a treasury first", 409);
+};
+
+/** What Stellar says about a signature it took before. */
+const USED = "nonce already exists for address";
+
+/** How the last try of a withdrawal ended. open: it can still land. forgotten: nobody here can tell any more. */
+async function ending(w: Withdrawal, usdc: string, ledger: number): Promise<"landed" | "lost" | "open" | "forgotten"> {
+  if (!w.landed) {
+    if (ledger <= w.until) return "open";
+    const used = await chain.usedIn(usdc, saved.treasury!, w.auth, w.from, w.until);
+    if (!used) return used === undefined ? "forgotten" : "lost";
+    w.landed = true;
+    save();
+  }
+  return "landed";
+}
+const sentOn = (w: Withdrawal) => `Exactly this withdrawal was sent on ${new Date(w.at).toUTCString()}`;
+const ENDED = {
+  landed: (w: Withdrawal) => `${sentOn(w)} and went through. Nothing was sent now. To pay it once more, do it again.`,
+  forgotten: (w: Withdrawal) => `${sentOn(w)}, but Stellar's server no longer knows how it ended. Nothing was sent now. `
+    + "Look up the address first. Only if the money is not there, do it again.",
 };
 
 const routes: Record<string, (body: any) => Promise<unknown>> = {
@@ -235,36 +318,121 @@ const routes: Record<string, (body: any) => Promise<unknown>> = {
     if (!saved.treasury) return base;
     const s = await status();
     // Circle or Base being down must not hide the Stellar side.
-    const remote = await remoteFor(s).balance().catch(() => null);
+    const there = await remote.read([]).then((r) => r.balance, () => null);
+    const old = saved.wallets.filter((w) => w.toLowerCase() !== config.baseWallet.toLowerCase());
+    const still = await Promise.all(old.map(approved));
     return {
       ...base,
       treasury: saved.treasury,
       status: { ...s, owner: toHex(s.owner), agent: toHex(s.agent) },
       balance: await balance(s.usdc),
-      remote,
+      remote: there,
+      onTheWay: onTheWay(),
       approved: await approved(),
+      oldWallets: old.filter((_, i) => still[i]),
+      request,
     };
   },
   "POST /api/setup": (body) => setup(String(body.owner)),
-  /** Relays a call the owner signed in the browser. The signature is the permission. */
+  /** Prepares a new agent key. It does nothing until the owner signs its hash into the treasury. */
+  async "POST /api/agent-key"() {
+    needTreasury();
+    saved.nextAgentSeed ??= randomSeed();
+    save();
+    return { agent: toHex(keyHash(keyFromSeed(fromHex(saved.nextAgentSeed)).publicKey)) };
+  },
+  /**
+   * Leaves a call for the owner's signer app. Anyone may ask: the app shows the
+   * owner what it is, and only a signature does anything.
+   */
+  async "POST /api/request"(body) {
+    needTreasury();
+    const call = String(body.call);
+    if (body.rejected) {
+      if (request?.call === call) request.answer = "Rejected in the signer app. Nothing was signed.";
+      return {};
+    }
+    try {
+      describe(readCall(call));
+    } catch {
+      throw new BadRequest("the signer app does not sign this");
+    }
+    request = { call };
+    return {};
+  },
+  /**
+   * Relays a call the owner signed. The signature is the permission. A withdrawal that was tried before is held until
+   * it is known how that ended and the owner was told, whatever the client remembers or forgot.
+   */
   async "POST /api/owner"(body) {
     needTreasury();
     let entry: xdr.SorobanAuthorizationEntry;
     let call: Call;
     try {
       entry = xdr.SorobanAuthorizationEntry.fromXdr(String(body.auth), "base64");
-      const args = xdr.InvokeContractArgs.fromXdr(String(body.call), "base64");
-      call = {
-        contract: Address.fromScAddress(args.contractAddress).toString(),
-        fn: String(args.functionName),
-        args: [...args.args],
-      };
+      call = readCall(String(body.call));
     } catch {
       throw new BadRequest("auth and call must be base64 XDR");
     }
-    if (call.contract !== saved.treasury && call.contract !== (await status()).usdc)
+    const s = await status();
+    if (call.contract !== saved.treasury && call.contract !== s.usdc)
       throw new BadRequest("only treasury and USDC calls are relayed");
-    return { hash: (await chain.submit(sponsor, call, [entry])).hash };
+    // Calls are sent one at a time, so nothing gets in line that the owner did not sign or that would fail.
+    if (!ownerSigned(entry, call, saved.treasury!, s.owner, config.passphrase)) throw new chain.Rejected("UnknownSigner");
+
+    const answer = (text: string) => {
+      if (request?.call === body.call) request!.answer = text;
+    };
+    const { ledger } = await network();
+    const pays = call.contract === s.usdc;
+    const id = invokeArgs(call).toXdr("base64");
+    const tries = (saved.withdrawals ??= {});
+    const last = pays ? tries[id] : undefined;
+    const until = expires(entry);
+    let next = { auth: entry.toXdr("base64"), from: ledger, until };
+    // A longer one could not be looked up afterwards.
+    if (pays && until > ledger + 2 * VALID_LEDGERS) throw new BadRequest("sign a withdrawal for about five minutes");
+    const hold = (w: Withdrawal, how: keyof typeof ENDED) => {
+      // shortcut: counts as told even if this answer gets lost. When that matters, let the client confirm it.
+      w.told = Math.max(w.told, until);
+      save();
+      answer(ENDED[how](w));
+      return new BadRequest(ENDED[how](w), 409);
+    };
+    if (last) {
+      const end = await ending(last, s.usdc, ledger);
+      // The same signature can't pay twice. The new one next to it could.
+      if (end === "open") next = last;
+      else if (end !== "lost" && !(last.told && until > last.told)) throw hold(last, end);
+    }
+    try {
+      const auth = [xdr.SorobanAuthorizationEntry.fromXdr(next.auth, "base64")];
+      const reason = await chain.refusal(sponsor, call, auth);
+      if (reason) throw new chain.Rejected(reason);
+      const { hash } = await chain.submit(sponsor, call, auth, () => {
+        if (!pays) return;
+        if (tries[id] !== last)
+          throw new BadRequest("The same withdrawal was just sent from another window. Nothing was sent now. Try again to see how it ended.", 409);
+        // Written before sending, so that not even a crash forgets it.
+        tries[id] = { auth: next.auth, from: next.from, until: next.until, at: Date.now(), landed: false, told: 0 };
+        save();
+      });
+      if (pays) {
+        tries[id].landed = true;
+        save();
+      }
+      answer("Signed in the signer app, and done.");
+      return { hash };
+    } catch (error) {
+      if (!(error instanceof chain.Rejected && error.message === USED)) throw error;
+      const tried = tries[id];
+      if (tried?.auth === next.auth) {
+        tried.landed = true;
+        throw hold(tried, "landed");
+      }
+      answer("The earlier try did go through. Nothing was done twice.");
+      throw error;
+    }
   },
   /** Runs the attack against the live contract with a real signature. Nothing is sent. */
   async "POST /api/attack"(body) {
@@ -274,20 +442,11 @@ const routes: Record<string, (body: any) => Promise<unknown>> = {
     const reason = await chain.refusal(sponsor, call, auth);
     return { blocked: reason !== null, reason };
   },
-  /** Localnet only: pretend the wallet on Base spent money. */
+  /** Localnet only: the wallet on Base spends money. */
   async "POST /api/demo/spend"(body) {
     needTreasury();
     if (!config.local) throw new BadRequest("only on localnet", 404);
-    const amount = BigInt(Math.round(Number(body.amount) * 1_000_000)) * 10n;
-    return {
-      hash: (
-        await chain.submit(sponsor, {
-          contract: (await status()).messenger,
-          fn: "spend",
-          args: [nativeToScVal(BASE_DOMAIN, { type: "u32" }), bytes(wallet), nativeToScVal(amount, { type: "i128" })],
-        })
-      ).hash,
-    };
+    return { hash: await spend(BigInt(Math.round(Number(body.amount) * 1_000_000)) * 10n) };
   },
 };
 
@@ -311,18 +470,25 @@ async function readJson(req: IncomingMessage) {
   }
 }
 
+/** Any other name could be another site's that now points here (DNS rebinding). An address can't. */
+const knownHost = (host = "") => {
+  const name = host.replace(/:\d+$/, "").replace(/^\[(.*)\]$/, "$1");
+  return name === "localhost" || name === config.host || isIP(name) !== 0;
+};
+
 async function handle(req: IncomingMessage, res: ServerResponse) {
-  const path = new URL(req.url ?? "/", "http://x").pathname;
   const reply = (code: number, body: unknown) => {
     res.writeHead(code, { "content-type": "application/json", "cache-control": "no-store" });
     res.end(JSON.stringify(body, (_k, v) => (typeof v === "bigint" ? v.toString() : v)));
   };
   try {
+    if (!knownHost(req.headers.host)) throw new BadRequest("open this app by its IP address, localhost or HOST", 421);
+    const path = req.url!.split("?")[0];
     const route = `${req.method} ${path}`;
     if (Object.hasOwn(routes, route)) return reply(200, await routes[route](req.method === "POST" ? await readJson(req) : {}));
     if (req.method !== "GET" || path.startsWith("/api/")) return reply(404, { error: "not found" });
     const asset = join(dist, path === "/" ? "index.html" : path);
-    if (!asset.startsWith(dist) || !types[extname(asset)] || !existsSync(asset)) return reply(404, { error: "not found" });
+    if (!asset.startsWith(`${dist}/`) || !types[extname(asset)] || !existsSync(asset)) return reply(404, { error: "not found" });
     res.writeHead(200, {
       "content-type": types[extname(asset)],
       "content-security-policy": "default-src 'self'; frame-ancestors 'none'",
@@ -337,6 +503,14 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
   }
 }
 
+if (config.local) {
+  config.circle.iris = await startAttesters(sponsor);
+  // The copy of Base is new each time it starts.
+  if (saved.treasury) {
+    const { messenger, usdc } = await status();
+    await connectBase(sponsor, messenger, usdc);
+  }
+}
 createServer(handle).listen(config.port, config.host, () => {
   console.log(`Quantum-safe treasury (${config.network}) on http://${config.host}:${config.port}`);
   loop();

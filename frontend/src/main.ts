@@ -1,10 +1,9 @@
 import "./style.css";
 import gsap from "gsap";
-import { usd } from "../../backend/src/agent.ts";
 import {
-  calls, evmToBytes32, fromHex, invokeArgs, keyFromSeed, keyHash, signCall, toHex, type Call, type Key, type Policy,
+  calls, describe, evmToBytes32, exact, fromHex, invokeArgs, keyFromSeed, keyHash, readCall, signCall, toHex, usd, VALID_LEDGERS,
+  type Call, type Key, type Policy,
 } from "../../backend/src/treasury.ts";
-
 import { createVault } from "./scene.ts";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -33,10 +32,15 @@ interface State {
   };
   balance?: string;
   remote?: string | null;
+  onTheWay?: string;
   approved?: boolean;
+  /** Earlier Base wallets the treasury would still pay. */
+  oldWallets?: string[];
+  /** What the signer app was asked to sign, and how that ended. */
+  request?: { call: string; answer?: string };
 }
 
-// ---------- the owner key stays in this browser ----------
+// ---------- the owner key: in the signer app, or for a demo in this browser ----------
 
 const SEED = "owner-seed";
 let owner: Key | null = null;
@@ -55,7 +59,7 @@ function downloadBackup() {
   const seed = localStorage.getItem(SEED);
   if (!seed) return;
   const link = document.createElement("a");
-  link.href = URL.createObjectURL(new Blob([JSON.stringify({ ownerSeed: seed })], { type: "application/json" }));
+  link.href = URL.createObjectURL(new Blob([JSON.stringify({ ownerSeed: seed, treasury: state?.treasury })], { type: "application/json" }));
   link.download = "treasury-owner-key.json";
   link.click();
   URL.revokeObjectURL(link.href);
@@ -86,7 +90,10 @@ const REASONS: Record<string, string> = {
   OverExposureLimit: "Too much money would be outside.",
   InvalidPolicy: "Limits cannot be negative.",
   InvalidSignature: "The ML-DSA signature is not valid.",
+  KeysMustDiffer: "The agent and the owner need different keys.",
 };
+const DONE_BEFORE = "The earlier try did go through. Nothing was done twice.";
+REASONS["nonce already exists for address"] = DONE_BEFORE;
 const explain = (reason: string) => REASONS[reason] ?? reason;
 
 const toUnits = (value: FormDataEntryValue | null) => {
@@ -95,28 +102,51 @@ const toUnits = (value: FormDataEntryValue | null) => {
   const [whole, part = ""] = input.split(".");
   return BigInt(whole + part.padEnd(7, "0"));
 };
-const plain = (units: string) => {
-  const digits = units.padStart(8, "0");
-  return `${digits.slice(0, -7)}.${digits.slice(-7)}`.replace(/\.?0+$/, "");
-};
 
 let state: State;
 let failure = "";
+const mine = () => owner !== null && ownerHash === state.status?.owner;
 
-/** Builds the call here, signs it here, and lets the server pay the fee. */
-async function asOwner(done: string, make: (treasury: string, usdc: string) => Call) {
-  text("owner-note", "Signing and sending…");
-  $("owner-note").className = "";
+/**
+ * Builds the call here, signs it here, and lets the server pay the fee. The
+ * question shows what is really signed, whatever the server or a page on top of
+ * this one made it look like.
+ */
+async function asOwner(done: string, make: (treasury: string, usdc: string) => Call | Promise<Call>): Promise<boolean> {
+  const note = $("owner-note");
+  note.className = "";
+  let id = "";
   try {
     const { treasury, status } = state;
-    const call = make(treasury!, status!.usdc);
-    const auth = await signCall(owner!, treasury!, call, state);
-    await api("owner", { call: invokeArgs(call).toXdr("base64"), auth: auth.toXdr("base64") });
+    const call = await make(treasury!, status!.usdc);
+    if (!mine()) {
+      await api("request", { call: invokeArgs(call).toXdr("base64") });
+      await refresh();
+      return true;
+    }
+    if (!confirm(`Sign this with the owner key?\n\n${describe(call)}`)) {
+      text("owner-note", "Nothing was signed.");
+      return false;
+    }
+    text("owner-note", "Signing and sending…");
+    await refresh(); // the question may have waited longer than a signature lives
+    // A try that seemed to fail may still land. Sending the same signature again
+    // cannot do it twice, a new one could.
+    id = invokeArgs(call).toXdr("base64");
+    const last = JSON.parse(sessionStorage.getItem(id) ?? "null");
+    const auth = last && state.ledger <= last.until ? last.auth : (await signCall(owner!, treasury!, call, state)).toXdr("base64");
+    if (auth !== last?.auth) sessionStorage.setItem(id, JSON.stringify({ auth, until: state.ledger + VALID_LEDGERS }));
+    await api("owner", { call: id, auth });
+    sessionStorage.removeItem(id);
     await refresh();
     text("owner-note", done);
+    return true;
   } catch (error) {
-    $("owner-note").className = "bad";
-    text("owner-note", (error as Error).message);
+    const { message } = error as Error;
+    if (message === DONE_BEFORE || message.startsWith("Exactly this withdrawal was sent")) sessionStorage.removeItem(id);
+    note.className = "bad";
+    text("owner-note", message);
+    return false;
   }
 }
 
@@ -125,6 +155,7 @@ async function asOwner(done: string, make: (treasury: string, usdc: string) => C
 const STATUS: Record<string, string> = {
   sending: "Sending",
   burned: "Left Stellar, on its way to Base",
+  undelivered: "Left Stellar, but Circle did not deliver it",
   arrived: "Arrived on Base",
   failed: "Failed, nothing moved",
 };
@@ -150,7 +181,8 @@ function draw() {
   const remote = BigInt(state.remote ?? 0);
   const out = remote < exposure ? remote : exposure;
   text("safe", `${usd(safe)} quantum-safe`);
-  text("out", state.remote === null ? "Base balance unavailable" : `${usd(out)} outside`);
+  const way = BigInt(state.onTheWay!);
+  text("out", (state.remote === null ? "Base balance unavailable" : `${usd(out)} outside`) + (way ? `, ${usd(way)} on its way` : ""));
   text("limit", `${usd(exposure)} of ${usd(limit)} outside limit used`);
   const total = Number(safe + exposure) || 1;
   $("bar-safe").style.flexGrow = String(Number(safe) / total);
@@ -166,12 +198,16 @@ function draw() {
   $<HTMLButtonElement>("spend").disabled = remote < 400_000_000n;
   $("transfers").replaceChildren(...(state.transfers.length ? state.transfers.map(row) : [empty()]));
 
-  const mine = owner !== null && ownerHash === status.owner;
-  $<HTMLFieldSetElement>("owner").disabled = !mine;
-  if (!mine) text("owner-note", "This browser does not hold the owner key. Use a key backup to take control.");
+  $("backup").hidden = !mine();
+  if (!mine() && $("owner-note").className !== "bad") {
+    const { request } = state;
+    text("owner-note", !request ? "The owner key is not in this browser. Your signer app will ask you to approve what you choose here."
+      : request.answer ?? `Open your signer app to approve this: ${describe(readCall(request.call))}`);
+  }
   text("approve", state.approved ? "Remove the Base wallet" : "Approve the Base wallet");
   $("approve").className = state.approved ? "pill" : "pill main";
   text("freeze", status.frozen ? "Unfreeze transfers" : "Freeze transfers");
+  drawOldWallets(state.oldWallets!);
   fill("limits", status.policy);
   fill("clear", { returned: status.usage.returned });
 }
@@ -180,7 +216,22 @@ function draw() {
 function fill(id: string, values: Record<string, string>) {
   const form = $<HTMLFormElement>(id);
   if (form.contains(document.activeElement) || form.dataset.edited) return;
-  for (const input of form.querySelectorAll("input")) input.value = plain(values[input.name]);
+  for (const input of form.querySelectorAll("input")) input.value = exact(values[input.name]);
+}
+
+function drawOldWallets(wallets: string[]) {
+  const box = $("old-wallets");
+  // Drawn again only when it changed, so a button keeps its focus.
+  if (box.dataset.shown === String(wallets)) return;
+  box.dataset.shown = String(wallets);
+  box.replaceChildren(...wallets.map((wallet) => {
+    const button = Object.assign(document.createElement("button"), { className: "pill", textContent: `Remove ${wallet}` });
+    button.onclick = () => asOwner("Old wallet removed.", (t) => calls.setDestination(t, evmToBytes32(wallet), false));
+    return button;
+  }));
+  if (wallets.length) box.prepend(Object.assign(document.createElement("p"), {
+    textContent: "The agent no longer uses these Base wallets, but the treasury still lets it pay them.",
+  }));
 }
 
 const empty = () => Object.assign(document.createElement("li"), {
@@ -237,6 +288,8 @@ $("attacks").append(...Object.entries(ATTACKS).map(([kind, label]) => {
 
 // ---------- actions ----------
 
+text("here", location.origin);
+
 $("create").onclick = async () => {
   const button = $<HTMLButtonElement>("create");
   button.disabled = true;
@@ -260,6 +313,8 @@ $("freeze").onclick = () => {
   const freeze = !state.status!.frozen;
   asOwner(freeze ? "Transfers frozen." : "Transfers unfrozen.", (t) => calls.setFrozen(t, freeze));
 };
+$("new-agent").onclick = () =>
+  asOwner("The agent has a new key.", async (t) => calls.setAgent(t, fromHex((await api("agent-key", {})).agent)));
 $("spend").onclick = async () => {
   await api("demo/spend", { amount: 40 }).catch((e) => text("thought", e.message));
   await refresh();
@@ -281,8 +336,7 @@ const onSubmit = (id: string, done: string, make: (f: FormData, t: string, usdc:
   form.onsubmit = async (event) => {
     event.preventDefault();
     const data = new FormData(form);
-    await asOwner(done, (t, usdc) => make(data, t, usdc));
-    if ($("owner-note").className) return;
+    if (!(await asOwner(done, (t, usdc) => make(data, t, usdc)))) return;
     delete form.dataset.edited;
     form.reset();
     (document.activeElement as HTMLElement)?.blur();

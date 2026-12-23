@@ -1,0 +1,298 @@
+// What the dashboard knows and can do, without any screen: the server's state,
+// the owner key in this browser, and the calls that key signs.
+import { Address } from "@stellar/stellar-sdk";
+import {
+  calls, evmToBytes32, fromHex, invokeArgs, keyFromSeed, keyHash, signCall, toHex, usd, type Call, type Key, type Policy,
+} from "../../backend/src/treasury.ts";
+
+/** Amounts arrive as strings because JSON has no big integers. */
+export interface State {
+  network: string;
+  passphrase: string;
+  ledger: number;
+  baseWallet: string;
+  floor: string;
+  target: string;
+  ai: string | null;
+  thought: string;
+  transfers: Transfer[];
+  treasury?: string;
+  status?: {
+    owner: string;
+    agent: string;
+    usdc: string;
+    frozen: boolean;
+    policy: Record<keyof Policy, string>;
+    usage: { sent_today: string; exposure: string; returned: string };
+  };
+  balance?: string;
+  remote?: string | null;
+  approved?: boolean;
+  /** Earlier Base wallets the treasury would still pay. */
+  oldWallets?: string[];
+  /** What the signer app was asked to sign, and how that ended. */
+  request?: { call: string; answer?: string };
+}
+export type Transfer = { hash: string; amount: string; why: string; by: string; at: number; status: string };
+/** The state once a treasury exists. */
+export type Live = State & Required<Pick<State, "treasury" | "status">>;
+export const isLive = (state: State): state is Live => Boolean(state.treasury && state.status);
+
+// ---------- the owner key stays in this browser ----------
+
+export const SEED = "owner-seed";
+let owner: Key | null = null;
+let ownerHash = "";
+let ownerSeed = "";
+function openSeed(hex: string) {
+  const seed = fromHex(hex);
+  if (seed.length !== 32) throw new Error("This is not a key backup from this app.");
+  owner = keyFromSeed(seed);
+  ownerHash = toHex(keyHash(owner.publicKey));
+  ownerSeed = hex;
+}
+/** Keeps the key without a password, in place of whatever was here. */
+function useSeed(hex: string) {
+  openSeed(hex);
+  try {
+    localStorage.setItem(SEED, hex);
+  } catch {
+    forget(); // A key that is gone after a reload must not own a treasury.
+    throw new Error("This browser blocks saved data for this site, so it can't keep your key. Allow it, or use the signer app.");
+  }
+  localStorage.removeItem(LOCK);
+}
+function forget() {
+  owner = null;
+  ownerHash = ownerSeed = "";
+}
+
+/** Whether this browser can sign for the treasury right now. */
+export const holdsKey = (state: Live) => owner !== null && ownerHash === state.status.owner;
+
+// With a password the browser keeps only an encrypted key, so moving money takes both.
+
+export const LOCK = "owner-locked";
+type Lock = { salt: string; iv: string; data: string; owner: string };
+function readLock(): Lock | null {
+  try {
+    return JSON.parse(localStorage.getItem(LOCK) ?? "null");
+  } catch {
+    return null; // Damaged, so no password opens it. The backup file still brings the key back.
+  }
+}
+export const hasPassword = () => readLock() !== null;
+/** A key with a password is here and nobody has opened it yet. */
+export const needsPassword = () => !owner && hasPassword();
+/** The key is here but still needs the password. */
+export const isLocked = (state: Live) => !owner && readLock()?.owner === state.status.owner;
+
+async function cipher(password: string, salt: Uint8Array<ArrayBuffer>) {
+  if (!crypto.subtle) throw new Error("This browser only allows a password on a secure address (https or localhost).");
+  const typed = await crypto.subtle.importKey("raw", new TextEncoder().encode(password.normalize("NFKC")), "PBKDF2", false, ["deriveKey"]);
+  // Slow on purpose: every guess costs this much too. OWASP's number for SHA-256.
+  return crypto.subtle.deriveKey(
+    { name: "PBKDF2", hash: "SHA-256", salt, iterations: 600_000 }, typed, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"],
+  );
+}
+async function decrypt(password: string) {
+  const { salt, iv, data } = readLock()!;
+  const key = await cipher(password, new Uint8Array(fromHex(salt)));
+  try {
+    const seed = await crypto.subtle.decrypt({ name: "AES-GCM", iv: new Uint8Array(fromHex(iv)) }, key, new Uint8Array(fromHex(data)));
+    return new TextDecoder().decode(seed);
+  } catch {
+    throw new Error("That is not the password.");
+  }
+}
+export async function setPassword(password: string) {
+  const seed = ownerSeed;
+  if (!seed) throw new Error("This browser does not hold the owner key.");
+  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await cipher(password, salt); // says so when this address allows no encryption
+  const data = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(seed));
+  localStorage.setItem(LOCK, JSON.stringify({ salt: toHex(salt), iv: toHex(iv), data: toHex(new Uint8Array(data)), owner: ownerHash }));
+  // The open copy goes only after the locked one has proved that it opens.
+  if ((await decrypt(password)) !== seed) throw new Error("The password was not saved. Try again.");
+  localStorage.removeItem(SEED);
+}
+export const unlock = async (password: string) => openSeed(await decrypt(password));
+export const lock = forget;
+export const removePassword = async (password: string) => useSeed(await decrypt(password));
+
+try {
+  const stored = localStorage.getItem(SEED);
+  if (stored) openSeed(stored);
+} catch {} // Blocked or damaged. The page works without a key, and the backup file brings it back.
+
+export function downloadBackup(name = "treasury-owner-key.json") {
+  const seed = ownerSeed;
+  if (!seed) return;
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([JSON.stringify({ ownerSeed: seed })], { type: "application/json" }));
+  link.download = name;
+  link.click();
+  // Some browsers start the download a moment later, and this file may be the only copy.
+  setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+}
+
+/** The key in a backup file, if it is the one that controls this treasury. */
+async function readBackup(file: File, state: Live) {
+  let seed: string, hash: string;
+  try {
+    seed = JSON.parse(await file.text()).ownerSeed;
+    hash = toHex(keyHash(keyFromSeed(fromHex(seed)).publicKey));
+  } catch {
+    throw new Error("This is not a key backup from this app.");
+  }
+  if (hash !== state.status.owner) throw new Error("This key belongs to another treasury. Nothing changed.");
+  return seed;
+}
+/** The key of another treasury may be here, maybe the only copy. It is saved to a file before this one takes its place. */
+export async function restoreBackup(file: File, state: Live) {
+  const seed = await readBackup(file, state);
+  if (needsPassword() && !isLocked(state))
+    throw new Error("This browser holds the locked key of another treasury, and this one would erase it. Use another browser, or clear this site's data first.");
+  if (owner && !holdsKey(state)) downloadBackup(`other-treasury-owner-key-${ownerHash.slice(0, 8)}.json`);
+  useSeed(seed);
+}
+/** Forgets the key, but only after the file shows that it can come back. */
+export async function removeKey(file: File, state: Live) {
+  await readBackup(file, state);
+  localStorage.removeItem(SEED);
+  localStorage.removeItem(LOCK);
+  forget();
+}
+
+// ---------- server ----------
+
+export async function api<T = unknown>(path: string, body?: unknown): Promise<T> {
+  const res = await fetch(`/api/${path}`, body === undefined ? { signal: AbortSignal.timeout(30_000) } : {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  }).catch(() => {
+    throw new Error("The server did not answer.");
+  });
+  const data = await res.json().catch(() => {
+    throw Object.assign(new Error("The server sent an answer this page can't read."), { status: res.status });
+  });
+  if (!res.ok) throw Object.assign(new Error(REASONS[data.error] ?? data.error), { status: res.status });
+  return data;
+}
+
+const REASONS: Record<string, string> = {
+  UnknownSigner: "This key may not sign for that.",
+  StaleTransfer: "This signature was already used or has expired.",
+  Frozen: "Transfers are frozen.",
+  InvalidAmount: "This total is already saved, or it is more than what went out.",
+  DestinationNotApproved: "The owner never approved this wallet.",
+  FeeTooHigh: "The bridge fee is over the limit.",
+  OverTransferLimit: "This is more than one transfer may move.",
+  OverDailyLimit: "This is more than one day may move.",
+  OverExposureLimit: "Too much money would be outside.",
+  InvalidPolicy: "Limits cannot be negative.",
+  InvalidSignature: "The ML-DSA signature is not valid.",
+  KeysMustDiffer: "The agent and the owner need different keys.",
+  "nonce already exists for address": "The earlier try did go through. Nothing was done twice.",
+};
+
+export async function createTreasury() {
+  try {
+    if (needsPassword()) throw new Error("This browser holds a key with a password. Unlock it first.");
+    if (!owner) useSeed(toHex(crypto.getRandomValues(new Uint8Array(32))));
+    downloadBackup();
+    await api("setup", { owner: toHex(owner!.publicKey) });
+  } catch (error) {
+    throw new Error(`The treasury was not created. ${(error as Error).message}`);
+  }
+}
+
+/** The call went to the owner's signer app instead. Nothing has happened yet. */
+export const ASKED = "asked";
+/** Signs the call here and lets the server pay the fee. Without the owner key here, the signer app is asked to. */
+async function send(state: Live, call: Call): Promise<typeof ASKED | void> {
+  if (isLocked(state)) throw new Error("Your key is locked. Unlock it first.");
+  const body = { call: invokeArgs(call).toXdr("base64") };
+  if (!holdsKey(state)) {
+    await api("request", body);
+    return ASKED;
+  }
+  const auth = await signCall(owner!, state.treasury, call, state);
+  await api("owner", { ...body, auth: auth.toXdr("base64") }).catch(({ message, status }) => {
+    // 409 is about an earlier try of the same withdrawal, and says so itself.
+    const said = status === 409 ? message : status < 500 ? `Refused. ${message}`
+      : `Not confirmed. It may still go through for about five minutes, so check the numbers before you try again. (${message})`;
+    throw Object.assign(new Error(said), { isSettled: status < 500 });
+  });
+}
+export const setApproved = (state: Live, approved: boolean, wallet = state.baseWallet) =>
+  send(state, calls.setDestination(state.treasury, evmToBytes32(wallet), approved));
+/** The server makes the key. It works only once the owner has signed for it. */
+export const renewAgent = async (state: Live) =>
+  send(state, calls.setAgent(state.treasury, fromHex((await api<{ agent: string }>("agent-key", {})).agent)));
+export const setFrozen = (state: Live, frozen: boolean) => send(state, calls.setFrozen(state.treasury, frozen));
+export const setLimits = (state: Live, limits: Omit<Policy, "max_fee">) =>
+  send(state, calls.setPolicy(state.treasury, { ...limits, max_fee: BigInt(state.status.policy.max_fee) }));
+const recordReturn = (state: Live, total: bigint) => send(state, calls.recordReturn(state.treasury, total));
+/** Refills that left Stellar, or may have, and are not on Base yet. */
+export const onItsWay = ({ transfers }: Pick<State, "transfers">) => transfers
+  .filter((t) => ["sending", "burned", "undelivered"].includes(t.status))
+  .reduce((sum, t) => sum + units(t.amount), 0n);
+/** Money that counts as outside but is no longer in the Base wallet: spent, or paid in bridge fees. */
+export function spent({ status, remote, transfers }: Pick<Live, "status" | "remote" | "transfers">) {
+  if (remote == null) return 0n;
+  const gone = units(status.usage.exposure) - units(remote) - onItsWay({ transfers });
+  return gone > 0n ? gone : 0n;
+}
+let unclear: { amount: bigint; total: bigint } | undefined;
+/**
+ * The contract keeps a running total, so sending the same total twice changes nothing the second time. A try that
+ * seemed to fail may have landed and raised the total, so trying again must not add to the new one.
+ */
+export async function recordSpent(state: Live, amount: bigint) {
+  const total = unclear?.amount === amount ? unclear.total : units(state.status.usage.returned) + amount;
+  try {
+    const result = await recordReturn(state, total);
+    unclear = undefined;
+    return result;
+  } catch (error) {
+    unclear = (error as { isSettled?: boolean }).isSettled ? undefined : { amount, total };
+    throw error;
+  }
+}
+/** Whether an address is whole: its last characters check the ones before. */
+export const isAddress = (value: string) => {
+  try {
+    return Boolean(new Address(value));
+  } catch {
+    return false;
+  }
+};
+/** Throws, in words for the person, when money can't or shouldn't go to `to`. */
+export const withdrawal = (state: Live, to: string, amount: bigint) => {
+  if (!/^[GC]/.test(to) || !isAddress(to)) throw new Error("This is not a Stellar address. Check it for missing or wrong characters.");
+  if (to === state.treasury) throw new Error("This is the treasury's own address. Enter the address of your wallet.");
+  if (to === state.status.usdc) throw new Error("This is the USDC contract. Money sent there is lost.");
+  const call = calls.withdraw(state.treasury, state.status.usdc, to, amount);
+  return () => send(state, call);
+};
+
+// ---------- amounts ----------
+
+/** One USDC on Stellar has 7 decimals. */
+export const units = (value: string | null | undefined) => BigInt(value ?? 0);
+export function toUnits(value: string) {
+  const input = value.trim();
+  if (!/^\d+(\.\d{1,7})?$/.test(input)) throw new Error("Enter an amount like 25 or 25.50.");
+  const [whole, part = ""] = input.split(".");
+  return BigInt(whole + part.padEnd(7, "0"));
+}
+export const plain = (value: bigint | string) => {
+  const digits = String(value).padStart(8, "0");
+  return `${digits.slice(0, -7)}.${digits.slice(-7)}`.replace(/\.?0+$/, "");
+};
+/** Cents, unless that would hide part of the amount. */
+export const exact = (value: bigint) =>
+  value % 100_000n ? `${plain(value).replace(/^\d+/, (whole) => BigInt(whole).toLocaleString("en-US"))} USDC` : usd(value);
+export const amount = (value: bigint) => usd(value).replace(" USDC", "");

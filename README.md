@@ -11,7 +11,7 @@ The treasury is a smart account: a contract that holds USDC and checks every sig
 - **Owner key:** controls everything: limits, approved wallets, freezing, withdrawals and key changes. It belongs in the [signer app](#the-signer-app), not in a web page.
 - **Agent key:** can only ask for a bridge transfer to a wallet the owner approved, within a limit per transfer, per day and in total outside Stellar. It cannot sign for the account, so whoever steals it cannot take the USDC directly, raise the limits or block the owner. It can also freeze the treasury, but not unfreeze it.
 
-When the Base wallet runs low, the agent sends USDC through Circle's CCTP bridge. The dashboard shows how much money is behind quantum-safe keys and how much is outside, and has buttons that attack the live contract with the agent's real key.
+When the Base wallet runs low, the agent sends USDC through Circle's CCTP bridge. The dashboard shows how much money is behind quantum-safe keys and how much is outside.
 
 ## Who it is for
 
@@ -28,7 +28,10 @@ Everything works on a local network that runs Circle's own contracts. On testnet
 | Owner withdrawals, also when a try seems to fail | Working on a local Stellar network | `npm run check` |
 | Agent tops up the wallet, stops at every limit | Working on the local network | [Run the whole product](#test) |
 | Automatic freeze: when a transfer lands that the agent did not make, the agent freezes the treasury | Working on the local network: about 2 to 6 seconds after a theft with the agent's real key. The freeze itself also ran on testnet | `npm run check` |
-| Dashboard with owner controls and attack buttons | Working on the local network | [How to run](#how-to-run) |
+| Dashboard with owner controls | Working on the local network, with the key in the browser or in the signer app | [How to run](#how-to-run) |
+| Money flow map, balance chart, other currencies, password for a key in the browser | Working on the local network. The code that reads the history was also run against testnet | `npm run check` |
+| Chat with the agent | Partial: it answers five kinds of questions from the numbers on screen, with fixed rules and no AI. It cannot sign or send | `npm run check` |
+| Email alerts, several users per treasury | Not built | |
 | Bridge on the local network | Working. Circle's own contracts burn the USDC on a local Stellar network and mint it on a private copy of Base Sepolia. One part is ours: Circle's attesters sign with keys only Circle has, so [our own keys](backend/src/local.ts) sign there. The USDC is test money | [Run the whole product](#test) |
 | Bridge through Circle on testnet | Working for the contract: 10 USDC burned on Stellar, 9.9 minted on Base Sepolia 5 seconds later. Circle kept 0.1 as its fee. Not run: the agent's own loop, see above | [Transactions](#on-stellar) |
 | AI model picks the amount | Working: on 2026-12-23 `deepseek/deepseek-v4.1-flash-1214` made 6 of 6 decisions through OpenRouter, in 3 to 14 seconds each. When the model fails, a fixed rule decides. The contract's limits hold either way | Needs an `OPENROUTER_API_KEY` |
@@ -94,10 +97,13 @@ To start over, stop the demo and delete `.local/local.json`.
 
 ### Then open <http://127.0.0.1:4000>
 
+The landing page explains the product. **Open dashboard** leads to the app.
+
 1. **Create the treasury** by connecting the [signer app](#the-signer-app) to `http://127.0.0.1:4000`. For a quick demo, the page can make a key in the browser instead.
 2. **Approve the Base wallet** on the page, then in the signer app. The agent sends its first transfer within seconds.
 3. **Spend 40 USDC**, twice, to pull the wallet under its floor and watch the agent refill it.
-4. **Try to rob it** with the buttons at the bottom of the page.
+
+To see the contract refuse a stolen agent key, run `node scripts/e2e-local.ts` against a fresh demo: it makes five real attempts.
 
 ### The signer app
 
@@ -132,7 +138,7 @@ All optional. To change one, copy `.env.example` to `.env.local`, which git igno
 | `AGENT_INTERVAL_MS` | How often the agent looks | `5000` |
 | `OPENROUTER_API_KEY` | **Secret.** Lets a deep agent pick the amount. `npm run demo` prefers a key your shell already exports | empty |
 | `OPENROUTER_MODEL` | Which model | `deepseek/deepseek-v4.1-flash-1214` |
-| `HOST`, `PORT` | Where the app listens | `127.0.0.1`, `4000` |
+| `HOST`, `PORT` | Where the app listens. Keep `127.0.0.1`: there is no login | `127.0.0.1`, `4000` |
 
 ## Test
 
@@ -145,7 +151,7 @@ npm run check:contract
 Types, agent and withdrawal tests:
 
 ```bash
-npm install && npm run check
+npm ci && npm run check
 ```
 
 The signer app:
@@ -184,7 +190,7 @@ cd smart-contract && cargo test -- --include-ignored
 
 ## Security
 
-**This has had no professional audit, so do not put real money in it.** AI reviewers checked the contract, and a second round checked the fixes. They found no way to steal funds or to forge or reuse a signature. [SECURITY.md](SECURITY.md) says who can do what, what to do in an emergency and how to report a flaw.
+**This has had no professional audit, so do not put real money in it.** AI reviewers checked the contract, the server and the dependencies, and a second round checked the contract fixes. They found no way to steal funds or to forge or reuse a signature. [SECURITY.md](SECURITY.md) says who can do what, what to do in an emergency and how to report a flaw.
 
 ### What is quantum-safe
 
@@ -213,6 +219,9 @@ Circle issues USDC, and no key of ours can overrule it.
 | Approving a wallet did not extend how long the approval is stored | Low | Fixed |
 | The first transfer made the contract's state bigger, so an owner transaction prepared just before it, such as a freeze, could be refused and had to be prepared again | Low | Fixed |
 | The agent can make a withdrawal of the full balance fail by moving a tiny amount first | Medium | Open: freeze first, then withdraw. The agent cannot block a freeze |
+| Any web page could crash the local server with one request to `//` | Medium | Fixed: odd paths are refused |
+| The server relayed calls that nobody signed for the treasury. The fee payer's own signature then authorized them, and junk calls could delay a freeze | Medium | Fixed: it relays only owner actions and withdrawals signed for the treasury |
+| A website could reach the local API by pointing its own name at this computer (DNS rebinding) | Medium | Fixed: the server answers only to its own name and to plain IP addresses |
 | Each agent transfer replaces an allowance the owner gave Circle's contract by hand | Low | Open: freeze first |
 
 Each fix has a test that failed before it.
@@ -225,8 +234,12 @@ Each fix has a test that failed before it.
 - **An owner signature stays valid for about five minutes,** even if sending it failed. Anyone who has it can still send it in that time, but only once.
 - **The server's memory of withdrawals is a file in `.local/`.** If it is lost, look up the address before you repeat a withdrawal.
 - **Circle may fail to deliver a transfer.** The dashboard says so. The money is not lost: anyone can finish it by passing Circle's message and attestation to `receiveMessage` on Circle's contract on Base. There is no button for that.
-- **The dashboard sends owner actions through the app's server,** which also pays the fees. A server that is down or taken over can refuse to pass on a freeze. The signature works from any Stellar account, but the app offers no second route yet.
-- **The app is for one person on one machine.** Whoever opens a new instance first creates its treasury.
+- **The dashboard sends owner actions through the app's server,** which also pays the fees. A server that is down cannot pass on a freeze. One that is taken over can also change the page and steal an owner key that is in the browser. The signature works from any Stellar account, but the app offers no second route yet.
+- **The app is for one person on one machine.** Whoever opens a new instance first creates its treasury. A password can encrypt an owner key in the browser. It does not help against a page that was tampered with, because that page sees the password too.
+- **Test tools have known flaws.** The simulator that runs the contract tests pulls in [curve25519-dalek](https://rustsec.org/advisories/RUSTSEC-2026-0620.html) and [crypto-bigint](https://rustsec.org/advisories/RUSTSEC-2026-0387.html) versions with open advisories. The deployed contract does not contain them.
+- **npm packages wait two weeks.** `.npmrc` refuses releases younger than 14 days and never runs install scripts. The Stellar SDK pins an axios with a [known crash bug](https://github.com/advisories/GHSA-6746-99mh-37fc), so `package.json` overrides it with a fixed one.
+- **Money history starts about a week back at most.** Stellar's servers forget older events, so the app saves what it has read.
+- **The server asks [Frankfurter](https://frankfurter.dev) for exchange rates** from the European Central Bank, and sends nothing about the user. They only show what USDC is worth: no limit or transfer uses them.
 
 ## Repository
 
@@ -234,7 +247,8 @@ Each fix has a test that failed before it.
 |---|---|
 | [`smart-contract/`](smart-contract) | Treasury contract, its tests and Circle's own contracts to test against |
 | [`backend/`](backend) | Agent, API and shared signing code |
-| [`frontend/`](frontend) | Dashboard |
+| [`frontend/`](frontend) | Landing page, dashboard, and the documentation at `/docs`: a guide, the developer portal and the API reference |
+| [`examples/`](examples) | Scripts that watch a treasury, export its payments and sign owner actions. The documentation shows the same files |
 | [`signer/`](signer) | Desktop app that holds the owner key |
 | [`scripts/`](scripts) | Demo, end-to-end run, copy of Circle's testnet contracts |
 | [`document/`](document/README.md) | Development documentation, still an outline |
@@ -242,7 +256,8 @@ Each fix has a test that failed before it.
 ## Credits
 
 - [solana-winternitz-vault](https://github.com/blueshift-gg/solana-winternitz-vault) (MIT) showed the way for quantum-safe vaults: store only a hash of the public key and keep no upgrade authority. No code was copied. It uses one-time signatures. An agent signs again and again, so this project uses ML-DSA.
-- The dashboard's look is inspired by [qu.ai](https://www.qu.ai/), with its own code, text and graphics. It is built with [Three.js](https://threejs.org) (MIT) and [GSAP](https://gsap.com/licensing/) (GSAP's own free licence).
+- The landing page's look is inspired by [animejs.com](https://animejs.com/), with its own code, text and graphics. The 3D machine on both pages uses [Three.js](https://threejs.org) (MIT) and [anime.js](https://github.com/juliangarnier/anime) (MIT).
+- The dashboard is built with [React](https://react.dev) (MIT) and Meta's [Astryx](https://github.com/meta/astryx) components (MIT), which are in beta, in a theme of its own. Its icons are from [Lucide](https://lucide.dev) (ISC), the money map uses [React Flow](https://github.com/xyflow/xyflow) (MIT), the chart uses [D3](https://d3js.org) (ISC) and the QR code comes from [uqr](https://github.com/unjs/uqr) (MIT).
 
 ## License
 

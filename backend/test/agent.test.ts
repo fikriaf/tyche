@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { Address, StrKey, buildAuthorizationEntryPreimage, hash, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { advise, decide, fate, whose, type View } from "../src/agent.ts";
 import { config } from "../src/config.ts";
@@ -145,7 +146,7 @@ test("rejects a Base address with a typing mistake", () => {
 });
 
 test("testnet needs a real Base wallet", () => {
-  const start = (wallet: string) => spawnSync(process.execPath, [new URL("../src/config.ts", import.meta.url).pathname], {
+  const start = (wallet: string) => spawnSync(process.execPath, [fileURLToPath(new URL("../src/config.ts", import.meta.url))], {
     env: { ...process.env, STELLAR_NETWORK: "testnet", BASE_WALLET: wallet }, encoding: "utf8",
   });
   assert.match(start("").stderr, /BASE_WALLET/);

@@ -5,12 +5,13 @@ RUN --mount=type=cache,target=/stellar/.cargo/registry,uid=1000 stellar contract
 
 FROM node:26.15.1-trixie-slim AS app
 WORKDIR /app
-COPY package.json package-lock.json ./
+COPY package.json package-lock.json .npmrc ./
 COPY backend/package.json backend/
 COPY frontend/package.json frontend/
 RUN --mount=type=cache,target=/root/.npm npm ci --no-fund --no-audit
 COPY backend backend
 COPY frontend frontend
+COPY examples examples
 RUN npm run build -w frontend && npm prune --omit=dev --no-fund --no-audit
 
 FROM node:26.15.1-trixie-slim

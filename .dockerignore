@@ -2,8 +2,10 @@
 *
 !package.json
 !package-lock.json
+!.npmrc
 !backend
 !frontend
+!examples
 !smart-contract
 **/node_modules
 **/dist

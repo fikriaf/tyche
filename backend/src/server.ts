@@ -1,13 +1,15 @@
 // One process: the agent loop, a small JSON API, and the built dashboard.
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { isIP } from "node:net";
 import { extname, join, resolve } from "node:path";
 import { Address, Keypair, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { LAG, advise, decide, fate, whose, type View } from "./agent.ts";
 import * as chain from "./chain.ts";
 import { config } from "./config.ts";
+import { knownHost, ownerMay } from "./guard.ts";
+import { readHistory, type History } from "./history.ts";
 import { connectBase, deployCircle, spend, startAttesters } from "./local.ts";
+import { readRates } from "./rates.ts";
 import { circleRemote as remote } from "./remote.ts";
 import {
   BASE_DOMAIN, ERRORS, USDC, VALID_LEDGERS, bytes, calls, describe, evmToBytes32, expires, fromHex, invokeArgs, keyFromSeed,
@@ -62,6 +64,7 @@ interface Saved {
   seen?: { agent: string; transfers: number; sent: string };
   /** Someone else used this agent key (hash). `frozen` is the last ledger in which transfers were frozen since. */
   alarm?: { agent: string; frozen?: number };
+  money?: History;
 }
 
 function randomSeed() {
@@ -368,6 +371,8 @@ const needTreasury = () => {
   if (!saved.treasury) throw new BadRequest("create a treasury first", 409);
 };
 
+let reading: Promise<History> | undefined;
+
 /** What Stellar says about a signature it took before. */
 const USED = "nonce already exists for address";
 
@@ -421,6 +426,24 @@ const routes: Record<string, (body: any) => Promise<unknown>> = {
       request,
     };
   },
+  async "GET /api/money"() {
+    if (!saved.treasury) return { since: Date.now(), balance: 0n, list: [] };
+    const { usdc } = await status();
+    // Two readers at once would both add the same events.
+    reading ??= readHistory(saved.money, usdc, saved.treasury).finally(() => (reading = undefined));
+    const money = await reading;
+    if (money !== saved.money) {
+      saved.money = money;
+      save();
+    }
+    const refills = new Set(saved.transfers.map((t) => t.hash));
+    return {
+      since: money.since,
+      balance: await balance(usdc),
+      list: money.list.map((m) => ({ ...m, refill: refills.has(m.hash) })),
+    };
+  },
+  "GET /api/rates": () => readRates(),
   "POST /api/setup": (body) => setup(String(body.owner)),
   /** Prepares a new agent key. It does nothing until the owner signs its hash into the treasury. */
   async "POST /api/agent-key"() {
@@ -463,8 +486,7 @@ const routes: Record<string, (body: any) => Promise<unknown>> = {
       throw new BadRequest("auth and call must be base64 XDR");
     }
     const s = await status();
-    if (call.contract !== saved.treasury && call.contract !== s.usdc)
-      throw new BadRequest("only treasury and USDC calls are relayed");
+    if (!ownerMay(call, saved.treasury!, s.usdc)) throw new BadRequest("only owner actions and USDC withdrawals are relayed");
     // Calls are sent one at a time, so nothing gets in line that the owner did not sign or that would fail.
     if (!ownerSigned(entry, call, saved.treasury!, s.owner, config.passphrase)) throw new chain.Rejected("UnknownSigner");
 
@@ -558,24 +580,18 @@ async function readJson(req: IncomingMessage) {
   }
 }
 
-/** Any other name could be another site's that now points here (DNS rebinding). An address can't. */
-const knownHost = (host = "") => {
-  const name = host.replace(/:\d+$/, "").replace(/^\[(.*)\]$/, "$1");
-  return name === "localhost" || name === config.host || isIP(name) !== 0;
-};
-
 async function handle(req: IncomingMessage, res: ServerResponse) {
   const reply = (code: number, body: unknown) => {
     res.writeHead(code, { "content-type": "application/json", "cache-control": "no-store" });
     res.end(JSON.stringify(body, (_k, v) => (typeof v === "bigint" ? v.toString() : v)));
   };
   try {
-    if (!knownHost(req.headers.host)) throw new BadRequest("open this app by its IP address, localhost or HOST", 421);
+    if (!knownHost(req.headers.host, config.host)) throw new BadRequest("open this app by its IP address, localhost or HOST", 421);
     const path = req.url!.split("?")[0];
     const route = `${req.method} ${path}`;
     if (Object.hasOwn(routes, route)) return reply(200, await routes[route](req.method === "POST" ? await readJson(req) : {}));
     if (req.method !== "GET" || path.startsWith("/api/")) return reply(404, { error: "not found" });
-    const asset = join(dist, path === "/" ? "index.html" : path);
+    const asset = join(dist, path === "/" ? "index.html" : extname(path) ? path : `${path}.html`);
     if (!asset.startsWith(`${dist}/`) || !types[extname(asset)] || !existsSync(asset)) return reply(404, { error: "not found" });
     res.writeHead(200, {
       "content-type": types[extname(asset)],
@@ -587,7 +603,7 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     if (error instanceof BadRequest) return reply(error.status, { error: error.message });
     if (error instanceof chain.Rejected) return reply(422, { error: error.message });
     console.error(error);
-    reply(500, { error: (error as Error).message });
+    reply(500, { error: "internal error, see the server log" });
   }
 }
 

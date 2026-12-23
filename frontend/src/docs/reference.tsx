@@ -1,0 +1,365 @@
+// The reference: every route, contract function, error and address.
+import { A, C, Code, Endpoint, Facts, Fields, HERE, P, Place, REPO, Request, Try, type Page } from "./pieces.tsx";
+
+const amount = "string of digits";
+
+export const reference: Record<string, Page> = {
+  api: {
+    group: "Reference",
+    title: "API reference",
+    about: "Seven routes, all JSON. Three read, four change something or ask for it. The dashboard uses the same ones.",
+    parts: [
+      { id: "basics", title: "Basics", body: (
+        <Facts head={["Topic", "How it works"]} rows={[
+          ["Address", <>Where your server runs. For this page that is <C>{HERE}</C>.</>],
+          ["Access", "No API key. Whoever reaches the server can read. Changing a treasury needs a signature from its owner key."],
+          ["Amounts", <>Strings of digits in units of 0.0000001 USDC, so <C>"10000000"</C> is 1 USDC. Read them as big integers.</>],
+          ["Times", "Milliseconds since 1970, in UTC."],
+          ["Changes", <>Send <C>content-type: application/json</C>, or the server answers 415.</>],
+          ["Browsers", "Pages from another site can't read the answers. Call the API from a server or a script."],
+          ["How often", "There is no limit. The dashboard asks every 2 seconds."],
+        ]} />
+      ) },
+      { id: "state", title: "Read the treasury", body: (
+        <>
+          <Endpoint method="GET" path="/api/state" />
+          <P>Balances, limits, usage and the last refills. Everything listed under With a treasury is missing until there is one.</P>
+          <Request path="/api/state" />
+          <Try path="/api/state" />
+          <Fields title="Server and agent" rows={[
+            ["network", "string", <><C>local</C> or <C>testnet</C>.</>],
+            ["passphrase", "string", "The network's name for signing."],
+            ["ledger", "number", "The newest ledger. Signatures expire a number of ledgers after it."],
+            ["sponsor", "string", "The account that pays network fees. It has no rights in the treasury."],
+            ["baseWallet", "string", "The wallet on Base that the agent tops up."],
+            ["floor, target", amount, "The agent acts below the first and fills up to the second."],
+            ["ai", "string or null", "The model that picks amounts, or null when the fixed rule does."],
+            ["thought", "string", "Why the agent acted or waited last time, in one sentence."],
+            ["transfers", "list", "The last 20 refills, newest first."],
+          ]} />
+          <Fields title="With a treasury" rows={[
+            ["treasury", "string", "The treasury's address, starting with C."],
+            ["balance", amount, "USDC in the treasury."],
+            ["remote", `${amount} or null`, "USDC in the Base wallet. Null when Base can't be read right now."],
+            ["onTheWay", amount, "USDC that left Stellar, or may have, and is not on Base yet."],
+            ["approved", "boolean", "Whether the owner approved the Base wallet."],
+            ["oldWallets", "list of strings", "Earlier Base wallets that the treasury would still pay."],
+            ["request", "object", <>What the signer app was last asked to sign: <C>call</C>, and <C>answer</C> once there is one. Missing until somebody asks.</>],
+            ["status.owner, status.agent", "string", "SHA-256 hashes of the two public keys, in hex."],
+            ["status.usdc, status.messenger", "string", "The USDC contract and Circle's bridge contract."],
+            ["status.frozen", "boolean", "Whether refills are frozen."],
+            ["status.policy", "object", <>The limits: <C>per_transfer</C>, <C>per_day</C>, <C>max_exposure</C> (outside at once) and <C>max_fee</C>.</>],
+            ["status.usage", "object", <><C>sent_today</C>, <C>exposure</C> (outside now), <C>returned</C> (recorded so far), <C>transfers</C> (how many) and <C>day</C> (days since 1970).</>],
+          ]} />
+          <Fields title="Each refill in transfers" rows={[
+            ["hash", "string", "The Stellar transaction."],
+            ["amount", amount, "What left the treasury, fee included."],
+            ["status", "string", <><C>sending</C>, <C>burned</C> (it left Stellar), <C>undelivered</C> (Circle did not pass it on), <C>arrived</C> or <C>failed</C>.</>],
+            ["at", "number", "When the agent sent it."],
+            ["why", "string", "The agent's reason."],
+            ["by", "string", <><C>rule</C> or <C>ai</C>. A model writes its own reason, so don't take that text for a fact.</>],
+            ["sequence, validUntil, terms", "number, number, string", "Its number in the treasury, the last ledger it can land in, and everything it says as one text."],
+          ]} />
+        </>
+      ) },
+      { id: "money", title: "Read payments", body: (
+        <>
+          <Endpoint method="GET" path="/api/money" />
+          <P>
+            USDC that went in or out, oldest first, read from the network's own events. Stellar's servers forget those
+            after about a week, so the server saves what it has read. The list holds the last 1,000.
+          </P>
+          <Request path="/api/money" />
+          <Try path="/api/money" />
+          <Fields rows={[
+            ["since", "number", "Where the history starts. Nothing is known about the time before."],
+            ["balance", amount, "USDC in the treasury now."],
+            ["list[].hash", "string", "The Stellar transaction."],
+            ["list[].id", "string", "The event. One transaction can hold several."],
+            ["list[].at", "number", "When it happened."],
+            ["list[].amount", amount, "Always positive."],
+            ["list[].out", "boolean", "True when it left the treasury."],
+            ["list[].other", "string or null", "The address on the other side. Null when USDC was made or destroyed."],
+            ["list[].refill", "boolean", "True when the agent sent it."],
+          ]} />
+        </>
+      ) },
+      { id: "rates", title: "Read exchange rates", body: (
+        <>
+          <Endpoint method="GET" path="/api/rates" />
+          <P>
+            What one US dollar is worth in other currencies, from the European Central Bank through Frankfurter. They
+            change once per working day. No limit or transfer uses them.
+          </P>
+          <Request path="/api/rates" />
+          <Try path="/api/rates" />
+          <Fields rows={[
+            ["date", "string", "The day of the rates. The whole answer is null until the server has some."],
+            ["rates", "object", <>Currency codes and numbers, such as <C>"IDR": 18430</C>.</>],
+          ]} />
+        </>
+      ) },
+      { id: "setup", title: "Create the treasury", body: (
+        <>
+          <Endpoint method="POST" path="/api/setup" />
+          <P>
+            Deploys the contract with your public key as the owner. A server holds one treasury, so this works once and
+            answers 409 after that.
+          </P>
+          <Fields title="Send" rows={[["owner", "string", "An ML-DSA-65 public key in hex. The key is 1,952 bytes, so this is 3,904 characters."]]} />
+          <Fields title="Get" rows={[["treasury", "string", "The new treasury's address."]]} />
+          <Code label="create.ts, in the folder of the repository" lang="ts">{`import { writeFileSync } from "node:fs";
+import { keyFromSeed, toHex } from "./backend/src/treasury.ts";
+
+// Save the key first. "wx" stops here if a backup is already there.
+const seed = crypto.getRandomValues(new Uint8Array(32));
+writeFileSync("treasury-owner-key.json", JSON.stringify({ ownerSeed: toHex(seed) }), { flag: "wx", mode: 0o600 });
+
+const answer = await fetch("${HERE}/api/setup", {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({ owner: toHex(keyFromSeed(seed).publicKey) }),
+});
+console.log(await answer.json());`}</Code>
+        </>
+      ) },
+      { id: "owner", title: "Send an owner call", body: (
+        <>
+          <Endpoint method="POST" path="/api/owner" />
+          <P>
+            Passes on a call that the owner already signed, waits for the network and pays the fee. It accepts the{" "}
+            <A href="#contract/functions">owner functions</A> of this treasury and USDC transfers out of it. Everything
+            else gets status 400.
+          </P>
+          <Fields title="Send" rows={[
+            ["call", "string", "The contract call: InvokeContractArgs as XDR in base64."],
+            ["auth", "string", "The signature: SorobanAuthorizationEntry as XDR in base64."],
+          ]} />
+          <Fields title="Get" rows={[["hash", "string", "The Stellar transaction. It is final when you get this."]]} />
+          <P>
+            When exactly the same withdrawal went through before, or nobody can tell any more, the answer is 409 once and
+            says how it ended. Nothing is sent then. <A href="#sign">Sign as the owner</A> has a complete example.
+          </P>
+        </>
+      ) },
+      { id: "request", title: "Ask the signer app", body: (
+        <>
+          <Endpoint method="POST" path="/api/request" />
+          <P>
+            Leaves a call for the owner's signer app, which shows it in plain words and signs only after a yes. Anyone may
+            ask. A new request replaces the last one. The answer appears as <C>request.answer</C> in the state.
+          </P>
+          <Fields title="Send" rows={[["call", "string", "The contract call: InvokeContractArgs as XDR in base64."]]} />
+          <P>You get an empty object. A call that the app doesn't sign gets status 400.</P>
+        </>
+      ) },
+      { id: "agent-key", title: "Change the agent's key", body: (
+        <>
+          <Endpoint method="POST" path="/api/agent-key" />
+          <P>
+            Prepares a new key for the agent and returns its hash. Send an empty object. Nothing changes until the owner
+            signs <C>set_agent</C> with that hash. The old key stops working in that moment.
+          </P>
+          <Fields title="Get" rows={[["agent", "string", "SHA-256 hash of the new public key, in hex."]]} />
+        </>
+      ) },
+      { id: "other", title: "Routes that are not listed", body: (
+        <P>
+          The server has two more routes for our own tests. They can change or go away at any time, so don't build on them.
+        </P>
+      ) },
+    ],
+  },
+
+  contract: {
+    group: "Reference",
+    title: "Smart contract",
+    about: "The treasury is one Soroban contract that is its own account. It checks ML-DSA-65 signatures itself.",
+    parts: [
+      { id: "functions", title: "Functions", body: (
+        <>
+          <Facts head={["Function", "Who", "What it does"]} rows={[
+            [<C>bridge(transfer, signature)</C>, "Agent", "Sends USDC to an approved wallet through Circle, inside every limit."],
+            [<C>freeze(valid_until, signature)</C>, "Agent", "Stops refills when someone else uses the agent's key. Only the owner can undo it."],
+            [<C>set_policy(policy)</C>, "Owner", "Replaces the limits."],
+            [<C>set_destination(domain, recipient, approved)</C>, "Owner", "Approves a wallet on another chain, or removes it."],
+            [<C>set_frozen(frozen)</C>, "Owner", "Stops or allows refills. The owner can still withdraw."],
+            [<C>record_return(total)</C>, "Owner", "Records how much was spent or sent back since the start. It can't go down."],
+            [<C>set_agent(agent)</C>, "Owner", "Gives the agent another key."],
+            [<C>set_owner(public_key, proof)</C>, "Owner", "Hands control to a new key. The new key signs too, so a typing mistake can't lock the treasury."],
+            [<C>status()</C>, "Anyone", "Returns key hashes, limits and usage."],
+            [<C>is_approved(domain, recipient)</C>, "Anyone", "Tells whether a wallet is approved."],
+          ]} />
+          <P>
+            To withdraw, the owner signs a normal <C>transfer</C> on the USDC contract with the treasury as the sender.
+            There is no upgrade function: nobody can change the code later, including us.
+          </P>
+          <P>Neither the dashboard nor the signer app offers <C>set_owner</C> yet. The server passes it on when a script signs it.</P>
+        </>
+      ) },
+      { id: "types", title: "Data", body: (
+        <>
+          <Code label="Rust" lang="rust">{`pub struct Policy {
+    pub per_transfer: i128,
+    pub per_day: i128,
+    pub max_exposure: i128,
+    pub max_fee: i128,
+}
+
+pub struct Transfer {
+    pub amount: i128,
+    pub domain: u32,            // 6 is Base
+    pub recipient: BytesN<32>,  // an EVM address with zeros in front
+    pub max_fee: i128,
+    pub reason: Symbol,
+    pub sequence: u64,          // must equal usage.transfers
+    pub valid_until: u32,       // last ledger it may land in
+}
+
+pub struct Usage {
+    pub day: u64,
+    pub sent_today: i128,
+    pub exposure: i128,
+    pub returned: i128,
+    pub transfers: u64,
+}
+
+pub struct Signature {
+    pub public_key: BytesN<1952>,
+    pub signature: BytesN<3309>,
+}`}</Code>
+          <P>All amounts have 7 decimals. Circle's bridge moves 6, so the last digit of a refill must be zero.</P>
+        </>
+      ) },
+      { id: "bridge", title: "What the agent signs", body: (
+        <>
+          <P>
+            The agent signs the pair of treasury address and <C>Transfer</C> as XDR. It never signs for the account, so
+            its key can't withdraw or cancel something the owner signed. The contract then checks, in this order:
+          </P>
+          <ol className="steps">
+            <li>The public key is the agent's, and the signature matches.</li>
+            <li>The sequence number is the next one, and the signature runs out within the next 720 ledgers, about an hour. Each signature works once.</li>
+            <li>Transfers are not frozen.</li>
+            <li>The amount is above zero, and the fee is within the limit and at most a tenth of the amount.</li>
+            <li>The owner approved this wallet.</li>
+            <li>The amount fits the limits per transfer, per day and outside at once.</li>
+          </ol>
+        </>
+      ) },
+      { id: "contexts", title: "Signature contexts", body: (
+        <>
+          <P>Every signature carries one of these strings, so one made for one purpose can't be used for another.</P>
+          <Facts head={["Context", "Signed by", "For"]} rows={[
+            [<C>quantum-safe-treasury-v1/auth</C>, "Owner", "Any owner function and withdrawals."],
+            [<C>quantum-safe-treasury-v1/transfer</C>, "Agent", "A refill."],
+            [<C>quantum-safe-treasury-v1/freeze</C>, "Agent", "The treasury's address and the last ledger, to freeze refills."],
+            [<C>quantum-safe-treasury-v1/new-owner</C>, "The new owner key", "The treasury's address, as proof for set_owner."],
+          ]} />
+        </>
+      ) },
+      { id: "events", title: "Events", body: (
+        <>
+          <P>The first topic is the event's name. More topics are in the second column.</P>
+          <Facts head={["Event", "Topics", "Data"]} rows={[
+            [<C>bridged</C>, <><C>domain</C>, <C>recipient</C></>, <><C>amount</C>, <C>max_fee</C>, <C>reason</C>, <C>sequence</C></>],
+            [<C>policy_set</C>, "", <C>policy</C>],
+            [<C>destination_set</C>, <><C>domain</C>, <C>recipient</C></>, <C>approved</C>],
+            [<C>frozen_set</C>, "", <C>frozen</C>],
+            [<C>return_recorded</C>, "", <><C>amount</C>, <C>exposure</C></>],
+            [<C>agent_set</C>, "", <C>agent</C>],
+            [<C>owner_set</C>, "", <C>owner</C>],
+          ]} />
+        </>
+      ) },
+      { id: "storage", title: "Storage", body: (
+        <P>
+          After each refill or owner action the contract's data stays on the network for at least 30 more days, and up to
+          90. If nobody touches the treasury for longer, the network archives it, and it has to be restored before it
+          works again. The money is not lost. The whole contract is in <A href={`${REPO}/blob/main/smart-contract/treasury/src/lib.rs`}>one file on GitHub</A>.
+        </P>
+      ) },
+    ],
+  },
+
+  errors: {
+    group: "Reference",
+    title: "Errors",
+    about: "Every error answer is JSON with one field, error. The status says who refused and the text says why.",
+    parts: [
+      { id: "status", title: "Status codes", body: (
+        <Facts head={["Status", "What it means"]} rows={[
+          ["400", "The request is not right: bad JSON, bad XDR, or a call the server doesn't pass on."],
+          ["404", "There is no such route."],
+          ["409", "There is no treasury yet, there is one already, or this withdrawal was sent before."],
+          ["413, 415", "The body is over 64,000 characters, or not sent as application/json."],
+          ["421", <>The server was reached under a name it doesn't know. Use its IP address, <C>localhost</C> or the name in <C>HOST</C>.</>],
+          ["422", "The network or the contract refused the call. Nothing changed."],
+          ["500", "Something broke on the server or the network. Its log says what. An owner call may still go through."],
+        ]} />
+      ) },
+      { id: "contract", title: "What the contract says", body: (
+        <>
+          <P>With status 422 the text is one of these names. If another contract refused, such as USDC when the balance is too low, it is that contract's message.</P>
+          <Facts head={["Name", "What happened", "What to do"]} rows={[
+            [<C>UnknownSigner</C>, "This key may not sign for that.", <>Compare the key's hash with <C>status.owner</C>.</>],
+            [<C>InvalidSignature</C>, "The signature doesn't match.", "Check the signed bytes and the context."],
+            [<C>StaleTransfer</C>, "The agent's signature was used before, has expired or is good for too long.", "Read the state and sign again."],
+            [<C>Frozen</C>, "Refills are frozen, by the owner or by the agent.", "Unfreeze, if you are the owner."],
+            [<C>InvalidAmount</C>, "The amount is zero or below, or the recorded total is not higher than before, or it is more than went out.", <>Compare it with <C>status.usage</C>.</>],
+            [<C>DestinationNotApproved</C>, "The owner never approved this wallet.", "Approve it first."],
+            [<C>FeeTooHigh</C>, "The bridge asks for more than the owner allows, or for over a tenth of the amount.", <>Wait, or raise <C>max_fee</C>.</>],
+            [<C>OverTransferLimit</C>, "More than one refill may move.", "Send less."],
+            [<C>OverDailyLimit</C>, "More than one day may move.", "Wait until midnight UTC."],
+            [<C>OverExposureLimit</C>, "Too much money would be outside.", "Record what was spent."],
+            [<C>InvalidPolicy</C>, "A limit is negative.", "Use zero or more."],
+            [<C>KeysMustDiffer</C>, "Owner and agent would have the same key.", "Make a new key for one of them."],
+          ]} />
+          <P>
+            One more comes from Stellar itself: <C>nonce already exists for address</C>. The network took this signature
+            before, so the earlier try did go through.
+          </P>
+        </>
+      ) },
+    ],
+  },
+
+  networks: {
+    group: "Reference",
+    title: "Networks and addresses",
+    about: "What the server talks to on testnet. On a local network it makes its own test USDC and runs Circle's contracts itself.",
+    parts: [
+      { id: "contracts", title: "Contracts", body: (
+        <>
+          <P>All four belong to Circle.</P>
+          <Facts head={["Contract", "Address"]} rows={[
+            ["USDC on Stellar testnet", <Place value="CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA" />],
+            ["Bridge on Stellar testnet (CCTP)", <Place value="CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP" />],
+            ["USDC on Base Sepolia", <Place value="0x036CbD53842c5426634e7929541eC2318f3dCF7e" />],
+            ["Bridge on Base Sepolia (CCTP)", <Place value="0xE737e5cEBEEBa77EFE34D4aa090756590b1CE275" />],
+          ]} />
+        </>
+      ) },
+      { id: "services", title: "Services", body: (
+        <Facts head={["Service", "Address"]} rows={[
+          ["Stellar RPC, testnet", <Place value="https://soroban-testnet.stellar.org" />],
+          ["Stellar RPC, local", <Place value="http://localhost:8000/rpc" />],
+          ["Base Sepolia RPC", <Place value="https://sepolia.base.org" />],
+          ["Base RPC, local copy", <Place value="http://localhost:8545" />],
+          ["Circle's bridge API, sandbox", <Place value="https://iris-api-sandbox.circle.com" />],
+          ["Exchange rates", <Place value="https://api.frankfurter.dev" />],
+        ]} />
+      ) },
+      { id: "domains", title: "Circle's numbers for chains", body: (
+        <Facts head={["Chain", "Domain"]} rows={[["Stellar", <C>27</C>], ["Base", <C>6</C>]]} />
+      ) },
+      { id: "links", title: "Useful links", body: (
+        <ul className="points">
+          <li><A href="https://faucet.circle.com">Circle's faucet</A> gives free test USDC for Stellar and Base Sepolia.</li>
+          <li><A href="https://stellar.expert/explorer/testnet">Stellar Expert</A> shows every transaction on testnet. Look at <A href="https://stellar.expert/explorer/testnet/contract/CCDOIHQBL7NGXSWENTKVP53KU57MR4JOGGH5PUQJ5CUTN26ISUMSTBDN">a treasury there</A> and <A href="https://stellar.expert/explorer/testnet/tx/f0331e23deb25f9b8ec3449c24b9998526df598701f767dec6aa9149e92ee7ad">its first transfer to Base</A>.</li>
+          <li><A href="https://developers.stellar.org/docs/tokens/cross-chain-transfers">Stellar's page on cross-chain transfers</A> lists Circle's contracts.</li>
+        </ul>
+      ) },
+    ],
+  },
+};

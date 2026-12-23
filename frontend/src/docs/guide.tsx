@@ -115,8 +115,8 @@ export const guide: Record<string, Page> = {
       { id: "record", title: "Why you record spending", body: (
         <P>
           Stellar can't see what happens on other chains. When you spend there, the contract still counts that money as outside.
-          The dashboard notices and asks if it was you. Press Yes, record it, and there is room for new refills. If it
-          wasn't you, press Freeze transfers instead.
+          The dashboard notices and asks if it was you. Press Review it, check the amount and record it, and there is room
+          for new refills. Recording moves no money. If it wasn't you, press Freeze transfers instead.
         </P>
       ) },
       { id: "stopped", title: "When refills stop", body: (
@@ -131,6 +131,7 @@ export const guide: Record<string, Page> = {
           ["The daily limit is reached", "Wait until midnight UTC, or raise the limit in Rules."],
           ["Too much is outside", "Record what you spent, or raise the limit in Rules."],
           ["The bridge fee is too high", "Wait. The agent tries again by itself."],
+          ["The bridge fee is unavailable", "Wait. Circle did not tell what the bridge costs, so nothing is sent. The agent tries again by itself."],
         ]} />
       ) },
     ],

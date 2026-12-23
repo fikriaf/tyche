@@ -25,6 +25,11 @@ export type Decision =
   | { send: true; min: bigint; amount: bigint; why: string }
   | { send: false; why: string };
 
+/** Why the rule chose the amount. For the first three, the model was not asked. */
+export type Fallback =
+  | "no_key" | "cooldown" | "degenerate_range"
+  | "provider_error" | "timeout" | "tool_rejected" | "call_limit" | "invalid_proposal" | "no_decision";
+
 type Room = [cause: string, most: bigint];
 const least = (room: Room[]) => room.reduce((a, b) => (b[1] < a[1] ? b : a));
 /** What all wallets together may still get. */

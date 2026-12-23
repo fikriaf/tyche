@@ -12,7 +12,7 @@ import { answer, LOST, TOPICS } from "./news.ts";
 import { useTreasury } from "./parts.tsx";
 
 type Message = { from: "user" | "assistant"; text: string };
-const HELLO: Message = { from: "assistant", text: "Hi, I'm a rules-based helper. I answer five fixed topics about refills, limits and your balance. No AI model is used here, and I can't move money." };
+const HELLO: Message = { from: "assistant", text: "Hi! Ask me about refills, limits or your balance. My answers are ready-made, without AI, and I can't move money." };
 
 export function Chat() {
   const { state, gone } = useTreasury();
@@ -51,7 +51,7 @@ export function Chat() {
           <header>
             <VStack gap={0.5}>
               <Heading level={3} accessibilityLevel={2}>Ask the helper</Heading>
-              <Text type="supporting" color="secondary">Rules-based answers from the numbers on screen. No AI model, and it can't move money or change your rules.</Text>
+              <Text type="supporting" color="secondary">Ready-made answers from the numbers on this page, without AI. It can't move money or change your rules.</Text>
             </VStack>
             <IconButton label="Close chat" icon={<Icon icon={X} />} variant="ghost" size="sm" onClick={close} />
           </header>

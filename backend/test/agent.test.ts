@@ -8,7 +8,6 @@ import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Address, StrKey, buildAuthorizationEntryPreimage, hash, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { advise, decide, fate, whose, type Decision, type View } from "../src/agent.ts";
-import { advise, decide, fate, whose, type View } from "../src/agent.ts";
 import { chainOf } from "../src/chains.ts";
 import { config } from "../src/config.ts";
 import { circleRemote, feeFromQuote } from "../src/remote.ts";
@@ -77,7 +76,7 @@ async function model(...steps: { name: string; args: unknown }[]) {
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   after(() => server.close());
-  return { seen, ai: { key: "test", model: "test", url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` } };
+  return { seen, ai: { ...config.ai, key: "test", model: "test", url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` } };
 }
 const propose = (amount: unknown, why: unknown = "enough for today") => ({ name: "propose_transfer", args: { amount, why } });
 const history = [{ amount: usdc(80), at: Date.UTC(2026, 11, 22), status: "arrived" }];
@@ -91,8 +90,7 @@ test("the deep agent reads the figures, then picks an amount inside the range", 
   const got = await advise(v, rule, history, ai);
   assert.deepEqual(outcome(got), { amount: usdc(45), why: "enough for today", by: "ai" });
   assert.equal(got.fallbackReason, undefined);
-  assert.equal(got.meta?.model, "test");
-  assert.ok(got.meta && got.meta.latencyMs >= 0 && got.meta.modelCalls > 0);
+  assert.deepEqual([got.modelCalls, got.toolCalls], [seen.length, seen.length]);
   const told = JSON.stringify(seen.at(-1).messages);
   assert.match(told, /most_you_may_send/);
   assert.match(told, /2026-12-22/);
@@ -119,7 +117,7 @@ test("without a working model the rule decides", async () => {
   const rule = decide(v);
   assert.ok(rule.send);
   const down = await model();
-  const noKey = await advise(v, rule, history, { model: "test" });
+  const noKey = await advise(v, rule, history, { ...config.ai, key: undefined });
   assert.deepEqual(outcome(noKey), { amount: rule.amount, why: rule.why, by: "rule" });
   assert.equal(noKey.fallbackReason, "no_key");
   const unavailable = await advise(v, rule, history, down.ai);
@@ -135,15 +133,6 @@ test("a single allowed amount skips the model", async () => {
   assert.equal(got.by, "rule");
   assert.equal(got.fallbackReason, "degenerate_range");
   assert.equal(seen.length, 0);
-});
-
-test("a construction error falls back to the rule", async () => {
-  const v = view();
-  const rule = decide(v);
-  assert.ok(rule.send);
-  const got = await advise(v, rule, history, { key: "test", model: "test", url: "not a valid url" });
-  assert.equal(got.by, "rule");
-  assert.equal(got.fallbackReason, "internal");
 });
 
 test("the smallest amount the model is told is one it may send", async () => {
@@ -169,7 +158,11 @@ test("reads Circle's fee quote", () => {
   // Circle drops the seventh decimal.
   assert.equal(fee % 10n, 0n);
   assert.equal(feeFromQuote([{ finalityThreshold: 2000, minimumFee: 0, forwardFee: { med: 200_000 } }], usdc(100)), usdc(0.2));
-  assert.throws(() => feeFromQuote([], 1n));
+  const quote = { finalityThreshold: 2000, minimumFee: 1, forwardFee: { med: 1 } };
+  for (const odd of [[], {}, null, "down", [null], ...[
+    { forwardFee: null }, { forwardFee: { med: -1 } }, { forwardFee: { med: 1.5 } }, { forwardFee: { med: "" } },
+    { minimumFee: null }, { minimumFee: -1 }, { minimumFee: 10_000 }, { minimumFee: undefined },
+  ].map((x) => [{ ...quote, ...x }])]) assert.throws(() => feeFromQuote(odd, 1n), /no standard fee quote/, JSON.stringify(odd));
 });
 
 test("rejects malformed Base addresses", () => {
@@ -196,19 +189,21 @@ test("config refuses unsafe agent settings", () => {
   const start = (extra: Record<string, string>) => spawnSync(process.execPath, [fileURLToPath(new URL("../src/config.ts", import.meta.url))], {
     env: { ...process.env, STELLAR_NETWORK: "local", BASE_WALLET: "0x" + "ab".repeat(20), ...extra }, encoding: "utf8",
   });
-  for (const bad of ["0", "-1", "NaN", "abc", "99"]) {
+  // Node would take the last one for no wait at all, and never stop asking.
+  for (const bad of ["0", "-1", "NaN", "abc", "99", "3000000000"]) {
     const got = start({ AGENT_INTERVAL_MS: bad });
     assert.notEqual(got.status, 0, bad);
     assert.match(got.stderr, /AGENT_INTERVAL_MS/);
   }
   assert.match(start({ AGENT_FLOOR: "100", AGENT_TARGET: "100" }).stderr, /AGENT_TARGET/);
-  assert.match(start({ OPENROUTER_MODEL: "   " }).stderr, /OPENROUTER_MODEL/);
-  for (const [name, value] of [["AI_TIMEOUT_MS", "0"], ["AI_MAX_CALLS", "0"], ["AI_MAX_TOKENS", "50"], ["AI_MAX_RETRIES", "-1"]]) {
+  for (const [name, value] of [["AI_TIMEOUT_MS", "0"], ["AI_MAX_CALLS", "0"], ["AI_MAX_TOKENS", "50"], ["AI_MAX_RETRIES", "-1"], ["AI_TIMEOUT_MS", "5000000000"], ["AI_MAX_CALLS", "2.5"]]) {
     const got = start({ [name]: value });
     assert.notEqual(got.status, 0, name);
     assert.match(got.stderr, new RegExp(name));
   }
   assert.equal(start({ AGENT_INTERVAL_MS: "100", AI_MAX_RETRIES: "0" }).status, 0);
+  const empty = { AGENT_INTERVAL_MS: "", OPENROUTER_MODEL: "", AI_TIMEOUT_MS: "", AI_MAX_RETRIES: "", AI_MAX_CALLS: "", AI_MAX_TOKENS: "" };
+  assert.equal(start(empty).stderr, "", "an empty line in .env means the default");
 });
 
 test("a transfer is only lost when it can never land", () => {

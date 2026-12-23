@@ -4,11 +4,10 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { extname, join, resolve } from "node:path";
 import { brotliCompressSync, constants } from "node:zlib";
 import { Address, Keypair, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
-import { LAG, advise, decide, fate, whose, type FallbackReason, type View } from "./agent.ts";
 import { getEstimatedLedgerCloseTimeSeconds } from "@x402/stellar";
 import { OPEN, accountRoutes, hasSession, setupCode } from "./account.ts";
 import { PERIODS, books, facts, isQuiet, plainly, report, type Period } from "./accountant.ts";
-import { LAG, advise, fate, plan, whose, type Decision, type View } from "./agent.ts";
+import { LAG, advise, fate, plan, whose, type Advice, type Decision, type View } from "./agent.ts";
 import * as chain from "./chain.ts";
 import { CHAINS, chainOf, type Chain } from "./chains.ts";
 import { config, type Wallet } from "./config.ts";
@@ -391,20 +390,23 @@ async function look(s: Status, ledger: number): Promise<{ wallet: Wallet; view: 
   const seen = await Promise.all(chains.map(async (c) => {
     const wallet = config.wallets.find((w) => w.chain === c);
     const own = open.filter((t) => whereTo(t).domain === c.domain);
+    let doing = `check ${c.name}`;
     try {
       const there = await within(20_000, lookAt(c, own, wallet));
       for (const t of own)
         t.status = there.minted.includes(t.hash) ? "arrived" : there.undelivered.includes(t.hash) ? "undelivered" : "burned";
       if (!wallet) return [];
+      const isApproved = await approved(wallet);
+      doing = `get the bridge fee for ${c.name}`;
       const view: View = {
         name: c.name, floor: wallet.floor, target: wallet.target, remote: there.balance, inFlight: onTheWay(wallet),
         trouble: there.trouble, treasury: here, fee: await remote.fee(c, wallet.target), policy: s.policy, usage: s.usage,
-        frozen: s.frozen, approved: await approved(wallet),
+        frozen: s.frozen, approved: isApproved,
       };
       return [{ wallet, view }];
     } catch (error) {
       // The other chains go on.
-      thoughts.set(c.domain, `Can't check ${c.name}: ${(error as Error).message}`);
+      thoughts.set(c.domain, `Can't ${doing}: ${(error as Error).message}`);
       return [];
     }
   }));
@@ -414,17 +416,8 @@ async function look(s: Status, ledger: number): Promise<{ wallet: Wallet; view: 
 
 /** The last try did not get through. Models cost money, so the rule decides until one does. */
 let failed = false;
-/** Last advice outcome, safe to expose on the local API. Never holds model prompts or keys. */
-let lastAdvice: {
-  at: number;
-  by: "ai" | "rule";
-  amount: string;
-  model: string;
-  latencyMs: number;
-  modelCalls: number;
-  toolCalls: number;
-  fallbackReason?: FallbackReason;
-} | null = null;
+/** How the model did when it was last asked for an amount. */
+let aiStatus: (Pick<Advice, "by" | "fallbackReason" | "latencyMs" | "modelCalls" | "toolCalls"> & { at: number }) | undefined;
 
 async function tick() {
   if (!saved.treasury) return;
@@ -470,22 +463,13 @@ async function tick() {
   throw refused;
 }
 
-  const past = saved.transfers.slice(-20).map((t) => ({ amount: BigInt(t.amount), at: t.at, status: t.status }));
-  const advice = await advise(
-    view, rule, past,
-    failed ? { ...config.ai, key: undefined, skipReason: "cooldown" } : config.ai,
-  );
-  const { amount, why, by, fallbackReason, meta } = advice;
-  lastAdvice = {
-    at: Date.now(), by, amount: String(amount), model: meta.model,
-    latencyMs: meta.latencyMs, modelCalls: meta.modelCalls, toolCalls: meta.toolCalls,
-    ...(fallbackReason ? { fallbackReason } : {}),
-  };
 async function refill(s: Status, wallet: Wallet, view: View, rule: Decision & { send: true }) {
   thought = rule.why;
   const past = saved.transfers.filter((t) => whereTo(t).domain === wallet.chain.domain).slice(-20)
     .map((t) => ({ amount: BigInt(t.amount), at: t.at, status: t.status }));
-  const { amount, why, by } = await advise(view, rule, past, failed ? { ...config.ai, key: undefined } : config.ai);
+  const advice = await advise(view, rule, past, config.ai, failed);
+  const { amount, why, by, ...how } = advice;
+  if (how.modelCalls) aiStatus = { at: Date.now(), by, ...how };
   failed = true;
   const call = await ask(s, wallet, amount, view.fee);
   const transfer: Transfer = {
@@ -503,7 +487,7 @@ async function refill(s: Status, wallet: Wallet, view: View, rule: Decision & { 
   save();
   // The page shows this as its own words, so the model's reason stays in the list, under its name.
   thought = `Sent ${usd(amount)}: ${rule.why}`;
-  console.log(`agent sent ${usd(amount)} (${by}) ${hash}`);
+  console.log(`agent sent ${usd(amount)} (${by}${how.fallbackReason ? `, ${how.fallbackReason}` : ""}) ${hash}`);
 }
 
 async function loop() {
@@ -615,14 +599,7 @@ export const routes: Record<string, (body: any, req: IncomingMessage, res: Serve
       ledger: (await network()).ledger,
       sponsor: sponsor.publicKey(),
       ai: config.ai.key ? config.ai.model : null,
-      aiStatus: {
-        configured: Boolean(config.ai.key),
-        model: config.ai.model,
-        state: !config.ai.key ? "disabled"
-          : lastAdvice && lastAdvice.fallbackReason && !["no_key", "degenerate_range"].includes(lastAdvice.fallbackReason)
-            ? "degraded" : "ok",
-        last: lastAdvice,
-      },
+      aiStatus,
       thought,
       // The last ones, and older ones that are still open.
       transfers: saved.transfers.filter((t, i, list) => i >= list.length - 20 || isOpen(t)).reverse()

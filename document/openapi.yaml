@@ -906,6 +906,20 @@ components:
           description: The wallets that the agent tops up, one per chain at most.
           items: { $ref: "#/components/schemas/Wallet" }
         ai: { type: [string, "null"], description: "The model that picks amounts, or null when the fixed rule does." }
+        aiStatus:
+          type: object
+          description: How the model did when it was last asked for an amount. Missing until it was asked.
+          required: [at, by, latencyMs, modelCalls, toolCalls]
+          properties:
+            at: { type: integer, description: When it was asked, in milliseconds since 1970. }
+            by: { type: string, enum: [ai, rule], description: Who chose the amount in the end. }
+            fallbackReason:
+              type: string
+              enum: [provider_error, timeout, tool_rejected, call_limit, invalid_proposal, no_decision]
+              description: Why the rule had to choose.
+            latencyMs: { type: integer }
+            modelCalls: { type: integer }
+            toolCalls: { type: integer }
         thought: { type: string, description: "Why the agent acted or waited last time." }
         transfers:
           type: array

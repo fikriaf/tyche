@@ -45,10 +45,11 @@ const json = async (url: string, init?: RequestInit) => {
  * What it costs to let `amount` arrive. Circle takes its share of everything that leaves, the fee too, and drops
  * the seventh decimal of Stellar USDC, so this rounds up to the sixth.
  */
-export function feeFromQuote(quotes: any[], amount: bigint): bigint {
-  const quote = quotes.find((q) => q.finalityThreshold === 2000);
+export function feeFromQuote(quotes: any, amount: bigint): bigint {
+  const quote = Array.isArray(quotes) ? quotes.find((q) => q?.finalityThreshold === 2000) : undefined;
   const forward = quote?.forwardFee?.med ?? quote?.forwardFee?.medium;
-  if (forward === undefined) throw new Error("Circle returned no standard fee quote");
+  if (!/^\d+$/.test(forward) || !(typeof quote.minimumFee === "number" && quote.minimumFee >= 0 && quote.minimumFee < 10_000))
+    throw new Error("Circle returned no standard fee quote");
   const delivery = BigInt(forward) * 10n, share = BigInt(Math.ceil(quote.minimumFee * 100)), rest = 1_000_000n - share;
   return delivery + (((amount + delivery) * share + rest * 10n - 1n) / (rest * 10n)) * 10n;
 }

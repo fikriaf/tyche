@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { books, explain, facts, plainly, report, usesOnly, type Records } from "../src/accountant.ts";
+import type { Ai } from "../src/agent.ts";
+import { config } from "../src/config.ts";
 import { USDC } from "../src/treasury.ts";
 
 const DAY = 86_400_000, NOW = 100 * DAY;
@@ -60,7 +62,7 @@ test("a number that is not in the books is noticed", () => {
 });
 
 /** A model that says what it is told to say. */
-async function model(says: string, work: (ai: { key: string; model: string; url: string }, asked: string[]) => Promise<void>) {
+async function model(says: string, work: (ai: Ai, asked: string[]) => Promise<void>) {
   const { createServer } = await import("node:http");
   const asked: string[] = [];
   const server = createServer(async (req, res) => {
@@ -74,7 +76,7 @@ async function model(says: string, work: (ai: { key: string; model: string; url:
   });
   await new Promise<void>((ready) => server.listen(0, "127.0.0.1", ready));
   try {
-    await work({ key: "test", model: "m", url: `http://127.0.0.1:${(server.address() as any).port}` }, asked);
+    await work({ ...config.ai, key: "test", model: "m", url: `http://127.0.0.1:${(server.address() as any).port}` }, asked);
   } finally {
     server.close();
     server.closeAllConnections();
@@ -91,7 +93,7 @@ test("the model's words are shown when they are true to the books, without its d
 
 test("a text with a made-up number, or an endless one, is not shown", async () => {
   const known = facts(books(records, 90 * DAY, NOW)!, "month");
-  for (const says of ["You made a profit of 900.00 USDC!", "", "word ".repeat(400)])
+  for (const says of ["You made a profit of 900.00 USDC!", "", "word ".repeat(400), "You have 735.00 USDC left. Keep it safe at evil.example"])
     await model(says, async (ai) => assert.equal(await explain(known, ai), undefined, says.slice(0, 40)));
 });
 

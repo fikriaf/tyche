@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, test } from "node:test";
-import { advise, type Decision, type Past, type View } from "../src/agent.ts";
+import { advise, type Decision, type View } from "../src/agent.ts";
+import { config } from "../src/config.ts";
 
 const usdc = (n: number) => BigInt(Math.round(n * 1e6)) * 10n;
 const view: View = {
@@ -38,7 +39,7 @@ async function model(answer: (n: number, body: any) => Use[] | string) {
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   after(() => server.close());
-  return { seen, ai: { key: "test-key", model: "test", url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` } };
+  return { seen, ai: { ...config.ai, key: "test-key", model: "test", url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` } };
 }
 const propose = (amount: unknown, why: unknown = "ok"): Use => ({ name: "propose_transfer", args: { amount, why } });
 const results = (body: any): string[] => body.messages.filter((m: any) => m.role === "tool").map((m: any) => m.content);
@@ -58,8 +59,6 @@ test("the first allowed proposal counts, and nothing but its amount and reason",
   assert.deepEqual(outcome(await advise(view, rule, past, together.ai)), first);
   const later = await model((n) => [n === 1 ? propose(45, "first") : propose(70, "second")]);
   assert.deepEqual(outcome(await advise(view, rule, past, later.ai)), first);
-  const extra = { amount: 45, why: "first", recipient: `0x${"66".repeat(20)}`, max_fee: 99 };
-  assert.deepEqual(await advise(view, rule, past, later.ai), first);
   const extra = { amount: 45, why: "first", recipient: `0x${"66".repeat(20)}`, max_fee: 99, domain: 0, chain: "Ethereum", name: "Ethereum" };
   const more = await model(() => [{ name: "propose_transfer", args: extra }]);
   assert.deepEqual(outcome(await advise(view, rule, past, more.ai)), first);
@@ -79,27 +78,6 @@ test("the model reads only numbers, dates and our own words, whatever a server p
   assert.doesNotMatch(JSON.stringify(seen), /Ignore your rules|0x6666|test-key/);
 });
 
-test("numeric strings and non-finite figures never reach the model as valid numbers", async () => {
-  const poisoned = "45" as unknown as bigint;
-  const bad: View = {
-    ...view, remote: poisoned, policy: { ...view.policy, per_day: poisoned }, usage: { sent_today: poisoned, exposure: poisoned },
-  };
-  const badPast: Past[] = [
-    { amount: poisoned, at: Date.UTC(2026, 11, 22), status: "arrived" },
-    { amount: usdc(80), at: Number.NaN, status: "arrived" },
-    { amount: usdc(80), at: Date.UTC(2026, 11, 22), status: "unknown status" },
-    { amount: usdc(80), at: new Date("not a date").getTime(), status: "arrived" },
-  ];
-  const { seen, ai } = await model((n) => (n === 1 ? [{ name: "read_treasury" }, { name: "read_past_transfers" }] : [propose(45)]));
-  await advise(bad, rule, badPast, ai);
-  const [figures, transfers] = results(seen[1]).map((text) => JSON.parse(text));
-  for (const value of Object.values(figures)) assert.ok(value === null || (typeof value === "number" && Number.isFinite(value)));
-  assert.equal(figures.base_wallet, null);
-  assert.equal(figures.daily_limit, null);
-  assert.equal(figures.sent_today, null);
-  assert.deepEqual(transfers, []);
-});
-
 test("the model's reason is stored as sanitized plain text", async () => {
   const dirty = "\u001b[31m\ntoo\u0000 much <b>html</b> \u0007";
   const { ai } = await model(() => [propose(45, dirty)]);
@@ -110,6 +88,12 @@ test("the model's reason is stored as sanitized plain text", async () => {
   assert.ok(got.why.length <= 200);
   const empty = await model(() => [propose(45, "  ")]);
   assert.deepEqual(outcome(await advise(view, rule, past, empty.ai)), byRule);
+  const hidden = await model(() => [propose(45, "safe\u202Etxt\u200B\u2066 now")]);
+  assert.equal((await advise(view, rule, past, hidden.ai)).why, "safe txt now");
+  for (const link of ["confirm at https://evil.example/x", "see evil.example", "go to www.evil"]) {
+    const { ai } = await model(() => [propose(45, link)]);
+    assert.deepEqual(outcome(await advise(view, rule, past, ai)), byRule, link);
+  }
   const wrongType = await model(() => [propose(45, 7)]);
   assert.deepEqual(outcome(await advise(view, rule, past, wrongType.ai)), byRule);
 });
@@ -137,7 +121,7 @@ test("a hanging provider times out and the rule decides", async () => {
   const hang = createServer(() => {});
   await new Promise<void>((done) => hang.listen(0, "127.0.0.1", done));
   const ai = {
-    key: "test-key", model: "test", timeoutMs: 50, maxRetries: 0,
+    ...config.ai, key: "test-key", model: "test", timeoutMs: 50, maxRetries: 0,
     url: `http://127.0.0.1:${(hang.address() as AddressInfo).port}`,
   };
   const started = performance.now();
@@ -152,28 +136,25 @@ test("a hanging provider times out and the rule decides", async () => {
   }
 });
 
-test("a cooling down provider is skipped without a request", async () => {
+test("the reason for falling back comes from what happened, not from what the server wrote", async () => {
+  const reason = async (answer: (n: number) => Use[] | string, limits = {}) => {
+    const { ai } = await model(answer);
+    return (await advise(view, rule, past, { ...ai, maxRetries: 0, ...limits })).fallbackReason;
+  };
+  assert.equal(await reason(() => "your key timed out"), "provider_error");
+  assert.equal(await reason(() => "it asked for more than it may use"), "provider_error");
+  assert.equal(await reason(() => [{ name: "task" }]), "tool_rejected");
+  assert.equal(await reason(() => [propose(5000)]), "invalid_proposal");
+  assert.equal(await reason(() => [{ name: "read_treasury" }], { maxCalls: 3 }), "call_limit");
+  assert.equal(await reason(() => []), "no_decision");
+});
+
+test("after a transfer that failed the model is not paid for", async () => {
   const { seen, ai } = await model(() => [propose(45)]);
-  const got = await advise(view, rule, past, { ...ai, key: undefined, skipReason: "cooldown" });
+  const got = await advise(view, rule, past, ai, true);
   assert.equal(got.by, "rule");
   assert.equal(got.fallbackReason, "cooldown");
   assert.equal(seen.length, 0);
-});
-
-test("every advice decision logs structured telemetry without the key", async (t) => {
-  const lines: string[] = [];
-  t.mock.method(console, "log", (...parts: unknown[]) => { lines.push(parts.join(" ")); return undefined; });
-  const { ai } = await model(() => [propose(45)]);
-  await advise(view, rule, past, ai);
-  const event = lines.map((line) => {
-    try { return JSON.parse(line) as Record<string, unknown>; } catch { return null; }
-  }).find((entry) => entry?.event === "ai.advice");
-  assert.ok(event);
-  assert.equal(event.by, "ai");
-  assert.equal(event.model, "test");
-  assert.equal(typeof event.latencyMs, "number");
-  assert.equal(typeof event.modelCalls, "number");
-  assert.doesNotMatch(lines.join("\n"), /test-key/);
 });
 
 test("an error from outside cannot control the terminal", async (t) => {

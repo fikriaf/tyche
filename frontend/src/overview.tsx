@@ -19,11 +19,11 @@ import { usd } from "../../backend/src/treasury.ts";
 import { Accountant } from "./accountant.tsx";
 import { BalanceChart } from "./chart.tsx";
 import { ConvertButton } from "./convert.tsx";
-import { agentNews, alarm, blockedBy, friendly, OUTSIDE, walletNews } from "./news.ts";
+import { agentNews, aiNews, alarm, blockedBy, friendly, OUTSIDE, walletNews } from "./news.ts";
 import { About, AddUsdc, Local, WalletAddress, useAct, useTreasury } from "./parts.tsx";
 import { useSettings } from "./settings.ts";
 import {
-  amount, api, exact, hasApproved, inWallets, onItsWay, recordSpent, setApproved, units, walletWords, type Transfer,
+  amount, api, exact, hasApproved, inWallets, onItsWay, setApproved, units, walletWords, type Transfer,
 } from "./treasury.ts";
 import { Vault } from "./vault.tsx";
 
@@ -96,30 +96,21 @@ function Next({ step }: { step: "approve" | "fund" }) {
 
 /** Money left the wallets. The treasury can't see why, so the owner says whether it was them. */
 function Spent() {
-  const { state, gone, refresh } = useTreasury();
-  const { busy, act, trouble } = useAct(refresh);
+  const { state, gone } = useTreasury();
   const stopped = blockedBy(state) === OUTSIDE;
   return (
     <Card padding={5}>
-      <VStack gap={3}>
-        <HStack justify="between" align="center" gap={4} wrap="wrap">
-          <VStack gap={1} className="spent">
-            <Heading level={2}>Did you spend {exact(gone)}{state.wallets.length === 1 && ` on ${state.wallets[0].name}`}?</Heading>
-            <About>
-              It has left your {walletWords(state)}, bridge fees included.{" "}
-              {stopped ? "Refills have stopped until you record it." : "Record it to make room for more refills."}{" "}
-              {state.status.frozen ? "If it wasn't you, keep transfers frozen." : "If it wasn't you, freeze transfers."}
-            </About>
-          </VStack>
-          <Button
-            label="Yes, record it"
-            variant={stopped ? "primary" : "secondary"}
-            isLoading={busy}
-            onClick={() => act(() => recordSpent(state, gone), `Recorded ${exact(gone)} as spent.`)}
-          />
-        </HStack>
-        {trouble}
-      </VStack>
+      <HStack justify="between" align="center" gap={4} wrap="wrap">
+        <VStack gap={1} className="spent">
+          <Heading level={2}>Did you spend {exact(gone)}{state.wallets.length === 1 && ` on ${state.wallets[0].name}`}?</Heading>
+          <About>
+            It has left your {walletWords(state)}, bridge fees included.{" "}
+            {stopped ? "Refills have stopped until you record it." : "Record it to make room for more refills."}{" "}
+            {state.status.frozen ? "If it wasn't you, keep transfers frozen." : "If it wasn't you, freeze transfers."}
+          </About>
+        </VStack>
+        <Button label="Review it" variant={stopped ? "primary" : "secondary"} href="#funds/record" />
+      </HStack>
     </Card>
   );
 }
@@ -190,15 +181,6 @@ function Agent() {
   const { state, gone, refresh } = useTreasury();
   const { busy, act, trouble } = useAct(refresh);
   const { says, next, last, blocked } = agentNews(state);
-  const floor = units(state.floor), { ai, approved, aiStatus } = state;
-  const aiLine = !aiStatus ? "Unknown"
-    : !aiStatus.configured ? "Off; fixed rule"
-    : aiStatus.state === "degraded"
-      ? `Degraded: ${aiStatus.last?.fallbackReason?.replaceAll("_", " ") ?? "provider error"}`
-      : aiStatus.last
-        ? `${aiStatus.last.by === "ai" ? "AI" : "Rule"}, ${aiStatus.last.latencyMs} ms`
-        : "Ready";
-  const canSpend = units(state.remote) >= 400_000_000n;
   const { ai, wallets } = state;
   return (
     <Card padding={5}>
@@ -220,10 +202,10 @@ function Agent() {
             </VStack>
           </MetadataListItem>
           <MetadataListItem label="Amount set by">
-            <Text>{ai ?? "A fixed rule"}, inside your limits</Text>
-          </MetadataListItem>
-          <MetadataListItem label="AI status">
-            <Text>{aiLine}</Text>
+            <VStack>
+              <Text>{ai ?? "A fixed rule"}, inside your limits</Text>
+              {ai && <Text type="supporting" color="secondary">{aiNews(state)}</Text>}
+            </VStack>
           </MetadataListItem>
         </MetadataList>
         {blocked?.startsWith("a key") && <Button label="Change the agent's key" href="#access" />}
@@ -235,7 +217,7 @@ function Agent() {
           return (w.approved || canSpend) && (
             <Button
               key={w.domain}
-              label={`Spend 40 USDC from the ${w.name} wallet`}
+              label={`Spend 40 USDC${wallets.length > 1 ? ` on ${w.name}` : ""}`}
               isLoading={busy}
               isDisabled={!canSpend}
               tooltip="Only on the local network, to see a refill."
@@ -290,7 +272,7 @@ function Meter({ label, used, limit, note, isGold }: { label: string; used: bigi
         hasValueLabel
         formatValueLabel={() => `${amount(used)} of ${amount(limit)}`}
       />
-      <Text type="supporting" color="secondary">{full ? `Limit reached. ${note}` : note}</Text>
+      <Text type="supporting" color="secondary">{full ? "Limit reached." : `${amount(limit - used)} left.`} {note}</Text>
     </VStack>
   );
 }

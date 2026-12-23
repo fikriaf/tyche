@@ -20,7 +20,7 @@ import { chainOf } from "../../backend/src/chains.ts";
 import { toUnits, usd } from "../../backend/src/treasury.ts";
 import { About, AddUsdc, Address, AmountInput, Local, Setting, WalletAddress, useAct, useTreasury } from "./parts.tsx";
 import {
-  createTreasury, exact, hasApproved, needsPassword, plain, recordSpent, setApproved, setFrozen, setLimits, units,
+  createTreasury, exact, hasApproved, needsPassword, plain, recordSpent, setApproved, setFrozen, setLimits, totalWith, units,
   walletWords, withdrawal, type State,
 } from "./treasury.ts";
 import { Unlock } from "./password.tsx";
@@ -288,10 +288,12 @@ function Withdraw() {
 function Spending() {
   const { state, canAct, gone, refresh } = useTreasury();
   const { busy, act, trouble } = useAct(refresh);
-  const [amount, setAmount] = useState("");
+  // What the owner came to review from the overview.
+  const [amount, setAmount] = useState(canAct && gone ? plain(gone) : "");
   const [wrong, setWrong] = useState<string>();
   const { policy, usage } = state.status;
-  const exposure = units(usage.exposure), back = typed(amount);
+  const exposure = units(usage.exposure), returned = units(usage.returned), limit = units(policy.max_exposure), back = typed(amount);
+  const room = (outside: bigint) => usd(limit > outside ? limit - outside : 0n);
 
   async function save() {
     let [sum, problem] = read(amount);
@@ -325,11 +327,16 @@ function Spending() {
             />
             {canAct && gone > 0n && (
               <HStack gap={3} align="center" wrap="wrap">
-                <Text>It looks like {exact(gone)} has left your {walletWords(state)}.</Text>
-                <Button label="Use this amount" size="sm" onClick={() => {
-                  setAmount(plain(gone));
-                  setWrong(undefined);
-                }} />
+                <Text>
+                  {exact(gone)} has left your {walletWords(state)}, bridge fees included. Your treasury can't tell who spent it, so
+                  check that it was you.
+                </Text>
+                {amount !== plain(gone) && (
+                  <Button label="Use this amount" size="sm" onClick={() => {
+                    setAmount(plain(gone));
+                    setWrong(undefined);
+                  }} />
+                )}
               </HStack>
             )}
           </VStack>
@@ -337,13 +344,16 @@ function Spending() {
           {trouble}
         </Form>
       </Card>
-      <Sums title="After this" worth={back > exposure ? undefined : exposure - back} rows={[
+      <Sums title="After this" rows={[
         ["Counted as outside now", exact(exposure)],
         ["You record", back ? `−${exact(back)}` : exact(0n)],
         ["Still outside", back > exposure ? "More than is outside" : exact(exposure - back)],
+        ["Room for refills now", room(exposure)],
+        ["Room after this", back > exposure ? "More than is outside" : room(exposure - back)],
       ]}>
         <About>
-          Refills stop when {usd(units(policy.max_exposure))} is outside. You have recorded {exact(units(usage.returned))} so far.
+          Recording moves no money. It only changes what your treasury counts. You sign the total of all you recorded:{" "}
+          {exact(returned)} so far, {exact(back > exposure ? returned : totalWith(state, back))} after this.
         </About>
       </Sums>
     </>

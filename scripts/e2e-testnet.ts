@@ -2,8 +2,9 @@
 // Build the contract first (cd smart-contract && stellar contract build), then:
 //   node scripts/e2e-testnet.ts         goes on with the treasury of the last run
 //   node scripts/e2e-testnet.ts --new   makes a new one; the old one's keys stay in .local
-// It starts its own server on port 4100 and stops it at the end. Exit code 2 means that
-// all of it worked except the bridge, because the treasury has too little USDC.
+// It starts its own server on port 4100 and stops it at the end. Exit code 0 means that the
+// server's agent sent a new transfer by itself in this run and it was minted on Base. Exit
+// code 2: all else worked, but that did not happen. The line NOT PROVEN says why.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -53,6 +54,9 @@ delete process.env.OPENROUTER_API_KEY;
 const chain = await import("../backend/src/chain.ts");
 const { circleRemote } = await import("../backend/src/remote.ts");
 const { config } = await import("../backend/src/config.ts");
+
+/** What earlier runs sent proves nothing about this one. */
+const began = Date.now();
 
 const logFile = local("testnet-server.log");
 const log = openSync(logFile, "a", 0o600);
@@ -180,35 +184,45 @@ await must("owner unfreezes again", (t) => calls.setFrozen(t, false), (s) => !s.
 // ---------- the money ----------
 
 const onBase = async () => (await circleRemote.read(target.chain, target, [], treasury)).balance;
+const notProven = (why: string) => {
+  console.log(`NOT PROVEN: the agent acting by itself. ${why}`);
+  process.exitCode = 2;
+};
 const quote = await circleRemote.fee(target.chain, AMOUNT).catch((e) => e as Error);
 const circle = quote instanceof Error ? `gives no quote: ${quote.message}` : `quotes ${exact(quote)} USDC`;
 console.log(`    Circle's API ${circle}`);
 console.log(`    the server's agent says: ${s.thought}`);
 
-if (!(quote instanceof Error) && (s.transfers.length || BigInt(s.balance) >= AMOUNT)) {
-  // The server's agent gets its quote, so it sends by itself, maybe before this line.
+/** Sent by the server's agent in this run, maybe before this line. */
+const fresh = async () => (await api("state")).transfers.find((t: { at: number; status: string }) => t.at >= began && t.status !== "failed");
+const sent = quote instanceof Error ? undefined : await until("a new transfer", 120, fresh).catch(() => undefined);
+if (sent) {
   const t = await until("the agent's transfer to arrive", 1_800, async () => {
-    const [t] = (await api("state")).transfers;
+    const t = await fresh();
     return t?.status === "arrived" && t;
   });
-  pass("the agent topped up the Base wallet", `${exact(t.amount)} USDC  ${t.hash}`);
-} else if (BigInt(s.balance) >= AMOUNT) {
+  // Not only the server's word: Circle's message for this very transaction, and Base saying that it was used.
+  const { minted } = await circleRemote.read(target.chain, target, [{ hash: t.hash, recipient: toHex(wallet) }], treasury);
+  assert.deepEqual(minted, [t.hash], "Base has not minted this transfer");
+  pass("the agent topped up the Base wallet by itself", `${exact(t.amount)} USDC  ${t.hash}`);
+} else if (BigInt(s.balance) < AMOUNT) {
+  const reason = await chain.refusal(payer, await transfer(saved().agentSeed), []);
+  assert.ok(reason, "the treasury let more out than it has");
+  notProven(`Circle ${circle}. And the bridge was not tried: the treasury has ${exact(s.balance)} USDC and the test needs ${exact(AMOUNT)}.`);
+  console.log(`    The same transfer with the agent's real key, simulated, stops at: ${reason}`);
+  console.log(`    Run scripts/testnet-usdc.sh ${treasury}, then this again without --new`);
+} else if (!(quote instanceof Error)) notProven(`Circle gives a quote, but the agent sent nothing new in two minutes: ${(await api("state")).thought}`);
+else {
   // Without a quote the server's agent does not send, so this sends in its place, with its key.
+  notProven(`Circle ${circle}. So this script signs a transfer with the agent's key instead:`);
   const before = await until("the Base balance", 60, async () => ({ usdc: await onBase() }));
   const { hash } = await chain.submit(payer, await transfer(saved().agentSeed));
-  pass("USDC burned on Stellar for the Base wallet", `ledger ${(await chain.server.getTransaction(hash) as any).ledger}  ${hash}`);
+  pass("sent by this script: USDC burned on Stellar for the Base wallet", `ledger ${(await chain.server.getTransaction(hash) as any).ledger}  ${hash}`);
   const after = await until("the money on Base", 1_800, async () => {
     const now = await onBase();
     return now > before.usdc && now;
   });
-  pass("USDC arrived on Base", `${exact(before.usdc)} -> ${exact(after)} USDC in ${baseWallet}`);
-} else {
-  const reason = await chain.refusal(payer, await transfer(saved().agentSeed), []);
-  assert.ok(reason, "the treasury let more out than it has");
-  console.log(`NOT RUN: the bridge. The treasury has ${exact(s.balance)} USDC and the test needs ${exact(AMOUNT)}.`);
-  console.log(`    The same transfer with the agent's real key, simulated, stops at: ${reason}`);
-  console.log(`    Run scripts/testnet-usdc.sh ${treasury}, then this again without --new`);
-  process.exitCode = 2;
+  pass("sent by this script: USDC arrived on Base", `${exact(before.usdc)} -> ${exact(after)} USDC in ${baseWallet}`);
 }
 
 // ---------- what anyone can look up ----------
@@ -216,5 +230,5 @@ if (!(quote instanceof Error) && (s.transfers.length || BigInt(s.balance) >= AMO
 const { events } = await chain.server.getEvents({ startLedger: start, filters: [{ type: "contract", contractIds: [treasury] }], limit: 100 });
 console.log(`\nEvents of ${treasury} in this run, from the network:`);
 for (const e of events) console.log(`    ledger ${e.ledger}  ${String(scValToNative(e.topic[0])).padEnd(16)} ${e.txHash}`);
-console.log(process.exitCode ? "everything worked except what is marked NOT RUN" : "everything worked");
+console.log(process.exitCode ? "everything worked except what is marked NOT PROVEN" : "everything worked");
 process.exit();

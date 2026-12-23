@@ -1,7 +1,7 @@
 // The real server in a process of its own, for tests that ask it over http. Its clock can be moved. Only Stellar is a
 // stand-in, which knows one treasury.
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, request, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
@@ -64,6 +64,12 @@ export class App {
     }));
   }
   file = (end = "") => join(folder, `${this.network}${end}.json`);
+  /** Who did what, as the server wrote it down. */
+  activity = (): any[] => readFileSync(this.file("-activity") + "l", "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  clean() {
+    this.process.kill("SIGKILL");
+    for (const end of [".json", "-account.json", "-activity.jsonl"]) rmSync(join(folder, `${this.network}${end}`), { force: true });
+  }
 
   async start() {
     if (!this.port) {

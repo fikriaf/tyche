@@ -475,6 +475,7 @@ Mainnet is refused in `config.ts`.
 | Money, limits and payees of the agent's purse | The purse contract | Like the treasury |
 | Agent's key, fee payer, transfers, withdrawals, payments, the purse's address, theft alarm, money history | `.local/<network>.json` on the server | The agent stops. A new server doesn't know the treasury: see [SECURITY.md](../SECURITY.md#in-an-emergency) |
 | Name, password hash | `.local/<network>-account.json` on the server | Sign up again with a new code. Deleting it on purpose [resets the password](../README.md#signing-in) |
+| Who did what | `.local/<network>-activity.jsonl` on the server | Nobody can tell any more who changed what. Nothing else depends on it |
 | People of a team, their roles and passwords | Supabase's database | Without any admin in it, the server prints a new code when it starts. The owner's key still signs in |
 | Sessions, wrong passwords, the setup code | The server's memory, sessions only as hashes | Sign in again |
 | The request that waits for the signer app | The server's memory | Choose the action again |

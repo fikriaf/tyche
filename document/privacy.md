@@ -13,6 +13,7 @@ Whoever runs a server decides why and how it is used, so in the words of the sta
 | The same email address in Supabase's audit log | Supabase writes it by itself | The table `auth.audit_log_entries`, and the log of Supabase's container | **Stays after the person is removed.** [Turn off the table](deployment.md#a-team). The container's log goes with the container |
 | Who is signed in | Sessions | The server's memory | A week at most, or until the server restarts |
 | IP addresses that typed a wrong password or a wrong link | Slowing down guesses | The server's memory | Until the next try after an hour, or a restart |
+| Who did what: the id of the person, the time and the change. For an address that guessed passwords, the IP address | Telling later what happened | `.local/<network>-activity.jsonl` on the server | The last one to two megabytes. After someone is deleted, their id leads to nobody |
 | Two cookies: the session, and a mark that this browser knew the password | Signing in | The browser | A week and a year |
 | Profile: name, photo, a line about you, links | Shown in your own dashboard | The browser. It is not sent to the server | Until you delete it. In a team everyone has a profile of their own, also in a shared browser |
 | Wallet addresses, payments, limits | The treasury | A public network, and `.local/<network>.json` | **For good.** Nobody can delete anything from a blockchain, and an address can lead to a person |
@@ -49,7 +50,7 @@ The numbers are those of the 2019 edition. The [2025 edition](https://www.dnv.co
 | Collect and use no more than needed | A.7.4.1, A.7.4.2, A.7.4.4 | Done. The model gets amounts only, and the profile stays in the browser |
 | Tell people what is kept | A.7.3.2, A.7.3.3 | Partly. The docs say it, and the page behind an invitation links there. Who runs the server, and how to reach them, is not shown |
 | Access, correction, deletion | A.7.3.6, A.7.3.9 | Partly, by asking an admin. Nothing on a blockchain can be deleted |
-| How long things stay | A.7.4.7, A.7.4.8 | Partly. Supabase's audit log needs a setting, and logs and backups are up to whoever runs the server |
+| How long things stay | A.7.4.7, A.7.4.8 | Partly. Supabase's audit log needs a setting, and logs and backups are up to whoever runs the server. The activity file has a largest size, not a date |
 | Protection on the way | A.7.4.9 | Done with https in front. Without it only on your own computer |
 | No automated decisions about people | A.7.3.10 | Not relevant: the agent decides about amounts |
 | Legal basis, records, contracts, transfers to other countries, impact assessment | A.7.2.2, A.7.2.5, A.7.2.6, A.7.2.8, A.7.5.1 to A.7.5.3 | Open. Only whoever runs the server can do these. The tables above are a start for the records |

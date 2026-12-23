@@ -3,7 +3,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHmac, randomBytes } from "node:crypto";
-import { rmSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, beforeEach, test } from "node:test";
@@ -83,10 +82,7 @@ before(async () => {
 after(() => {
   rpc.close();
   between.close();
-  for (const one of [app, open]) {
-    one?.process.kill("SIGKILL");
-    if (one) rmSync(one.file(), { force: true });
-  }
+  for (const one of [app, open]) one?.clean();
   try {
     docker("rm", "--force", "--volumes", `${id}-auth`, `${id}-open`, `${id}-db`);
   } finally {
@@ -246,7 +242,11 @@ test("while Supabase is away, sessions last five minutes and the owner's key sti
 });
 
 test("removing someone ends their session at once and for good", async () => {
-  assert.equal((await post("team/remove", { id: (await person(bob.name)).id }, admin)).code, 200);
+  const { id: his } = await person(bob.name);
+  assert.equal((await post("team/remove", { id: his }, admin)).code, 200);
+  const { who, did, id: whom } = app.activity().at(-1);
+  assert.deepEqual([who, did, whom], [(await person(ada.name)).id, "/api/team/remove", his]);
+  assert.ok(!JSON.stringify(app.activity()).includes("@"), "someone's email address was written down");
   assert.ok(!(await isIn(app, viewer)));
   assert.equal((await signInTo(app, bob)).code, 403);
   assert.equal(await person(bob.name), undefined);

@@ -5,6 +5,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
+import { record } from "./activity.ts";
 import { config } from "./config.ts";
 import { BadRequest, caller, isOwnHost } from "./guard.ts";
 import * as team from "./team.ts";
@@ -114,13 +115,14 @@ function setCookie(req: IncomingMessage, res: ServerResponse, name: string, valu
 }
 const sessionOf = (req: IncomingMessage) => sha(readCookie(req, cookieName(req)));
 
+const nameOf = ({ owner, person }: { owner?: string; person?: team.Person }) => person?.id ?? (owner ? "owner key" : "account");
 /** Nothing without a session. The owner's key and the only account may do what an admin may. */
-export async function whoIs(req: IncomingMessage): Promise<{ role: team.Role; person?: team.Person } | undefined> {
+export async function whoIs(req: IncomingMessage): Promise<{ role: team.Role; person?: team.Person; name: string } | undefined> {
   const id = sessionOf(req), session = sessions.get(id);
   if (!session || isOver(session)) return;
   // The dashboard asks every 2 seconds, and says so when nobody has touched it for a while.
   if (!/[?&]idle$/.test(req.url!)) session.seen = Date.now();
-  if (!session.person) return { role: "admin" };
+  if (!session.person) return { role: "admin", name: nameOf(session) };
   // Someone may have been shut out in Supabase itself.
   if (Date.now() - session.asked > MINUTE) {
     session.asked = Date.now();
@@ -137,7 +139,7 @@ export async function whoIs(req: IncomingMessage): Promise<{ role: team.Role; pe
     }
     if (!sessions.has(id)) return; // signed out or shut out while this one asked
   }
-  return { role: session.person.role!, person: session.person };
+  return { role: session.person.role!, person: session.person, name: nameOf(session) };
 }
 /** Ends every session that another owner's key opened: that key is no longer the owner's. */
 export function keepSessionsOf(owner: string) {
@@ -149,6 +151,7 @@ function open(req: IncomingMessage, res: ServerResponse, by: { owner?: string; p
   const token = random(32), now = Date.now();
   sessions.set(sha(token), { from: now, seen: now, asked: now, sure: now, ...by });
   setCookie(req, res, cookieName(req), token, LONGEST);
+  record(nameOf(by), "signed in");
 }
 
 // ---------- guessing ----------
@@ -167,6 +170,7 @@ async function guess<T>(who: string, lane: string, attempt: () => Promise<T>): P
   busy.add(lane);
   try {
     wrong.set(who, { count: count + 1, at: Date.now() });
+    if (count + 1 === FREE) record(who, "used up the free tries at a password or a link");
     const found = await attempt();
     // In a team one's own password, or link, says nothing about the tries at someone else's from the same address.
     if (config.team && count) wrong.set(who, { count, at });

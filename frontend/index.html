@@ -4,23 +4,61 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#141213" />
-    <title>Tyche Treasury</title>
+    <title>Tyche: a quantum-safe treasury for your USDC</title>
     <meta
       name="description"
-      content="A vault for your USDC, built with quantum computers in mind. An agent keeps your Base wallet topped up, and you set the limits."
+      content="A vault for your USDC, built with quantum computers in mind. An agent keeps your wallets on other chains topped up, and you set the limits."
     />
     <meta property="og:title" content="Tyche Treasury" />
-    <meta property="og:description" content="A vault for your USDC, built with quantum computers in mind. An agent keeps your Base wallet topped up, and you set the limits." />
+    <meta property="og:description" content="A vault for your USDC, built with quantum computers in mind. An agent keeps your wallets on other chains topped up, and you set the limits." />
+    <meta property="og:image" content="https://raw.githubusercontent.com/rade-nugroho/tyche/main/document/brand/images/social-preview.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icon-touch.png" />
+    <link rel="manifest" href="/app.webmanifest" />
+    <link rel="canonical" href="/" vite-ignore />
+    <link rel="alternate" type="text/turtle" href="/ontology.ttl" title="Tyche ontology (OWL)" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "SoftwareApplication",
+            "@id": "https://github.com/rade-nugroho/tyche#app",
+            "name": "Tyche Treasury",
+            "description": "A quantum-safe treasury for USDC on Stellar. An agent keeps wallets on other chains topped up, within limits the owner sets. An early preview that runs on test money.",
+            "applicationCategory": "FinanceApplication",
+            "operatingSystem": "Any",
+            "browserRequirements": "Requires JavaScript",
+            "isAccessibleForFree": true,
+            "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+            "license": "https://spdx.org/licenses/MIT",
+            "softwareHelp": { "@type": "WebPage", "url": "/docs" },
+            "about": [
+              { "@type": "Thing", "name": "Post-quantum cryptography", "sameAs": "https://en.wikipedia.org/wiki/Post-quantum_cryptography" },
+              { "@type": "Thing", "name": "ML-DSA", "sameAs": "https://doi.org/10.6028/NIST.FIPS.204" }
+            ]
+          },
+          {
+            "@type": "SoftwareSourceCode",
+            "name": "Tyche",
+            "codeRepository": "https://github.com/rade-nugroho/tyche",
+            "programmingLanguage": ["Rust", "TypeScript"],
+            "license": "https://spdx.org/licenses/MIT",
+            "targetProduct": { "@id": "https://github.com/rade-nugroho/tyche#app" }
+          }
+        ]
+      }
+    </script>
     <script type="module" src="/src/landing.ts"></script>
   </head>
   <body>
     <canvas id="machine" aria-hidden="true"></canvas>
 
     <header>
-      <a class="brand" href="#top"><img src="/icon.svg" alt="" width="36" height="36" /> Tyche</a>
+      <a class="brand" href="#top"><img src="/logo.svg" alt="Tyche" width="127" height="32" /></a>
       <nav aria-label="Main">
-        <a class="quiet" href="#inside">How it works</a>
+        <a class="quiet" href="/docs">How it works</a>
         <a class="button" href="/dashboard">Open dashboard</a>
       </nav>
     </header>
@@ -29,9 +67,7 @@
       <div id="story">
         <section id="top">
           <div class="copy">
-            <h1>Tyche</h1>
-            <p class="lead">A vault for your USDC, built with quantum computers in mind.</p>
-            <p>An agent keeps your Base wallet topped up. You set the limits.</p>
+            <h1>Keep your digital dollars safe.</h1>
             <div class="actions">
               <a class="button main" href="/dashboard">Open dashboard</a>
               <a class="quiet" href="#start">Skip the tour</a>
@@ -60,13 +96,13 @@
             <div data-part="crown"><dt>Crown</dt><dd>Holds your limits</dd></div>
             <div data-part="lock"><dt>Lock</dt><dd>Checks every key</dd></div>
             <div data-part="core"><dt>Core</dt><dd>Your USDC</dd></div>
-            <div data-part="valve"><dt>Valve</dt><dd>Sends USDC to Base</dd></div>
+            <div data-part="valve"><dt>Valve</dt><dd>Sends USDC to your wallets</dd></div>
           </dl>
         </section>
 
         <section id="refill">
           <div class="copy">
-            <h2>Running low on Base? It tops you up.</h2>
+            <h2>Running low? It tops you up.</h2>
             <p>
               Drop below <strong class="gold">50 USDC</strong> and you're back at <strong class="gold">100</strong>. The rest
               stays in the vault.
@@ -86,7 +122,7 @@
             <h2>Set it up once. It runs itself.</h2>
             <ol>
               <li>Create your treasury</li>
-              <li>Approve your Base wallet</li>
+              <li>Approve your wallets</li>
               <li>Add USDC. The agent does the rest</li>
             </ol>
             <div class="actions"><a class="button main" href="/dashboard">Open dashboard</a></div>
@@ -98,18 +134,24 @@
     </main>
 
     <footer>
-      <div class="crest">
-        <a class="brand" href="#top"><img src="/icon.svg" alt="" width="52" height="52" /> Tyche</a>
-        <p>Named after the Greek goddess who protected cities. Her crown is a city wall.</p>
-      </div>
+      <p class="promise">Keep your digital dollars safe.</p>
       <nav aria-label="Footer">
-        <a href="#inside">How it works</a>
-        <a href="/docs">Documentation</a>
-        <a href="https://github.com/rade-nugroho/tyche">Source code</a>
-        <a href="https://github.com/rade-nugroho/tyche#status">Project status</a>
+        <div>
+          <h3>Product</h3>
+          <a href="/dashboard">Dashboard</a>
+          <a href="/docs">Documentation</a>
+        </div>
+        <div>
+          <h3>Project</h3>
+          <a href="https://github.com/rade-nugroho/tyche">Source code</a>
+          <a href="https://github.com/rade-nugroho/tyche#status">Status</a>
+          <a href="https://github.com/rade-nugroho/tyche/blob/main/SECURITY.md">Security</a>
+        </div>
       </nav>
+      <a class="giant" href="#top" aria-label="Tyche, back to the top"></a>
       <p class="small">
-        Built for <a href="https://dorahacks.io/hackathon/stellar-hacks-full-orbit/detail">Stellar Hacks: Full Orbit</a>. Test money only.
+        <span>Built for <a href="https://dorahacks.io/hackathon/stellar-hacks-full-orbit/detail">Stellar Hacks: Full Orbit</a></span>
+        <span>Test money only. Open source, MIT license</span>
       </p>
     </footer>
   </body>

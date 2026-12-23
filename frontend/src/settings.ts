@@ -5,8 +5,13 @@ const DEFAULTS = {
   name: "",
   /** A small square picture as a data URL. */
   photo: "",
+  /** A line about the person, and their website. */
+  bio: "",
+  site: "",
   github: "",
   x: "",
+  /** When this browser last saw a backup of the owner key, and of which one (its hash). */
+  backup: null as { key: string; at: number } | null,
   vault: true,
   exactTimes: false,
   alerts: false,
@@ -54,6 +59,16 @@ export const SITES = {
   github: { label: "GitHub", url: "https://github.com/", valid: /^[a-z\d](?:[a-z\d]|-(?=[a-z\d])){0,38}$/i },
   x: { label: "X", url: "https://x.com/", valid: /^\w{1,15}$/ },
 };
+/** A web address, with https:// when the person left it out. */
+export function website(text: string) {
+  const typed = text.trim();
+  if (!typed) return "";
+  try {
+    const url = new URL(/^[a-z][a-z\d+.-]*:/i.test(typed) ? typed : `https://${typed}`);
+    if (/^https?:$/.test(url.protocol) && url.hostname.includes(".") && !url.username) return url.href;
+  } catch {} // not an address at all
+  throw new Error("Enter an address like example.com.");
+}
 /** The username in "name", "@name" or a link to the profile. */
 export function username(site: keyof typeof SITES, text: string) {
   const name = text.trim()

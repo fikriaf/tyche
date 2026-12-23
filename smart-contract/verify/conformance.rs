@@ -58,6 +58,7 @@ fn error(e: Error) -> Outcome {
         Error::OverExposureLimit => model::Error::OverExposureLimit,
         Error::InvalidPolicy => model::Error::InvalidPolicy,
         Error::KeysMustDiffer => model::Error::KeysMustDiffer,
+        Error::AllowanceInUse => model::Error::AllowanceInUse,
     };
     assert_eq!(e as u32, same as u32);
     Outcome::Err(same)
@@ -90,7 +91,7 @@ fn seen(o: Outcome) -> Outcome {
     }
 }
 
-/// 0 = ok, 101..=111 = contract error, 99 = the host aborted.
+/// 0 = ok, 101..=112 = contract error, 99 = the host aborted.
 fn code(o: Outcome) -> u32 {
     match seen(o) {
         Outcome::Ok => 0,
@@ -230,7 +231,7 @@ fn contract_and_model_agree_on_every_step() {
                 }
             };
             let c = w.client();
-            let (name, op, got, line): (&str, Option<Op>, Outcome, String) = match r.below(22) {
+            let (name, op, got, line): (&str, Option<Op>, Outcome, String) = match r.below(23) {
                 0..=10 => {
                     let left_today =
                         m.policy.per_day.saturating_sub(model::usage_now(&m, now).sent_today);
@@ -297,6 +298,16 @@ fn contract_and_model_agree_on_every_step() {
                     if closed {
                         gate.mock_all_auths().pause();
                     }
+                    // The owner gave Circle's contract an allowance by hand.
+                    let in_use = r.one_in(15);
+                    let usdc = TokenClient::new(&w.env, &w.usdc);
+                    let allow = |amount: i128| {
+                        let until = now.sequence + 100;
+                        usdc.mock_all_auths().approve(&w.id, &w.messenger, &amount, &until)
+                    };
+                    if in_use {
+                        allow(5);
+                    }
                     let external_ok = amount <= w.balance() && !closed;
                     let transfer = model::Transfer { amount, max_fee, sequence, valid_until };
                     let op = Op::Bridge {
@@ -304,6 +315,7 @@ fn contract_and_model_agree_on_every_step() {
                         signed,
                         transfer,
                         approved: approved[d],
+                        in_use,
                         external_ok,
                     };
                     w.env.set_auths(&[]);
@@ -311,10 +323,15 @@ fn contract_and_model_agree_on_every_step() {
                     if closed {
                         gate.mock_all_auths().unpause();
                     }
+                    assert_eq!(usdc.allowance(&w.id, &w.messenger), in_use as i128 * 5, "{at}");
+                    if in_use {
+                        allow(0);
+                    }
                     let line = format!(
-                        "bridge {} {} {amount} {d} {max_fee} {sequence} {valid_until} {}",
+                        "bridge {} {} {amount} {d} {max_fee} {sequence} {valid_until} {} {}",
                         k + 1,
                         flag(signed),
+                        flag(in_use),
                         flag(external_ok)
                     );
                     ("bridge", Some(op), got, line)
@@ -445,6 +462,31 @@ fn contract_and_model_agree_on_every_step() {
                         Some(Op::SetOwner { auth, owner: words(&ids[new]), proof_ok }),
                         got,
                         format!("owner {} {} {}", flag(auth), new + 1, flag(proof_ok)),
+                    )
+                }
+                21 => {
+                    let usdc = TokenClient::new(&w.env, &w.usdc);
+                    let coin = StellarAssetClient::new(&w.env, &w.usdc);
+                    let (had, to) = (w.balance(), Address::generate(&w.env));
+                    if r.one_in(4) {
+                        let away = Address::generate(&w.env);
+                        usdc.mock_all_auths().transfer(&w.id, &away, &had);
+                    }
+                    // Circle can freeze the balance.
+                    let external_ok = !r.one_in(4);
+                    coin.mock_all_auths().set_authorized(&w.id, &external_ok);
+                    let balance = w.balance();
+                    sign("withdraw_all", (to.clone(),).into_val(&w.env));
+                    let got = answer(c.try_withdraw_all(&to));
+                    let paid = if got == Outcome::Ok { balance } else { 0 };
+                    assert_eq!((w.balance(), usdc.balance(&to)), (balance - paid, paid), "{at}");
+                    coin.mock_all_auths().set_authorized(&w.id, &true);
+                    coin.mock_all_auths().mint(&w.id, &(had - w.balance()));
+                    (
+                        "withdraw_all",
+                        Some(Op::WithdrawAll { auth, balance, external_ok }),
+                        got,
+                        format!("withdraw {} {balance} {}", flag(auth), flag(external_ok)),
                     )
                 }
                 _ => {

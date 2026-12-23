@@ -1,0 +1,1110 @@
+openapi: 3.1.0
+info:
+  title: Tyche Treasury API
+  version: 0.1.0
+  summary: Read a quantum-safe treasury on Stellar, and pass on what its owner signed.
+  description: |
+    One server holds one treasury. The dashboard uses this same API.
+
+    A session decides who may look and ask. Open one with a password or with the owner's key, and send its cookie along.
+    No session moves money: changing a treasury needs a signature from its owner's key, which the server checks and then
+    the contract.
+
+    - Amounts are strings of digits in units of 0.0000001 USDC: `"10000000"` is 1 USDC.
+    - Times are milliseconds since 1970, in UTC.
+    - `call` and `auth` are Stellar XDR in base64.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: http://127.0.0.1:4000
+    description: The default address
+security:
+  - session: []
+tags:
+  - name: Session
+    description: Who may use this server.
+  - name: Read
+    description: Changes nothing.
+  - name: Change
+    description: Changes something, or asks for it.
+  - name: Test
+    description: For this project's own demos and tests. These can change or go away at any time.
+
+paths:
+  /api/account:
+    get:
+      operationId: getAccount
+      tags: [Session]
+      security: [{}]
+      summary: Ask whether there is an account
+      responses:
+        "200":
+          description: Whether someone signed up. With a session also the name.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [exists]
+                properties:
+                  exists: { type: boolean }
+                  name: { type: string }
+        "403": { $ref: "#/components/responses/OtherSite" }
+        "421": { $ref: "#/components/responses/UnknownHost" }
+        "500": { $ref: "#/components/responses/Fault" }
+
+  /api/account/sign-up:
+    post:
+      operationId: signUp
+      tags: [Session]
+      security: [{}]
+      summary: Create the account
+      description: Creates the one account of this server and signs in. It takes the setup code that only the server's log shows.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code, name, password]
+              properties:
+                code: { type: string, example: 0000-0000-0000-0000-0000 }
+                name: { type: string, minLength: 1, maxLength: 64 }
+                password: { type: string, format: password, minLength: 12, maxLength: 256 }
+      responses:
+        "200":
+          description: Signed up and signed in.
+          headers:
+            Set-Cookie:
+              description: The session. Scripts in a page can't read it.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { type: object, maxProperties: 0 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403":
+          description: The setup code is wrong, or the request came from another site.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: "This is not the setup code. The newest one is in the server's log." }
+        "409":
+          description: There is an account already.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: "This server already has an account. Sign in instead." }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/NotJson" }
+        "421": { $ref: "#/components/responses/UnknownHost" }
+        "500": { $ref: "#/components/responses/Fault" }
+
+  /api/account/sign-in:
+    post:
+      operationId: signIn
+      tags: [Session]
+      security: [{}]
+      summary: Sign in with the password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, password]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 64 }
+                password: { type: string, format: password }
+      responses:
+        "200":
+          description: Signed in.
+          headers:
+            Set-Cookie:
+              description: The session. Scripts in a page can't read it.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { type: object, maxProperties: 0 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403":
+          description: The name or the password is wrong, or the request came from another site.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: "Wrong name or password." }
+        "409":
+          description: There is no account yet.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: "This server has no account yet. Sign up on its dashboard." }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/NotJson" }
+        "421": { $ref: "#/components/responses/UnknownHost" }
+        "429":
+          description: Five wrong tries from this address or browser, or someone else is signing in at this moment.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: "Too many wrong tries. Wait 60 seconds, then try again." }
+        "500": { $ref: "#/components/responses/Fault" }
+
+  /api/account/challenge:
+    get:
+      operationId: getChallenge
+      tags: [Session]
+      security: [{}]
+      summary: Get something to sign
+      responses:
+        "200":
+          description: Good for one minute and one use.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [challenge]
+                properties:
+                  challenge: { type: string }
+        "403": { $ref: "#/components/responses/OtherSite" }
+        "421": { $ref: "#/components/responses/UnknownHost" }
+        "500": { $ref: "#/components/responses/Fault" }
+
+  /api/account/key:
+    post:
+      operationId: signInWithKey
+      tags: [Session]
+      security: [{}]
+      summary: Sign in with the owner's key
+      description: >-
+        The key signs the `Host` header, a line break and the challenge, with ML-DSA-65 and the context
+        `quantum-safe-treasury-v1/sign-in`. The contract does not accept that signature for anything.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [challenge, key, signature]
+              properties:
+                challenge: { type: string }
+                key: { type: string, pattern: "^[0-9a-fA-F]{3904}$", description: The public key in hex. }
+                signature: { type: string, pattern: "^[0-9a-fA-F]{6618}$", description: In hex. }
+      responses:
+        "200":
+          description: Signed in.
+          headers:
+            Set-Cookie:
+              description: The session. Scripts in a page can't read it.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { type: object, maxProperties: 0 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403":
+          description: This key does not own the treasury, the challenge is over, or the request came from another site.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: "This key did not open the server. Its treasury has another owner key, or there is none yet." }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/NotJson" }
+        "421": { $ref: "#/components/responses/UnknownHost" }
+        "500": { $ref: "#/components/responses/Fault" }
+
+  /api/account/password:
+    post:
+      operationId: changePassword
+      tags: [Session]
+      summary: Change the password
+      description: Ends every other session.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password, next]
+              properties:
+                password: { type: string, format: password }
+                next: { type: string, format: password, minLength: 12, maxLength: 256 }
+      responses:
+        "200":
+          description: Changed, with a new session for this browser.
+          headers:
+            Set-Cookie:
+              description: The session. Scripts in a page can't read it.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { type: object, maxProperties: 0 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/SignInFirst" }
+        "403":
+          description: The current password is wrong, or the request came from another site.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: "Wrong name or password." }
+        "409":
+          description: There is no account yet.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: "This server has no account yet. Sign up on its dashboard." }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/NotJson" }
+        "421": { $ref: "#/components/responses/UnknownHost" }
+        "429":
+          description: Five wrong tries from this address or browser, or someone else is signing in at this moment.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: "Too many wrong tries. Wait 60 seconds, then try again." }
+        "500": { $ref: "#/components/responses/Fault" }
+
+  /api/account/sign-out:
+    post:
+      operationId: signOut
+      tags: [Session]
+      summary: Sign out
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+            example: {}
+      responses:
+        "200":
+          description: This session has ended.
+          content:
+            application/json:
+              schema: { type: object, maxProperties: 0 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/SignInFirst" }
+        "403": { $ref: "#/components/responses/OtherSite" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/NotJson" }
+        "421": { $ref: "#/components/responses/UnknownHost" }
+        "500": { $ref: "#/components/responses/Fault" }
+
+  /api/state:
+    get:
+      operationId: getState
+      tags: [Read]
+      summary: Read the treasury
+      description: Balances, limits, usage, and the agent's last 20 transfers and older ones that are still open, newest first.
+      responses:
+        "200":
+          description: The state now. Without a treasury, only the required fields are there.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/State" }
+        "401": { $ref: "#/components/responses/SignInFirst" }
+        "403": { $ref: "#/components/responses/OtherSite" }
+        "421": { $ref: "#/components/responses/UnknownHost" }
+        "500": { $ref: "#/components/responses/Fault" }
+
+  /api/money:
+    get:
+      operationId: getMoney
+      tags: [Read]
+      summary: Read payments
+      description: >-
+        USDC that went in or out, oldest first, at most the last 1,000. It comes from the network's events. Stellar's
+        servers forget those after about a week, so the server saves what it has read.
+      responses:
+        "200":
+          description: The payments. Without a treasury the list is empty.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Money" }
+        "401": { $ref: "#/components/responses/SignInFirst" }
+        "403": { $ref: "#/components/responses/OtherSite" }
+        "421": { $ref: "#/components/responses/UnknownHost" }
+        "500": { $ref: "#/components/responses/Fault" }
+
+  /api/report:
+    get:
+      operationId: getReport
+      tags: [Read]
+      summary: Read the books of a period
+      description: >-
+        What came in, what went out, what it cost and what is left, with an explanation in words. The figures come from
+        the payments of `/api/money` and the server's own records. With an AI model on the server, the model writes the
+        words. It gets the amounts only, and its text is dropped when it holds a number that is not in the figures.
+        Until it is done, and when it fails, a fixed rule writes them.
+      parameters:
+        - { name: period, in: query, required: true, description: What to call this time in the words., schema: { type: string, enum: [day, month, last] } }
+        - { name: from, in: query, required: true, description: The start., schema: { $ref: "#/components/schemas/Time" } }
+        - { name: to, in: query, description: The end. Now when it is missing., schema: { $ref: "#/components/schemas/Time" } }
+      responses:
+        "200":
+          description: The books. Only `since` when nothing is known about this time.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Report" }
+        "400":
+          description: The period or the times make no sense.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: "ask for a period (day, month or last), and from when to when" }
+        "401": { $ref: "#/components/responses/SignInFirst" }
+        "403": { $ref: "#/components/responses/OtherSite" }
+        "409":
+          description: There is no treasury yet.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: create a treasury first }
+        "421": { $ref: "#/components/responses/UnknownHost" }
+        "500": { $ref: "#/components/responses/Fault" }
+
+  /api/rates:
+    get:
+      operationId: getRates
+      tags: [Read]
+      summary: Read exchange rates
+      description: >-
+        What one US dollar is worth in other currencies, from the European Central Bank through Frankfurter. Only for
+        showing amounts. No limit or transfer uses them.
+      responses:
+        "200":
+          description: The newest rates that the server has, or null until it has some.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/Rates"
+                  - type: "null"
+        "401": { $ref: "#/components/responses/SignInFirst" }
+        "403": { $ref: "#/components/responses/OtherSite" }
+        "421": { $ref: "#/components/responses/UnknownHost" }
+        "500": { $ref: "#/components/responses/Fault" }
+
+  /api/setup:
+    post:
+      operationId: createTreasury
+      tags: [Change]
+      summary: Create the treasury
+      description: Deploys the contract with your public key as its owner. This works once per server and takes about half a minute.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [owner]
+              properties:
+                owner:
+                  type: string
+                  pattern: "^[0-9a-fA-F]{3904}$"
+                  description: An ML-DSA-65 public key in hex. The key has 1,952 bytes.
+      responses:
+        "200":
+          description: The treasury exists.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [treasury]
+                properties:
+                  treasury: { $ref: "#/components/schemas/Contract" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/SignInFirst" }
+        "403": { $ref: "#/components/responses/OtherSite" }
+        "409":
+          description: There is a treasury already, or one is being created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: a treasury already exists }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/NotJson" }
+        "421": { $ref: "#/components/responses/UnknownHost" }
+        "422": { $ref: "#/components/responses/Refused" }
+        "500": { $ref: "#/components/responses/Fault" }
+
+  /api/request:
+    post:
+      operationId: askSigner
+      tags: [Change]
+      summary: Ask the signer app
+      description: >-
+        Leaves a call for the owner's signer app, which shows it in plain words and signs only after a yes. A new request replaces the last one. The outcome appears as `request.answer` in the state.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [call]
+              properties:
+                call: { $ref: "#/components/schemas/Call" }
+                rejected:
+                  type: boolean
+                  description: The signer app sends true when the owner said no to this call.
+      responses:
+        "200":
+          description: The request waits for the signer app, or was marked as rejected.
+          content:
+            application/json:
+              schema: { type: object, maxProperties: 0 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/SignInFirst" }
+        "403": { $ref: "#/components/responses/OtherSite" }
+        "409": { $ref: "#/components/responses/NoTreasury" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/NotJson" }
+        "421": { $ref: "#/components/responses/UnknownHost" }
+        "500": { $ref: "#/components/responses/Fault" }
+
+  /api/owner:
+    post:
+      operationId: sendOwnerCall
+      tags: [Change]
+      summary: Send a call that the owner signed
+      security:
+        - session: []
+        - {}
+      description: >-
+        Passes on the call, pays the network fee and waits for the result. It accepts the owner functions of the
+        treasury and its purse, and USDC transfers out of the treasury. A withdrawal, also of everything, must be signed for at most 1,440 ledgers. About
+        five minutes is usual.
+
+        A freeze that the owner signed and nobody used yet works without a session, so that a lost password never delays it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [call, auth]
+              properties:
+                call: { $ref: "#/components/schemas/Call" }
+                auth:
+                  type: string
+                  contentEncoding: base64
+                  description: The owner's signature, a SorobanAuthorizationEntry as XDR.
+      responses:
+        "200":
+          description: The call went through. It is final.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [hash]
+                properties:
+                  hash: { $ref: "#/components/schemas/Hash" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/SignInFirst" }
+        "403": { $ref: "#/components/responses/OtherSite" }
+        "409":
+          description: >-
+            There is no treasury yet, or this much was sent to this address before. The text says how that ended, or that
+            it can still go through. Nothing was sent now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example:
+                error: >-
+                  This much was sent to this address on Wed, 23 Dec 2026 12:36:09 GMT and went through. Nothing was sent
+                  now. To pay it once more, do it again.
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/NotJson" }
+        "421": { $ref: "#/components/responses/UnknownHost" }
+        "422": { $ref: "#/components/responses/Refused" }
+        "500": { $ref: "#/components/responses/Fault" }
+
+  /api/agent-key:
+    post:
+      operationId: prepareAgentKey
+      tags: [Change]
+      summary: Prepare a new agent key
+      description: >-
+        Makes a new key for the agent and returns its hash. Nothing changes until the owner signs `set_agent` with that
+        hash. Until then, asking again returns the same hash.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+            example: {}
+      responses:
+        "200":
+          description: The new key is ready.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [agent]
+                properties:
+                  agent: { $ref: "#/components/schemas/Hash" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/SignInFirst" }
+        "403": { $ref: "#/components/responses/OtherSite" }
+        "409": { $ref: "#/components/responses/NoTreasury" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/NotJson" }
+        "421": { $ref: "#/components/responses/UnknownHost" }
+        "500": { $ref: "#/components/responses/Fault" }
+
+  /api/purse:
+    post:
+      operationId: createPurse
+      tags: [Change]
+      summary: Create the agent's purse
+      description: >-
+        Deploys a second contract, from which the agent can pay for things on the web. It starts empty and without payees.
+        This works once per server.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+            example: {}
+      responses:
+        "200":
+          description: The purse exists.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [purse]
+                properties:
+                  purse: { $ref: "#/components/schemas/Contract" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/SignInFirst" }
+        "403": { $ref: "#/components/responses/OtherSite" }
+        "409":
+          description: There is no treasury yet, or there is a purse already.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: a purse already exists }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/NotJson" }
+        "421": { $ref: "#/components/responses/UnknownHost" }
+        "422": { $ref: "#/components/responses/Refused" }
+        "500": { $ref: "#/components/responses/Fault" }
+
+  /api/pay:
+    post:
+      operationId: buy
+      tags: [Change]
+      summary: Let the agent buy something
+      description: >-
+        The agent gets a web address, and pays for it from the purse with x402 when it costs money. It pays only a payee
+        that the owner approved, inside the purse's limits. No signature of the owner is needed. This can take up to two
+        minutes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url:
+                  type: string
+                  format: uri
+                  description: A public https address. On the local network also one of the test shop.
+      responses:
+        "200":
+          description: What the service answered.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [body]
+                properties:
+                  body: { type: string, description: The answer as text. It comes from a stranger. }
+                  paid:
+                    type: object
+                    description: The payment. Missing when the service wanted no money.
+                    required: [amount, payTo, status]
+                    properties:
+                      amount: { $ref: "#/components/schemas/Amount" }
+                      payTo: { $ref: "#/components/schemas/StellarAddress" }
+                      status: { $ref: "#/components/schemas/PaymentStatus" }
+                      hash: { $ref: "#/components/schemas/Hash" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/SignInFirst" }
+        "403": { $ref: "#/components/responses/OtherSite" }
+        "409":
+          description: There is no purse yet, or the agent is paying for something else right now.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: create a purse first }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/NotJson" }
+        "421": { $ref: "#/components/responses/UnknownHost" }
+        "422":
+          description: Nothing was bought. The text says why, and whether money was taken.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: The price is 5 USDC. The purse pays at most 1 USDC at once. }
+        "500": { $ref: "#/components/responses/Fault" }
+
+  /api/attack:
+    post:
+      operationId: tryAttack
+      tags: [Test]
+      summary: Try an attack
+      description: >-
+        Signs an attack with the agent's real key and asks the network what the live contract would do. Nothing is sent.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind]
+              properties:
+                kind:
+                  type: string
+                  enum: [over_limit, wrong_address, steal_usdc, raise_limits, forged_signature, purse_over_limit, purse_stranger]
+                  description: The last two are against the purse, which has to exist.
+      responses:
+        "200":
+          description: What the contract said.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [blocked, reason]
+                properties:
+                  blocked: { type: boolean }
+                  reason:
+                    type: [string, "null"]
+                    description: Why it was refused, or null if it was not.
+              example: { blocked: true, reason: OverTransferLimit }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/SignInFirst" }
+        "403": { $ref: "#/components/responses/OtherSite" }
+        "409": { $ref: "#/components/responses/NoTreasury" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/NotJson" }
+        "421": { $ref: "#/components/responses/UnknownHost" }
+        "500": { $ref: "#/components/responses/Fault" }
+
+  /api/demo/spend:
+    post:
+      operationId: spendOnBase
+      tags: [Test]
+      summary: Spend from a wallet
+      description: Works only on a local network, where the money is not real. On testnet it answers 404.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [amount]
+              properties:
+                amount:
+                  type: number
+                  exclusiveMinimum: 0
+                  description: In whole USDC, unlike every other amount here.
+                  example: 40
+                domain:
+                  description: The chain of the wallet that pays. Without it, the first wallet does.
+                  $ref: "#/components/schemas/Domain"
+      responses:
+        "200":
+          description: The wallet paid.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [hash]
+                properties:
+                  hash:
+                    type: string
+                    description: The transaction on the local copy of that chain.
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/SignInFirst" }
+        "403": { $ref: "#/components/responses/OtherSite" }
+        "404":
+          description: The server does not run on a local network.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: only on localnet }
+        "409": { $ref: "#/components/responses/NoTreasury" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/NotJson" }
+        "421": { $ref: "#/components/responses/UnknownHost" }
+        "500": { $ref: "#/components/responses/Fault" }
+
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: tyche4000
+      description: The number is the port in the server's address. Without one there, the name is `tyche`.
+  responses:
+    BadRequest:
+      description: Something in the body is wrong, or the server does not pass this call on.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: invalid JSON }
+    SignInFirst:
+      description: There is no session, or it has ended.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: Sign in first. }
+    OtherSite:
+      description: The browser says that another site sent this request.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: not from another site }
+    NoTreasury:
+      description: There is no treasury yet.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: create a treasury first }
+    TooLarge:
+      description: The body has more than 64,000 characters.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: body too large }
+    NotJson:
+      description: The body was not sent as `application/json`. This stops other sites from posting through a browser.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: send application/json }
+    UnknownHost:
+      description: The server was opened under a name that is not its own. This stops DNS rebinding.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: "open this app by its IP address, localhost or HOST" }
+    Refused:
+      description: The network or the contract refused the call. The text is the reason, such as a name of a contract error.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: UnknownSigner }
+    Fault:
+      description: Something broke in the server or in a service it needs. The server's log has the details.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: "internal error, see the server log" }
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+    Amount:
+      type: string
+      pattern: "^[0-9]+$"
+      description: In units of 0.0000001 USDC. Read it as a big integer.
+      examples: ["10000000"]
+    Count:
+      type: string
+      pattern: "^[0-9]+$"
+      description: A whole number, sent as text because it can be very large.
+    Hash:
+      type: string
+      pattern: "^[0-9a-f]{64}$"
+    Contract:
+      type: string
+      pattern: "^C[A-Z2-7]{55}$"
+      description: The address of a contract on Stellar.
+    Domain:
+      type: integer
+      description: "Circle's number for a chain: 0 Ethereum, 1 Avalanche, 2 Optimism, 3 Arbitrum, 5 Solana, 6 Base, 7 Polygon, 26 Arc."
+    ChainAddress:
+      type: string
+      description: An address in the format of its chain.
+      examples: ["0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"]
+    Time:
+      type: integer
+      description: Milliseconds since 1970, in UTC.
+    Call:
+      type: string
+      contentEncoding: base64
+      description: The contract call, InvokeContractArgs as XDR.
+
+    StellarAddress:
+      type: string
+      pattern: "^[GC][A-Z2-7]{55}$"
+      description: An account or a contract on Stellar.
+    PaymentStatus:
+      type: string
+      enum: [sending, paid, unpaid, forgotten]
+      description: "sending: it can still be taken. unpaid: it never can. forgotten: Stellar's server no longer knows."
+    Purse:
+      type: object
+      description: What the agent may spend on the web. Missing until there is one.
+      required: [address, usdc, limits, paidToday, payees, balance, payments]
+      properties:
+        address: { $ref: "#/components/schemas/Contract" }
+        usdc: { $ref: "#/components/schemas/Contract" }
+        limits:
+          type: object
+          required: [per_payment, per_day]
+          properties:
+            per_payment: { $ref: "#/components/schemas/Amount" }
+            per_day: { $ref: "#/components/schemas/Amount" }
+        paidToday: { $ref: "#/components/schemas/Amount" }
+        payees:
+          type: array
+          description: Whom the agent may pay.
+          items: { $ref: "#/components/schemas/StellarAddress" }
+        balance: { $ref: "#/components/schemas/Amount" }
+        payments:
+          type: array
+          description: The last 20, newest first.
+          items:
+            type: object
+            required: [url, payTo, amount, at, status, delivered]
+            properties:
+              url: { type: string, format: uri }
+              payTo: { $ref: "#/components/schemas/StellarAddress" }
+              amount: { $ref: "#/components/schemas/Amount" }
+              at: { $ref: "#/components/schemas/Time" }
+              status: { $ref: "#/components/schemas/PaymentStatus" }
+              delivered: { type: boolean, description: Whether the service gave what was asked for. }
+              hash: { $ref: "#/components/schemas/Hash" }
+        demo:
+          type: object
+          description: The test shop, on the local network only.
+          required: [payTo, urls]
+          properties:
+            payTo: { $ref: "#/components/schemas/StellarAddress" }
+            urls: { type: array, items: { type: string, format: uri } }
+
+    State:
+      type: object
+      required: [network, passphrase, ledger, sponsor, wallets, ai, thought, transfers]
+      dependentRequired:
+        treasury: [status, balance, oldWallets]
+      properties:
+        network: { type: string, enum: [local, testnet] }
+        passphrase: { type: string, description: The network's name for signing. }
+        ledger: { type: integer, description: The newest ledger. Signatures expire a number of ledgers after it. }
+        sponsor:
+          type: string
+          pattern: "^G[A-Z2-7]{55}$"
+          description: The account that pays network fees. It has no rights in the treasury.
+        wallets:
+          type: array
+          description: The wallets that the agent tops up, one per chain at most.
+          items: { $ref: "#/components/schemas/Wallet" }
+        ai: { type: [string, "null"], description: "The model that picks amounts, or null when the fixed rule does." }
+        thought: { type: string, description: "Why the agent acted or waited last time." }
+        transfers:
+          type: array
+          description: The last 20, and older ones that are still open. Newest first.
+          items: { $ref: "#/components/schemas/Transfer" }
+        treasury: { $ref: "#/components/schemas/Contract" }
+        status: { $ref: "#/components/schemas/Status" }
+        balance:
+          description: USDC in the treasury.
+          $ref: "#/components/schemas/Amount"
+        oldWallets:
+          type: array
+          description: Earlier wallets that the treasury would still pay.
+          items:
+            type: object
+            required: [domain, account]
+            properties:
+              domain: { $ref: "#/components/schemas/Domain" }
+              account: { $ref: "#/components/schemas/ChainAddress" }
+        purse:
+          description: Null while the purse can't be read.
+          oneOf: [{ $ref: "#/components/schemas/Purse" }, { type: "null" }]
+        request:
+          type: object
+          description: What the signer app was last asked to sign. Missing until somebody asks.
+          required: [call]
+          properties:
+            call: { $ref: "#/components/schemas/Call" }
+            answer: { type: string, description: How it ended. Missing while it waits. }
+
+    Wallet:
+      type: object
+      description: From `balance` on, the fields are there only once there is a treasury.
+      required: [domain, name, address, account, floor, target]
+      properties:
+        domain: { $ref: "#/components/schemas/Domain" }
+        name: { type: string, description: The chain. }
+        address: { $ref: "#/components/schemas/ChainAddress" }
+        account:
+          description: Where its USDC is. The same as `address`, and on Solana the wallet's USDC token account.
+          $ref: "#/components/schemas/ChainAddress"
+        floor:
+          description: The agent acts when the wallet holds less than this.
+          $ref: "#/components/schemas/Amount"
+        target:
+          description: The agent fills the wallet up to this.
+          $ref: "#/components/schemas/Amount"
+        balance:
+          description: USDC in the wallet, or null when its chain can't be read right now.
+          oneOf:
+            - $ref: "#/components/schemas/Amount"
+            - type: "null"
+        trouble: { type: string, description: Why nothing can arrive in the wallet. Missing when all is well. }
+        onTheWay:
+          description: USDC that left Stellar for this wallet, or may have, and has not arrived yet.
+          $ref: "#/components/schemas/Amount"
+        approved: { type: boolean, description: Whether the owner approved this wallet. }
+        thought: { type: string, description: What the agent last decided about this wallet. Missing until it did. }
+
+    Status:
+      type: object
+      description: What the contract says about itself.
+      required: [owner, agent, usdc, messenger, frozen, policy, usage]
+      properties:
+        owner:
+          description: SHA-256 hash of the owner's public key.
+          $ref: "#/components/schemas/Hash"
+        agent:
+          description: SHA-256 hash of the agent's public key.
+          $ref: "#/components/schemas/Hash"
+        usdc:
+          description: The USDC contract.
+          $ref: "#/components/schemas/Contract"
+        messenger:
+          description: Circle's bridge contract.
+          $ref: "#/components/schemas/Contract"
+        frozen: { type: boolean, description: Whether the agent's transfers are frozen. }
+        policy:
+          type: object
+          description: The limits that the owner set.
+          required: [per_transfer, per_day, max_exposure, max_fee]
+          properties:
+            per_transfer: { $ref: "#/components/schemas/Amount" }
+            per_day: { $ref: "#/components/schemas/Amount" }
+            max_exposure:
+              description: How much may be outside Stellar at once.
+              $ref: "#/components/schemas/Amount"
+            max_fee: { $ref: "#/components/schemas/Amount" }
+        usage:
+          type: object
+          required: [day, sent_today, exposure, returned, transfers]
+          properties:
+            day:
+              description: Days since 1970.
+              $ref: "#/components/schemas/Count"
+            sent_today: { $ref: "#/components/schemas/Amount" }
+            exposure:
+              description: How much is outside Stellar now.
+              $ref: "#/components/schemas/Amount"
+            returned:
+              description: How much the owner recorded as spent or sent back, since the start.
+              $ref: "#/components/schemas/Amount"
+            transfers:
+              description: How many transfers the agent made. The next one carries this number.
+              $ref: "#/components/schemas/Count"
+
+    Transfer:
+      type: object
+      required: [hash, amount, domain, why, by, at, sequence, validUntil, status]
+      properties:
+        hash: { $ref: "#/components/schemas/Hash" }
+        amount:
+          description: What left the treasury, fee included.
+          $ref: "#/components/schemas/Amount"
+        domain: { $ref: "#/components/schemas/Domain" }
+        why: { type: string, description: "The reason. A model writes its own, so don't take that text for a fact." }
+        by: { type: string, enum: [rule, ai] }
+        at: { $ref: "#/components/schemas/Time" }
+        sequence: { type: integer, description: Its number in the treasury. }
+        validUntil: { type: integer, description: The last ledger it can land in. }
+        terms: { type: string, description: Everything it says as one text. }
+        status:
+          type: string
+          enum: [sending, burned, undelivered, arrived, failed]
+          description: >-
+            sending: the outcome is not known yet. burned: it left Stellar. undelivered: Circle did not pass it on.
+            arrived: it is on the other chain. failed: it never left.
+
+    Money:
+      type: object
+      required: [since, balance, list]
+      properties:
+        since:
+          description: Where the history starts. Nothing is known about the time before.
+          $ref: "#/components/schemas/Time"
+        balance: { $ref: "#/components/schemas/Amount" }
+        list:
+          type: array
+          maxItems: 1000
+          items:
+            type: object
+            required: [hash, id, at, amount, out, other]
+            properties:
+              hash: { $ref: "#/components/schemas/Hash" }
+              id: { type: string, description: The event. One transaction can hold several. }
+              at: { $ref: "#/components/schemas/Time" }
+              amount: { $ref: "#/components/schemas/Amount" }
+              out: { type: boolean, description: True when it left the treasury. }
+              other: { type: [string, "null"], description: "The address on the other side, or null when USDC was made or destroyed." }
+              refill:
+                description: The chain that the agent sent it to. Missing on all other payments.
+                $ref: "#/components/schemas/Domain"
+
+    Report:
+      type: object
+      required: [since]
+      dependentRequired:
+        books: [text, by, isWriting]
+      properties:
+        since:
+          description: Where the history starts. Nothing is known about the time before.
+          $ref: "#/components/schemas/Time"
+        books:
+          type: object
+          description: opening + cameIn - refills - toPurse - withdrawn = closing.
+          required: [from, to, opening, cameIn, refills, toPurse, withdrawn, closing, fees, bought, result]
+          properties:
+            from:
+              description: The start, or `since` when that is later.
+              $ref: "#/components/schemas/Time"
+            to: { $ref: "#/components/schemas/Time" }
+            opening: { $ref: "#/components/schemas/Amount" }
+            cameIn: { $ref: "#/components/schemas/Amount" }
+            refills:
+              description: What the agent sent to the wallets, bridge fees included.
+              $ref: "#/components/schemas/Amount"
+            toPurse: { type: string, pattern: "^-?\\d+$", description: "What went to the agent's purse less what came back, in units of 0.0000001 USDC." }
+            withdrawn: { $ref: "#/components/schemas/Amount" }
+            closing: { $ref: "#/components/schemas/Amount" }
+            fees:
+              description: What the bridge could keep of the refills at most.
+              $ref: "#/components/schemas/Amount"
+            bought:
+              description: What the agent paid to web services from its purse.
+              $ref: "#/components/schemas/Amount"
+            result: { type: string, pattern: "^-?\\d+$", description: "cameIn - withdrawn - fees - bought, in units of 0.0000001 USDC." }
+            daysLeft: { type: integer, description: "How long the treasury lasts at this pace. Missing for less than three days, and for more than a year." }
+        text: { type: string, description: The books in words. }
+        by: { type: string, enum: [ai, rule], description: Who wrote the words. }
+        isWriting: { type: boolean, description: The model is still writing. Ask again in a few seconds. }
+
+    Rates:
+      type: object
+      required: [date, rates]
+      properties:
+        date: { type: string, format: date }
+        rates:
+          type: object
+          description: Currency codes, and what one US dollar is worth in each.
+          propertyNames: { pattern: "^[A-Z]{3}$" }
+          additionalProperties: { type: number, exclusiveMinimum: 0 }
+          examples: [{ EUR: 0.92, IDR: 18430 }]

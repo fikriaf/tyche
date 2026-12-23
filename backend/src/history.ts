@@ -25,13 +25,14 @@ export function movement(event: Event, treasury: string): Movement | null {
   const from = kind === "mint" ? null : first;
   const to = kind === "mint" ? first : kind === "transfer" ? second : null;
   if (from === to) return null; // the treasury paid itself
-  const value = scValToNative(event.value);
+  const value = scValToNative(event.value), amount = String(value.amount ?? value); // a map when the payment has a memo
+  if (amount === "0") return null; // anyone can send nothing in anyone's name
   const out = from === treasury;
   return {
     id: event.id,
     hash: event.txHash,
     at: Date.parse(event.ledgerClosedAt),
-    amount: String(value.amount ?? value), // a map when the payment has a memo
+    amount,
     out,
     other: out ? to : from,
   };

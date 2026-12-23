@@ -2,9 +2,12 @@
 import { Banner } from "@astryxdesign/core/Banner";
 import { ArrowLeftRight, KeyRound, Landmark, Server, Wallet } from "lucide-react";
 import owner from "../../../examples/owner.ts?raw";
+import session from "../../../examples/session.ts?raw";
 import table from "../../../examples/export.ts?raw";
 import watch from "../../../examples/watch.ts?raw";
-import { A, C, Code, Facts, HERE, P, REPO, Request, Way, type Page } from "./pieces.tsx";
+import { CHAINS } from "../../../backend/src/chains.ts";
+import { both } from "../news.ts";
+import { A, C, Code, Facts, HERE, P, REPO, Request, SignIn, Way, type Page } from "./pieces.tsx";
 
 export const developers: Record<string, Page> = {
   developers: {
@@ -14,12 +17,12 @@ export const developers: Record<string, Page> = {
     parts: [
       { id: "pieces", title: "How the pieces fit", body: (
         <>
-          <Way label="From the owner key to the Base wallet" stops={[
+          <Way label="From the owner key to your wallet" stops={[
             { icon: KeyRound, name: "Owner key", text: "In the signer app or your script. Signs what the owner wants.", side: "safe" },
             { icon: Server, name: "Server", text: "Runs the agent and the API. Pays network fees.", side: "safe" },
             { icon: Landmark, name: "Treasury contract", text: "Holds the USDC and checks every signature and limit.", side: "safe" },
-            { icon: ArrowLeftRight, name: "Circle's bridge", text: "Burns USDC on Stellar, mints it on Base.", side: "out" },
-            { icon: Wallet, name: "Base wallet", text: "An ordinary wallet.", side: "out" },
+            { icon: ArrowLeftRight, name: "Circle's bridge", text: "Burns USDC on Stellar, mints it on the other chain.", side: "out" },
+            { icon: Wallet, name: "Your wallet", text: "An ordinary wallet on Base, Ethereum or another chain.", side: "out" },
           ]} />
           <P>
             The server holds the agent's key, and that key only works inside the contract's limits. The account that pays
@@ -29,7 +32,9 @@ export const developers: Record<string, Page> = {
       ) },
       { id: "first", title: "Your first request", body: (
         <>
-          <P>Reading needs no key and no account. This asks the server you are on right now:</P>
+          <P>Reading needs no key, but you have to sign in, with the name and password of the dashboard:</P>
+          <SignIn />
+          <P>Then ask the server you are on right now:</P>
           <Request path="/api/state" />
           <P>The <A href="#api/state">API reference</A> explains every field, and you can send the request from there.</P>
         </>
@@ -48,10 +53,12 @@ export const developers: Record<string, Page> = {
           <Facts head={["Part", "State"]} rows={[
             ["Contract, agent and API", "Work on a local network that runs Circle's own contracts."],
             ["Circle's bridge on testnet", "The contract has sent 10 USDC to Base through the live bridge. The agent hasn't done that by itself there yet."],
+            ["Other chains", "Base and Ethereum work on the local network, Solana in a test with Circle's own programs. Avalanche, Optimism, Arbitrum, Polygon and Arc are set up, but we have sent nothing there yet."],
             ["Signer app", "Works on macOS. Nobody has tried the Windows build yet."],
             ["Automatic freeze", "Works on a local network, 2 to 6 seconds after a theft with the agent's key."],
             ["AI that picks the amount", "Optional. Without a model key, or when the model fails, a fixed rule picks it."],
-            ["Accounts, email, several owners", "Not built."],
+            ["Sign in", "One account per server, with a password or the owner key."],
+            ["Email, several accounts, several owners", "Not built."],
             ["Mainnet", "Not supported. The contract has had no professional audit."],
           ]} />
           <P>
@@ -63,8 +70,8 @@ export const developers: Record<string, Page> = {
         <ul className="points">
           <li>Someone who takes over the server can change the dashboard's page and steal an owner key that is in the browser. The signer app and a script on your own computer don't have that problem.</li>
           <li>An owner signature is good for about five minutes, even if sending it failed. Anyone who has it can still send it, but only once.</li>
-          <li>A refill can leave right before a withdrawal of the full balance and make it fail. Freeze first, then withdraw.</li>
-          <li>The contract can't see Base. The limit for money outside is only right if the owner records spending honestly.</li>
+          <li>A refill can leave right before a withdrawal and make it fail if too little is left. To take everything out, use <C>withdrawAll</C>, which can't fail that way.</li>
+          <li>The contract can't see other chains. The limit for money outside is only right if the owner records spending honestly.</li>
         </ul>
       ) },
     ],
@@ -73,14 +80,15 @@ export const developers: Record<string, Page> = {
   run: {
     group: "Developers",
     title: "Run it yourself",
-    about: "One command starts a local Stellar network, a private copy of Base, the agent and the app.",
+    about: "One command starts a local Stellar network, private copies of Base and Ethereum, the agent and the app.",
     parts: [
       { id: "docker", title: "With Docker only", body: (
         <>
           <P>Docker builds everything and runs it. The first start downloads several gigabytes.</P>
           <Code label="Terminal">{`git clone ${REPO}.git\ncd tyche\ndocker compose up --build`}</Code>
           <P>
-            Then open <C>http://127.0.0.1:4000/dashboard</C>. If port 4000 is taken, put <C>PORT=4001</C> in front. To start
+            Then open <C>http://127.0.0.1:4000/dashboard</C> and sign up with the setup code that the server printed.{" "}
+            <C>docker compose logs app</C> shows it again. If port 4000 is taken, put <C>PORT=4001</C> in front. To start
             over, run <C>docker compose down</C>.
           </P>
         </>
@@ -88,7 +96,7 @@ export const developers: Record<string, Page> = {
       { id: "need", title: "What you need without that", body: (
         <Facts head={["Tool", "Version"]} rows={[
           ["Computer", "macOS or Linux"],
-          ["Docker", "Any, and running. It holds the local Stellar network and the copy of Base."],
+          ["Docker", "Any, and running. It holds the local Stellar network and the copies of Base and Ethereum."],
           ["Node.js", "24.7 or newer"],
           ["Rust", "1.91 or newer"],
           ["Stellar CLI", "30"],
@@ -98,10 +106,22 @@ export const developers: Record<string, Page> = {
         <>
           <Code label="Terminal">{`git clone ${REPO}.git\ncd tyche\nnpm run demo`}</Code>
           <P>
-            Open <C>http://127.0.0.1:4000/dashboard</C> and create the treasury, with the signer app or with a key in the
+            Open <C>http://127.0.0.1:4000/dashboard</C>, sign up with the setup code from the terminal and create the treasury, with the signer app or with a key in the
             browser. It starts with 1,000 USDC of test money. To start over, stop the server and delete{" "}
             <C>.local/local.json</C>.
           </P>
+        </>
+      ) },
+      { id: "password", title: "Reset the sign-in password", body: (
+        <>
+          <P>
+            Whoever controls the server's files can do this. Stop the server, delete the account's file and start the
+            server again. It prints a new setup code for signing up. The treasury, the agent and your owner key stay as
+            they are, and every open session ends.
+          </P>
+          <Code label="Terminal">rm .local/local-account.json    # on testnet: .local/testnet-account.json</Code>
+          <Code label="With Docker">{`docker compose exec app rm .local/local-account.json\ndocker compose restart app\ndocker compose logs app`}</Code>
+          <P>You don't need this for an emergency: the signer app freezes transfers without the password.</P>
         </>
       ) },
       { id: "signer", title: "Build the signer app", body: (
@@ -134,23 +154,24 @@ export const developers: Record<string, Page> = {
           <P>They belong in <C>.env.local</C>, which git ignores. On a local network all of them are optional.</P>
           <Facts head={["Name", "What it does", "Default"]} rows={[
             [<C>STELLAR_NETWORK</C>, <><C>local</C> or <C>testnet</C>.</>, <C>local</C>],
-            [<C>BASE_WALLET</C>, "The wallet on Base that the agent tops up. Testnet needs one, and the owner still has to approve it.", "an address nobody owns"],
-            [<C>AGENT_FLOOR</C>, "The agent acts below this many USDC.", <C>50</C>],
-            [<C>AGENT_TARGET</C>, "The agent fills the wallet up to this many USDC.", <C>100</C>],
+            [<C>BASE_WALLET</C>, <>The wallet on Base that the agent tops up. The same works for {both(CHAINS.slice(1).map((c) => c.name))}, such as <C>ETHEREUM_WALLET</C>. Testnet needs at least one, and the owner still has to approve each.</>, "on the local network, addresses nobody owns on Base and Ethereum"],
+            [<C>AGENT_FLOOR</C>, <>The agent acts below this many USDC. One chain can have its own, such as <C>BASE_FLOOR</C>.</>, <C>50</C>],
+            [<C>AGENT_TARGET</C>, <>The agent fills a wallet up to this many USDC. One chain can have its own, such as <C>BASE_TARGET</C>.</>, <C>100</C>],
+            [<C>BASE_RPC</C>, "Another server to read that chain from. Works for every chain.", "a public one"],
             [<C>AGENT_INTERVAL_MS</C>, "How often the agent looks.", <C>5000</C>],
-            [<C>OPENROUTER_API_KEY</C>, "Secret. Lets an AI model pick the amount, inside the range the rule allows.", "empty"],
+            [<C>OPENROUTER_API_KEY</C>, "Secret. Lets an AI model pick the amount, inside the range the rule allows, and explain the books on the Overview.", "empty"],
             [<C>OPENROUTER_MODEL</C>, "Which model.", <C>deepseek/deepseek-v4.1-flash-1214</C>],
             [<><C>HOST</C>, <C>PORT</C></>, "Where the server listens.", <><C>127.0.0.1</C>, <C>4000</C></>],
           ]} />
-          <Banner status="warning" title="Keep the server on your own computer" description="It has no login, and whoever opens a new one first creates its treasury. Leave HOST at 127.0.0.1." />
+          <Banner status="warning" title="Keep the server on your own computer" description="Leave HOST at 127.0.0.1. Over plain http, others on the network could read your password. If you must reach it from elsewhere, put https in front." />
         </>
       ) },
       { id: "test", title: "Run the tests", body: (
         <>
           <Code label="Terminal" lang="bash">{`npm run check            # types, server and page tests\nnpm run check:contract   # the contract, with real signatures\n(cd signer && cargo test)  # the signer app`}</Code>
           <P>
-            To test everything together, start the demo without creating a treasury and run{" "}
-            <C>node scripts/e2e-local.ts</C> in a second terminal. <C>node scripts/e2e-testnet.ts --new</C> tests a new
+            To test everything together, start the demo without signing up and run{" "}
+            <C>SETUP_CODE=… node scripts/e2e-local.ts</C> in a second terminal, with the code that the demo printed. <C>node scripts/e2e-testnet.ts --new</C> tests a new
             treasury on testnet in about two minutes.
           </P>
         </>
@@ -177,20 +198,22 @@ export const developers: Record<string, Page> = {
         <>
           <P>
             Run this from the folder of the repository, with your key backup beside it. The helpers in{" "}
-            <C>backend/src/treasury.ts</C> build the call and sign it.
+            <C>backend/src/treasury.ts</C> build the call and sign it. The key also signs you in, so it needs no password.
           </P>
           <Code label="freeze.ts" lang="ts">{`import { readFileSync } from "node:fs";
 import { calls, fromHex, invokeArgs, keyFromSeed, signCall } from "./backend/src/treasury.ts";
+import { withKey } from "./examples/session.ts";
 
-const { ownerSeed } = JSON.parse(readFileSync("treasury-owner-key.json", "utf8"));
-const state = await (await fetch("${HERE}/api/state")).json();
+const key = keyFromSeed(fromHex(JSON.parse(readFileSync("treasury-owner-key.json", "utf8")).ownerSeed));
+const session = await withKey("${HERE}", key);
+const state = await (await fetch("${HERE}/api/state", { headers: session })).json();
 
 const call = calls.setFrozen(state.treasury, true);
-const auth = await signCall(keyFromSeed(fromHex(ownerSeed)), state.treasury, call, state);
+const auth = await signCall(key, state.treasury, call, state);
 
 const answer = await fetch("${HERE}/api/owner", {
   method: "POST",
-  headers: { "content-type": "application/json" },
+  headers: { "content-type": "application/json", ...session },
   body: JSON.stringify({ call: invokeArgs(call).toXdr("base64"), auth: auth.toXdr("base64") }),
 });
 console.log(await answer.json());`}</Code>
@@ -202,11 +225,12 @@ console.log(await answer.json());`}</Code>
           <P>Amounts are <C>bigint</C> in units of 0.0000001 USDC. The constant <C>USDC</C> in the same file is one whole USDC.</P>
           <Facts head={["Helper", "What it does"]} rows={[
             [<C>calls.setFrozen(treasury, true)</C>, <>Stops every refill. <C>false</C> allows them again.</>],
-            [<C>calls.setDestination(treasury, evmToBytes32("0x…"), true)</C>, <>Approves a wallet on Base. <C>false</C> removes it.</>],
+            [<C>calls.setDestination(treasury, 6, toBytes32(6, "0x…"), true)</C>, <>Approves a wallet on Base, which is <A href="#networks/domains">chain number</A> 6. <C>false</C> removes it.</>],
             [<C>calls.setPolicy(treasury, policy)</C>, "Replaces all four limits at once, so send the ones you want to keep too."],
             [<C>calls.recordReturn(treasury, total)</C>, <>Records spent money. <C>total</C> counts from the start, so signing the same total twice changes nothing.</>],
             [<C>calls.setAgent(treasury, hash)</C>, <>Gives the agent another key. The server makes one and tells you its hash: see <A href="#api/agent-key">Change the agent's key</A>.</>],
             [<C>calls.withdraw(treasury, usdc, to, amount)</C>, <>Sends USDC to a Stellar address. <C>usdc</C> is <C>status.usdc</C> from <C>/api/state</C>.</>],
+            [<C>calls.withdrawAll(treasury, to)</C>, "Sends all the USDC that is there when it lands. Signed again, it also sends what came in since."],
           ]} />
         </>
       ) },
@@ -253,19 +277,24 @@ console.log(await answer.json());`}</Code>
           <P>
             The scripts talk to <C>http://127.0.0.1:4000</C>. Set <C>TYCHE_URL</C> if your server is somewhere else.
           </P>
+          <P>
+            All three sign in with this helper. The two that only read take the name and password of the dashboard from{" "}
+            <C>TYCHE_NAME</C> and <C>TYCHE_PASSWORD</C>, so that you never give them the owner key.
+          </P>
+          <Code label="examples/session.ts" lang="ts">{session.trimEnd()}</Code>
         </>
       ) },
       { id: "watch", title: "Watch a treasury", body: (
         <>
           <P>Prints each refill as it moves and tells you why the agent acts or waits. Send the lines to Telegram or Slack instead, and you have a warning system.</P>
-          <Code label="Terminal">node examples/watch.ts</Code>
+          <Code label="Terminal">TYCHE_NAME=… TYCHE_PASSWORD=… node examples/watch.ts</Code>
           <Code label="examples/watch.ts" lang="ts">{watch.trimEnd()}</Code>
         </>
       ) },
       { id: "export", title: "Export payments", body: (
         <>
           <P>Saves deposits, refills and withdrawals as a CSV file that Excel and Google Sheets open. The network forgets payments after about a week, and the server keeps the ones it has seen.</P>
-          <Code label="Terminal">node examples/export.ts payments.csv</Code>
+          <Code label="Terminal">TYCHE_NAME=… TYCHE_PASSWORD=… node examples/export.ts payments.csv</Code>
           <Code label="examples/export.ts" lang="ts">{table.trimEnd()}</Code>
         </>
       ) },

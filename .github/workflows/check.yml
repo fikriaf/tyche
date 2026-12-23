@@ -28,17 +28,20 @@ jobs:
       - run: npm run check:contract
 
   wasm:
-    name: The contract builds to the hash in the README
+    name: The contracts build to the hashes in the README
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - run: docker build --target contract --tag contract .
-      - run: |
-          hash=$(docker run --rm --entrypoint sha256sum contract /build/target/wasm32v1-none/release/treasury.wasm | cut -d ' ' -f 1)
-          echo "built: $hash"
-          grep -F "$hash" README.md
+      - shell: bash # stops when docker fails, instead of looking for nothing
+        run: |
+          for name in treasury purse; do
+            hash=$(docker run --rm --entrypoint sha256sum contract /build/target/wasm32v1-none/release/$name.wasm | cut -d ' ' -f 1)
+            echo "$name: $hash"
+            grep -F "$hash" README.md
+          done
 
   app:
     name: Backend and frontend

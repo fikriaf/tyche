@@ -26,6 +26,7 @@ pub enum Error {
     OverExposureLimit = 109,
     InvalidPolicy = 110,
     KeysMustDiffer = 111,
+    AllowanceInUse = 112,
 }
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -82,13 +83,14 @@ pub struct Ledger {
 
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 pub enum Op {
-    /// `approved`: the destination is on the list. `external_ok`: the token and
-    /// the messenger accept the burn.
+    /// `approved`: the destination is on the list. `in_use`: the messenger still has
+    /// an allowance. `external_ok`: the token and the messenger accept the burn.
     Bridge {
         key: Key,
         signed: bool,
         transfer: Transfer,
         approved: bool,
+        in_use: bool,
         external_ok: bool,
     },
     RecordReturn {
@@ -117,6 +119,12 @@ pub enum Op {
         owner: Key,
         proof_ok: bool,
     },
+    /// `balance`: the USDC in the treasury. `external_ok`: the token moves it.
+    WithdrawAll {
+        auth: bool,
+        balance: i128,
+        external_ok: bool,
+    },
 }
 
 pub fn init(owner: Key, agent: Key, policy: Policy, now: Ledger) -> Result<State, Error> {
@@ -144,8 +152,8 @@ pub fn new_state(owner: Key, agent: Key, policy: Policy, now: Ledger) -> State {
 /// A refused or aborted call returns before `*s` is written: the host's rollback.
 pub fn step(s: &mut State, now: Ledger, op: Op) -> Outcome {
     match op {
-        Op::Bridge { key, signed, transfer, approved, external_ok } => {
-            bridge(s, now, key, signed, transfer, approved, external_ok)
+        Op::Bridge { key, signed, transfer, approved, in_use, external_ok } => {
+            bridge(s, now, key, signed, transfer, approved, in_use, external_ok)
         }
         Op::RecordReturn { auth, total } => record_return(s, now, auth, total),
         Op::SetPolicy { auth, policy } => {
@@ -188,9 +196,22 @@ pub fn step(s: &mut State, now: Ledger, op: Op) -> Outcome {
             s.owner = owner;
             Ok
         }
+        Op::WithdrawAll { auth, balance, external_ok } => {
+            if !auth {
+                return Trap;
+            }
+            if balance <= 0 {
+                return Err(Error::InvalidAmount);
+            }
+            if !external_ok {
+                return Trap;
+            }
+            Ok
+        }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn bridge(
     s: &mut State,
     now: Ledger,
@@ -198,6 +219,7 @@ fn bridge(
     signed: bool,
     transfer: Transfer,
     approved: bool,
+    in_use: bool,
     external_ok: bool,
 ) -> Outcome {
     if key != s.agent {
@@ -247,6 +269,9 @@ fn bridge(
     }
     if usage.exposure > policy.max_exposure {
         return Err(Error::OverExposureLimit);
+    }
+    if in_use {
+        return Err(Error::AllowanceInUse);
     }
     if !external_ok {
         return Trap;

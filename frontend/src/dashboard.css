@@ -8,10 +8,17 @@ html { background: #141213; color-scheme: dark; scrollbar-gutter: stable; word-s
 .address { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .address span { display: inline-block; margin-inline-end: 0.35em; }
 
+/* Glass, as on the front page. */
+.astryx-button:not([data-variant="ghost"]) {
+  background-image: linear-gradient(#ffffff38, #ffffff0a 45%, #ffffff00 60%, #ffffff1f);
+  box-shadow: inset 0 1px 0.5px #ffffff80, inset 0 -1px 0.5px #ffffff38, inset 0.375rem 0 0.75rem -0.5rem #ffffff66, inset -0.375rem 0 0.75rem -0.5rem #ffffff66, 0 0.25rem 0.75rem #00000047;
+}
+
 /* ---------- menu ---------- */
 
 .astryx-app-shell-sidenav { border-inline-end: 1px solid var(--color-border); }
-.astryx-side-nav-heading { margin-block: 0.75rem; }
+.home { display: block; width: fit-content; margin: 0.75rem 0.5rem; }
+.home img { display: block; }
 .astryx-side-nav-section { display: grid; gap: 0.25rem; }
 .astryx-side-nav-item { gap: 0.75rem; padding-inline: 0.75rem; color: var(--color-text-secondary); }
 .astryx-side-nav-item svg { width: 1.25rem; height: 1.25rem; }
@@ -33,6 +40,9 @@ html { background: #141213; color-scheme: dark; scrollbar-gutter: stable; word-s
 .money > .base { text-align: end; }
 .money .actions { display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 0.5rem; width: fit-content; margin-top: 0.75rem; }
 .balance { white-space: nowrap; }
+.wallets { display: grid; gap: 0.5rem; margin: 0.75rem 0 0; padding: 0; list-style: none; text-align: start; }
+.wallets li { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 0.75rem; }
+.wallets li > :nth-child(3) { flex-basis: 100%; }
 .spent { flex: 1 1 24rem; max-width: 46rem; }
 .vault { height: 14rem; }
 .vault canvas { display: block; width: 100%; height: 100%; mask-image: linear-gradient(90deg, transparent, #000 15% 85%, transparent), linear-gradient(transparent, #000 15% 85%, transparent); mask-composite: intersect; }
@@ -49,15 +59,15 @@ html { background: #141213; color-scheme: dark; scrollbar-gutter: stable; word-s
 
 .setting, .group { padding: 1.5rem; border: 1px solid var(--color-border); border-radius: var(--radius-container); background: var(--color-background-card); }
 .setting { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 1.25rem 3rem; }
-.setting + .setting { margin-top: 1.25rem; }
+.setting + :is(.setting, .group) { margin-top: 1.25rem; }
 .astryx-stack > .setting + .setting { margin-top: 0; }
 .group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
 .rows { border: 1px solid var(--color-border); border-radius: var(--radius-element); background: var(--color-background-surface); }
 .row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1.5rem; padding: 0.875rem 1rem; }
 .row + .row { border-top: 1px solid var(--color-border); }
 .row > * { flex: 1 1 12rem; min-width: 0; }
-.row > :nth-child(2):not(.end) { flex-grow: 2; }
-.row > :nth-child(2):last-child:not(.end) { margin-inline-end: 3.75rem; } /* in line with rows that have a copy icon */
+.row > :nth-child(2):not(.end) { flex: 2 1 8rem; } /* leaves room for the icons */
+.row > :nth-child(2):last-child:not(.end) { margin-inline-end: 6.25rem; } /* in line with rows that have two icons */
 .row > .end { flex: 0 0 auto; }
 .member { flex-wrap: nowrap; gap: 1rem; }
 .member > * { flex: 1 1 0; }
@@ -68,6 +78,13 @@ html { background: #141213; color-scheme: dark; scrollbar-gutter: stable; word-s
 .row .convert { margin-inline-start: 0; }
 .convert { padding-inline: 0.25rem; color: var(--color-text-accent); text-decoration: underline; text-underline-offset: 0.15em; }
 .person { grid-template-columns: auto minmax(0, 1fr) minmax(14rem, 18rem); align-items: center; gap: 1.25rem 1.5rem; }
+.pattern { grid-column: 1 / -1; display: grid; gap: 0.5rem; margin: 0; }
+.pattern svg { width: 100%; height: 5rem; border-bottom: 1px solid var(--color-border); fill: var(--color-accent); }
+.glance { grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: 1.25rem 2rem; }
+.check > :first-child { flex-basis: 1.5rem; }
+.row.check > :nth-child(2):not(.end) { flex: 1 1 0; margin-inline-end: 0; }
+.check .yes { color: var(--color-text-success); }
+.check .todo { color: var(--color-text-warning); }
 .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .scroll { overflow-x: auto; }
 .rights, .facts { width: 100%; border-collapse: collapse; text-align: start; }
@@ -75,12 +92,19 @@ html { background: #141213; color-scheme: dark; scrollbar-gutter: stable; word-s
 :is(.rights, .facts) thead th { color: var(--color-text-secondary); }
 :is(.rights, .facts) tbody tr { border-top: 1px solid var(--color-border); }
 .rights td { white-space: nowrap; }
+.sums caption { padding-bottom: 0.5rem; text-align: start; }
+.sums :is(th, td) { padding: 0.5rem 0; }
+.sums td { text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sums tfoot :is(th, td) { border-top: 2px solid var(--color-text-primary); font-weight: 600; }
+.told { max-width: 46rem; }
+.sheets { align-items: start; column-gap: 3rem; }
 .rights svg { vertical-align: -0.2em; }
 .rights .yes { color: var(--color-text-success); }
 .rights .no { color: var(--color-text-disabled); }
 .help { margin-top: 0.5rem; padding-top: 0.5rem; border-top: 1px solid var(--color-border); }
 .form { display: grid; gap: 1.25rem; justify-items: start; width: 100%; max-width: 34rem; }
 .form > :not(button, dialog) { width: 100%; }
+.answer { margin: 0; padding: 0.875rem 1rem; max-height: 16rem; overflow: auto; border-radius: var(--radius-element); background: var(--color-background-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* ---------- move funds ---------- */
 
@@ -115,20 +139,34 @@ html { background: #141213; color-scheme: dark; scrollbar-gutter: stable; word-s
 .flow .react-flow { --xy-background-color: transparent; --xy-attribution-background-color: transparent; }
 .flow .react-flow__attribution a { color: var(--color-text-secondary); }
 .flow .react-flow__handle { opacity: 0; pointer-events: none; }
-.flow .react-flow__edge-path { stroke: var(--color-border-emphasized); stroke-width: 2; }
+/* Solid, since lines that share a stretch would look brighter there. */
+.flow { --line: color-mix(in srgb, var(--color-text-secondary) 45%, var(--color-background-card)); width: 100%; min-height: 20rem; max-height: 72svh; }
+.flow .react-flow__edge { cursor: pointer; }
+.flow .react-flow__edge-path { stroke: var(--line); stroke-width: 2; }
 .flow .to-treasury .react-flow__edge-path { stroke: var(--color-accent); }
 .flow .to-base .react-flow__edge-path { stroke: var(--color-warning); }
+.flow .react-flow__edge-textbg { fill: var(--color-background-card); }
+.flow .react-flow__edge-text { fill: var(--color-text-primary); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+.flow :is(.react-flow__node, .react-flow__edge) { transition: opacity 0.2s; }
+.flow .dim { opacity: 0.2; }
 .flow .react-flow__controls { box-shadow: none; }
 .flow .react-flow__controls-button { width: 2rem; height: 2rem; border: 0; background: var(--color-background-popover); color: var(--color-text-primary); fill: currentColor; }
-.spot { display: grid; align-content: center; gap: 0.125rem; width: 100%; height: 100%; padding: 0.5rem 0.875rem; border: 1px solid var(--color-border-emphasized); border-radius: var(--radius-element); background: var(--color-background-surface); color: var(--color-text-primary); font: inherit; line-height: 1.35; text-align: start; }
+.flow .react-flow__controls-button .lucide { fill: none; }
+.map { display: grid; gap: 1rem; }
+.map:fullscreen { grid-template-rows: minmax(0, 1fr) auto; padding: 1rem; background: var(--color-background-card); }
+.map:fullscreen .flow { height: 100%; max-height: none; }
+.map:fullscreen .tracing { max-height: 40svh; overflow-y: auto; }
+.spot { display: grid; cursor: inherit; align-content: center; gap: 0.125rem; width: 100%; height: 100%; padding: 0.5rem 0.875rem; border: 1px solid var(--color-border-emphasized); border-radius: var(--radius-element); background: var(--color-background-surface); color: var(--color-text-primary); font: inherit; line-height: 1.35; text-align: start; }
 .spot strong { overflow: hidden; font-weight: 600; font-variant-numeric: tabular-nums; text-overflow: ellipsis; white-space: nowrap; }
 .spot small, .spot-title { color: var(--color-text-secondary); font-size: 0.8125rem; }
 .spot-title { display: flex; align-items: center; gap: 0.375rem; white-space: nowrap; }
+.spot.row { grid-template-columns: minmax(0, 1fr) auto; column-gap: 0.75rem; align-items: center; }
+.spot.row strong { grid-area: 1 / 2 / span 2; }
+.spot.row small { grid-column: 1; }
 .spot.treasury { border-color: var(--color-accent); }
 .spot.base { border-color: var(--color-warning); }
-button.spot { cursor: pointer; pointer-events: auto; }
-button.spot:is(:hover, [aria-pressed="true"]) { border-color: var(--color-text-primary); }
-button.spot:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.spot:is(:hover, [aria-pressed="true"]) { border-color: var(--color-text-primary); }
+.spot:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 
 /* ---------- chat ---------- */
 
@@ -148,6 +186,10 @@ button.spot:focus-visible { outline: 2px solid var(--color-accent); outline-offs
 .setup .vault { height: min(32rem, 65svh); }
 .flat .setup { grid-template-columns: minmax(0, 40rem); }
 
+/* ---------- signing in ---------- */
+
+.door { max-width: 30rem; margin: 2rem auto; }
+
 .narrow { display: none; }
 @media (max-width: 60rem) {
   .wide { display: none; }
@@ -155,6 +197,9 @@ button.spot:focus-visible { outline: 2px solid var(--color-accent); outline-offs
   .pair, .setting, .funds { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 48rem) {
+  .check { flex-wrap: wrap; }
+  .row.check > :nth-child(2):not(.end) { flex-basis: calc(100% - 2.5rem); }
+  .check > .end { margin-inline-start: 2.5rem; }
   .header .freeze { margin-inline-start: 0; }
   .deposit { grid-template-columns: minmax(0, 1fr); }
   .setting, .group { padding: 1.125rem; }

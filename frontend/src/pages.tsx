@@ -16,18 +16,19 @@ import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import { ArrowDownToLine, ArrowUpFromLine, ReceiptText } from "lucide-react";
-import { usd } from "../../backend/src/treasury.ts";
-import { About, AddUsdc, Address, AmountInput, Local, Setting, useAct, useTreasury } from "./parts.tsx";
+import { chainOf } from "../../backend/src/chains.ts";
+import { toUnits, usd } from "../../backend/src/treasury.ts";
+import { About, AddUsdc, Address, AmountInput, Local, Setting, WalletAddress, useAct, useTreasury } from "./parts.tsx";
 import {
-  createTreasury, exact, needsPassword, plain, recordSpent, setApproved, setFrozen, setLimits, toUnits, units,
-  withdrawal, type State,
+  createTreasury, exact, hasApproved, needsPassword, plain, recordSpent, setApproved, setFrozen, setLimits, units,
+  walletWords, withdrawal, type State,
 } from "./treasury.ts";
 import { Unlock } from "./password.tsx";
 import { Vault } from "./vault.tsx";
 
-const invalid = (message?: string) => (message ? { type: "error" as const, message } : undefined);
+export const invalid = (message?: string) => (message ? { type: "error" as const, message } : undefined);
 /** Reads an amount above zero, or says what is wrong with it. */
-function read(value: string): [units: bigint, wrong?: string] {
+export function read(value: string): [units: bigint, wrong?: string] {
   try {
     const amount = toUnits(value);
     return amount ? [amount] : [0n, "Enter an amount above zero."];
@@ -35,7 +36,7 @@ function read(value: string): [units: bigint, wrong?: string] {
     return [0n, (error as Error).message];
   }
 }
-const Form = ({ onSubmit, children }: { onSubmit: () => void; children: ReactNode }) => (
+export const Form = ({ onSubmit, children }: { onSubmit: () => void; children: ReactNode }) => (
   <form
     noValidate
     className="form"
@@ -58,12 +59,12 @@ export function Setup({ state, refresh }: { state: State; refresh: () => Promise
         {needsPassword() && <Unlock refresh={refresh} />}
         <Heading level={1} type="display-3" id="title" tabIndex={-1}>Create your treasury</Heading>
         <Text as="p" display="block">
-          A vault on Stellar that holds your USDC. Only your owner key can withdraw. An agent keeps your wallet on Base
-          topped up, inside limits you set.
+          A vault on Stellar that holds your USDC. Only your owner key can withdraw. An agent keeps your wallets on
+          other chains topped up, inside limits you set.
         </Text>
         <Text as="p" display="block">
-          The safest place for that key is the signer app. Open it and connect it to <strong>{location.origin}</strong>.
-          That creates your treasury.
+          The safest place for that key is the signer app. Open it, connect it to <strong>{location.origin}</strong> and
+          enter the name and password you signed in with. That creates your treasury.
         </Text>
         <Banner
           status="warning"
@@ -155,9 +156,9 @@ function Add() {
           <span aria-hidden="true"><StatusDot variant={arrived ? "success" : "warning"} label="" isPulsing={!arrived} /></span>
           <Text>{arrived ? `${exact(arrived)} arrived.` : "Waiting for your USDC. This updates by itself."}</Text>
         </HStack>
-        {state.approved
-          ? <About>Your agent uses it to keep your Base wallet topped up.</About>
-          : <About>The agent can't use it until you approve your Base wallet in <Link href="#overview" hasUnderline>Overview</Link>.</About>}
+        {hasApproved(state)
+          ? <About>Your agent uses it to keep your {walletWords(state)} topped up.</About>
+          : <About>The agent can't use it until you approve {state.wallets.length === 1 ? `your ${walletWords(state)}` : "a wallet"} in <Link href="#overview" hasUnderline>Overview</Link>.</About>}
       </Sums>
     </>
   );
@@ -166,11 +167,10 @@ function Add() {
 function Withdraw() {
   const { state, canAct, refresh } = useTreasury();
   const { busy, act, trouble } = useAct(refresh);
-  const freeze = useAct(refresh);
   const [amount, setAmount] = useState("");
   const [to, setTo] = useState("");
   const [wrong, setWrong] = useState<{ amount?: string; to?: string }>({});
-  const [order, setOrder] = useState<{ sum: bigint; to: string; send: () => Promise<unknown> }>();
+  const [order, setOrder] = useState<{ sum: bigint; all: boolean; to: string; send: () => Promise<unknown> }>();
   const holds = units(state.balance), out = typed(amount);
 
   function check() {
@@ -184,12 +184,12 @@ function Withdraw() {
       misplaced = (error as Error).message;
     }
     setWrong({ amount: problem, to: misplaced });
-    if (send && !problem) setOrder({ sum, to: place, send });
+    if (send && !problem) setOrder({ sum, all: sum === holds, to: place, send });
   }
   async function confirm() {
-    const { sum, send } = order!;
+    const { sum, all, send } = order!;
     setOrder(undefined);
-    if (await act(send, `Withdrew ${exact(sum)}.`)) {
+    if (await act(send, all ? "Withdrew everything." : `Withdrew ${exact(sum)}.`)) {
       setAmount("");
       setTo("");
     }
@@ -225,23 +225,6 @@ function Withdraw() {
               </HStack>
             )}
           </VStack>
-          {holds > 0n && out === holds && state.approved && !state.status.frozen && (
-            <Banner
-              status="warning"
-              title="Freeze transfers first"
-              description="A refill can go out before your withdrawal and make it fail."
-              endContent={
-                <Button
-                  label="Freeze transfers"
-                  size="sm"
-                  isDisabled={!canAct}
-                  isLoading={freeze.busy}
-                  onClick={() => freeze.act(() => setFrozen(state, true), "Transfers frozen.")}
-                />
-              }
-            />
-          )}
-          {freeze.trouble}
           <TextInput
             label="To Stellar address"
             description="56 characters, starting with G or C."
@@ -273,7 +256,7 @@ function Withdraw() {
         {order && (
           <Layout
             height="auto"
-            header={<DialogHeader title={`Withdraw ${exact(order.sum)}?`} hasDivider={false} />}
+            header={<DialogHeader title={order.all ? `Withdraw everything, now ${exact(order.sum)}?` : `Withdraw ${exact(order.sum)}?`} hasDivider={false} />}
             content={
               <LayoutContent>
                 <VStack gap={3}>
@@ -281,7 +264,8 @@ function Withdraw() {
                   <Address value={order.to} />
                   <Text as="p" display="block">
                     You can't undo a withdrawal. Check that every character of the address is right.
-                    {holds >= order.sum && ` It leaves ${exact(holds - order.sum)} in the treasury.`}
+                    {order.all ? " If the balance changes before it goes out, the whole new balance goes."
+                      : holds >= order.sum && ` It leaves ${exact(holds - order.sum)} in the treasury.`}
                   </Text>
                 </VStack>
               </LayoutContent>
@@ -320,9 +304,9 @@ function Spending() {
       <Card padding={6}>
         <Form onSubmit={save}>
           <VStack gap={2}>
-            <Heading level={2}>Record money you spent on Base</Heading>
+            <Heading level={2}>Record money you spent{state.wallets.length === 1 && ` on ${state.wallets[0].name}`}</Heading>
             <About>
-              Your treasury can't see what happens on Base. It counts money as outside until you record that you spent it
+              Your treasury can't see what happens on {state.wallets.length === 1 ? state.wallets[0].name : "other chains"}. It counts money as outside until you record that you spent it
               or sent it back. That makes room for more refills.
             </About>
           </VStack>
@@ -341,7 +325,7 @@ function Spending() {
             />
             {canAct && gone > 0n && (
               <HStack gap={3} align="center" wrap="wrap">
-                <Text>It looks like {exact(gone)} has left your Base wallet.</Text>
+                <Text>It looks like {exact(gone)} has left your {walletWords(state)}.</Text>
                 <Button label="Use this amount" size="sm" onClick={() => {
                   setAmount(plain(gone));
                   setWrong(undefined);
@@ -371,7 +355,7 @@ function Spending() {
 const FIELDS = [
   ["per_transfer", "Per transfer, in USDC", undefined],
   ["per_day", "Per day, in USDC", "Resets at midnight UTC, so up to twice this can move around midnight."],
-  ["max_exposure", "Outside at once, in USDC", "Money sent to Base that you have not recorded as spent or sent back."],
+  ["max_exposure", "Outside at once, in USDC", "Money sent to your wallets that you have not recorded as spent or sent back."],
 ] as const;
 type Limit = (typeof FIELDS)[number][0];
 
@@ -430,21 +414,33 @@ export function Rules() {
           {limits.trouble}
         </Form>
       </Setting>
-      <Setting title="Base wallet" about={<About>The agent can only send to a wallet you approved.</About>}>
-        <Address value={state.baseWallet} />
-        <Badge variant={state.approved ? "success" : "warning"} label={state.approved ? "Approved" : "Not approved"} />
-        <Button
-          label={state.approved ? "Remove this wallet" : "Approve this wallet"}
-          isDisabled={!canAct}
-          isLoading={wallet.busy}
-          onClick={() => wallet.act(() => setApproved(state, !state.approved), state.approved ? "Base wallet removed." : "Base wallet approved.")}
-        />
+      <Setting title={state.wallets.length === 1 ? `${state.wallets[0].name} wallet` : "Wallets"} about={
+        <>
+          <About>The agent can only send to a wallet you approved.</About>
+          {state.wallets.length > 1 && <About>The limits count all of them together. When they don't cover every wallet, the emptiest one goes first.</About>}
+        </>
+      }>
+        {state.wallets.map((w) => (
+          <VStack key={w.domain} gap={2} hAlign="start">
+            {state.wallets.length > 1 && <Heading level={3}>{w.name}</Heading>}
+            <WalletAddress wallet={w} />
+            <About>Below {usd(units(w.floor))}, the agent fills it up to {usd(units(w.target))}.</About>
+            <Badge variant={w.approved ? "success" : "warning"} label={w.approved ? "Approved" : "Not approved"} />
+            <Button
+              label={w.approved ? "Remove this wallet" : "Approve this wallet"}
+              isDisabled={!canAct}
+              isLoading={wallet.busy}
+              onClick={() => wallet.act(() => setApproved(state, !w.approved, w), `${w.name} wallet ${w.approved ? "removed" : "approved"}.`)}
+            />
+          </VStack>
+        ))}
         {state.oldWallets!.length > 0 && (
           <About>The agent no longer uses these wallets, but the treasury still lets it pay them:</About>
         )}
         {state.oldWallets!.map((old) => (
-          <VStack key={old} gap={2} hAlign="start">
-            <Address value={old} />
+          <VStack key={`${old.domain} ${old.account}`} gap={2} hAlign="start">
+            <Text weight="medium">On {chainOf(old.domain).name}</Text>
+            <Address value={old.account} />
             <Button label="Remove this old wallet" size="sm" isDisabled={!canAct} isLoading={wallet.busy} onClick={() => wallet.act(() => setApproved(state, false, old), "Old wallet removed.")} />
           </VStack>
         ))}

@@ -2,13 +2,15 @@
 // server runs here against a stand-in for Stellar, so that it can crash at the worst moment.
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
 import { after, before, test } from "node:test";
-import { Address, Keypair, Networks, SorobanDataBuilder, StrKey, TransactionBuilder, nativeToScVal, xdr } from "@stellar/stellar-sdk";
-import { USDC, calls, invokeArgs, keyFromSeed, keyHash, readCall, signCall, toHex, type Call } from "../src/treasury.ts";
+import {
+  Account, Address, Keypair, Networks, Operation, SorobanDataBuilder, StrKey, TransactionBuilder, nativeToScVal, scValToNative, xdr,
+} from "@stellar/stellar-sdk";
+import { USDC, calls, invokeArgs, keyFromSeed, keyHash, readCall, signCall, signIn, toHex, type Call } from "../src/treasury.ts";
 
 const passphrase = Networks.STANDALONE;
 const contract = (n: number) => StrKey.encodeContract(new Uint8Array(32).fill(n));
@@ -18,34 +20,66 @@ const hashOf = (n: number) => new Uint8Array(32).fill(n);
 
 // ---------- Stellar ----------
 
-interface Tx { hash: string; envelope: string; ledger: number; call: Call; nonce: string; until: number }
+interface Tx { hash: string; envelope: string; ledger: number; call: Call; nonce: string; until: number; amount?: bigint }
 const stellar = {
   ledger: 1_000, oldest: 1, landed: [] as Tx[], held: [] as Tx[],
+  balance: 1_000_000n * USDC,
   /** An RPC server that answers from an earlier ledger than the others. */
   behind: 0,
   /** What happens to the next transaction: the server crashes, and the transaction lands, waits or is lost. */
   crash: "" as "" | "lands" | "waits" | "lost",
-  paid: (to: string) => stellar.landed.filter((t) => t.call.contract === usdc && readTo(t) === to).length,
+  /** Somebody saw the next transaction and got the signature in it onto the network first. Ours then fails. */
+  isOvertaken: false, failed: [] as Tx[],
+  payments: (to: string) => stellar.landed.filter((t) => t.amount && payee(t) === to).map((t) => t.amount! / USDC),
+  paid: (to: string) => stellar.payments(to).length,
   later: () => { stellar.ledger += 200; },
 };
-const readTo = (t: Tx) => Address.fromScVal(t.call.args[1]).toString();
+const payee = ({ call }: Tx) => Address.fromScVal(call.args[call.fn === "transfer" ? 1 : 0]).toString();
 
 function read(envelope: string): Tx {
   const tx = TransactionBuilder.fromXdr(envelope, passphrase) as any;
   const { func, auth } = tx.operations[0];
-  const { addressV2 } = auth[0]?.credentials ?? {};
+  const { addressV2 = auth[0]?.credentials.addressWithDelegates?.addressCredentials } = auth[0]?.credentials ?? {};
   return {
     hash: toHex(tx.hash()), envelope, ledger: stellar.ledger, call: readCall(func.invokeContract.toXdr("base64")),
     nonce: String(addressV2?.nonce), until: addressV2?.signatureExpirationLedger,
   };
 }
+/** What anyone can do without a key: the same signature in the other kind of credentials, in a transaction of their own. */
+function rewrapped(envelope: string): Tx {
+  const { func, auth: [{ credentials, rootInvocation }] } = (TransactionBuilder.fromXdr(envelope, passphrase) as any).operations[0];
+  const other = new xdr.SorobanAuthorizationEntry({
+    credentials: xdr.SorobanCredentials.sorobanCredentialsAddressWithDelegates(
+      new xdr.SorobanAddressCredentialsWithDelegates({ addressCredentials: credentials.addressV2, delegates: [] })),
+    rootInvocation,
+  });
+  const theirs = new TransactionBuilder(new Account(Keypair.random().publicKey(), "1"), { fee: "200000", networkPassphrase: passphrase })
+    .addOperation(Operation.invokeHostFunction({ func, auth: [other] })).setTimeout(60).build();
+  return read(theirs.toXdr());
+}
+/** The network's record of a transaction: the nonce of the signature it took. */
+function record({ nonce }: Tx) {
+  const ext = xdr.ExtensionPoint.v0();
+  const data = xdr.LedgerEntryData.contractData(new xdr.ContractDataEntry({
+    ext, contract: new Address(treasury).toScAddress(), key: xdr.ScVal.scvLedgerKeyNonce(new xdr.ScNonceKey({ nonce: BigInt(nonce) })),
+    durability: xdr.ContractDataDurability.temporary, val: xdr.ScVal.scvVoid(),
+  }));
+  const changes = [xdr.LedgerEntryChange.ledgerEntryCreated(new xdr.LedgerEntry({ lastModifiedLedgerSeq: 1, data, ext: xdr.LedgerEntryExt.v0() }))];
+  return xdr.TransactionMeta.v4(new xdr.TransactionMetaV4({
+    ext, txChangesBefore: [], operations: [new xdr.OperationMetaV2({ ext, changes, events: [] })], txChangesAfter: [],
+    sorobanMeta: null, events: [], diagnosticEvents: [],
+  })).toXdr("base64");
+}
 /** Like the network: it takes each signature once, until it expires. */
 const refuses = (t: Tx) =>
-  t.call.fn === "status" ? undefined
+  ["status", "balance", "is_approved"].includes(t.call.fn) ? undefined
     : stellar.ledger > t.until ? "signature has expired"
     : stellar.landed.some((l) => l.nonce === t.nonce) ? "nonce already exists for address" : undefined;
 function land(t: Tx) {
-  if (!refuses(t)) stellar.landed.push({ ...t, ledger: ++stellar.ledger });
+  if (refuses(t)) return;
+  const amount = t.call.fn === "withdraw_all" ? stellar.balance : t.call.fn === "transfer" ? scValToNative(t.call.args[2]) : undefined;
+  stellar.balance -= amount ?? 0n;
+  stellar.landed.push({ ...t, amount, ledger: ++stellar.ledger });
 }
 
 const status = nativeToScVal({
@@ -68,23 +102,31 @@ const methods: Record<string, (p: any) => unknown> = {
     if (error) return { latestLedger: stellar.ledger, error };
     return {
       latestLedger: stellar.ledger, minResourceFee: "1", transactionData: new SorobanDataBuilder().build().toXdr("base64"),
-      results: [{ auth: [], xdr: (tx.call.fn === "status" ? status : xdr.ScVal.scvVoid()).toXdr("base64") }],
+      results: [{ auth: [], xdr: (tx.call.fn === "status" ? status
+        : tx.call.fn === "balance" ? nativeToScVal(stellar.balance, { type: "i128" })
+        : xdr.ScVal.scvBool(true)).toXdr("base64") }],
     };
   },
   sendTransaction({ transaction }) {
     const tx = read(transaction);
     const { crash } = stellar;
     stellar.crash = "";
+    if (stellar.isOvertaken) {
+      stellar.isOvertaken = false;
+      land(rewrapped(transaction));
+      stellar.failed.push(tx);
+      return { status: "PENDING", hash: tx.hash, latestLedger: stellar.ledger, latestLedgerCloseTime: 0 };
+    }
     if (crash) app.kill("SIGKILL");
     if (crash === "waits") stellar.held.push(tx);
     else if (crash !== "lost") land(tx);
     return { status: "PENDING", hash: tx.hash, latestLedger: stellar.ledger, latestLedgerCloseTime: 0 };
   },
   getTransaction({ hash }) {
-    const tx = stellar.landed.find((t) => t.hash === hash && t.ledger >= stellar.oldest);
+    const tx = stellar.landed.find((t) => t.hash === hash && t.ledger >= stellar.oldest), lost = stellar.failed.find((t) => t.hash === hash);
     return {
-      latestLedger: stellar.ledger, oldestLedger: stellar.oldest, status: tx ? "SUCCESS" : "NOT_FOUND",
-      ...(tx && { envelopeXdr: tx.envelope, resultXdr: zeros(20), resultMetaXdr: zeros(8) }),
+      latestLedger: stellar.ledger, oldestLedger: stellar.oldest, status: tx ? "SUCCESS" : lost ? "FAILED" : "NOT_FOUND",
+      ...((tx ?? lost) && { envelopeXdr: (tx ?? lost)!.envelope, resultXdr: zeros(20), resultMetaXdr: tx ? record(tx) : zeros(8) }),
     };
   },
   getEvents({ startLedger, endLedger, filters }) {
@@ -93,12 +135,12 @@ const methods: Record<string, (p: any) => unknown> = {
     const [[, from]] = filters[0].topics;
     assert.equal(from, new Address(treasury).toScVal().toXdr("base64"));
     const seen = stellar.landed.filter((t) =>
-      filters[0].contractIds.includes(t.call.contract) && t.ledger >= startLedger && t.ledger < endLedger && t.ledger <= latestLedger);
+      t.amount !== undefined && filters[0].contractIds.includes(usdc) && t.ledger >= startLedger && t.ledger < endLedger && t.ledger <= latestLedger);
     return {
       latestLedger, oldestLedger: stellar.oldest, cursor: "",
       events: seen.map((t) => ({
-        id: t.hash, type: "contract", ledger: t.ledger, contractId: t.call.contract, txHash: t.hash,
-        topic: [xdr.ScVal.scvSymbol("transfer").toXdr("base64"), from], value: t.call.args[2].toXdr("base64"),
+        id: t.hash, type: "contract", ledger: t.ledger, contractId: usdc, txHash: t.hash,
+        topic: [xdr.ScVal.scvSymbol("transfer").toXdr("base64"), from], value: nativeToScVal(t.amount, { type: "i128" }).toXdr("base64"),
       })),
     };
   },
@@ -124,11 +166,13 @@ const folder = resolve(import.meta.dirname, "../../.local");
 const src = new URL("../src/", import.meta.url);
 let app: ChildProcess;
 let port = 0;
+let session = "";
 
-const api = async (path: string, body?: unknown) => {
-  const res = await fetch(`http://127.0.0.1:${port}/api/${path}`, body === undefined ? {} : {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+const api = async (path: string, body?: unknown, cookie = session) => {
+  const res = await fetch(`http://127.0.0.1:${port}/api/${path}`, body === undefined ? { headers: { cookie } } : {
+    method: "POST", headers: { "content-type": "application/json", cookie }, body: JSON.stringify(body),
   });
+  if (path === "account/key" && res.ok) session = res.headers.getSetCookie()[0].split(";")[0];
   return { ok: res.ok, code: res.status, ...(await res.json()) };
 };
 async function start() {
@@ -144,6 +188,8 @@ async function start() {
     app.stdout!.once("data", () => ready());
     app.once("exit", (code) => fail(new Error(`the server stopped: ${code}`)));
   });
+  const opened = await api("account/key", signIn(key, `127.0.0.1:${port}`, (await api("account/challenge")).challenge));
+  assert.ok(opened.ok, opened.error);
 }
 /** Ends the server that crashed, or this one, and starts it again. */
 async function restart() {
@@ -173,12 +219,12 @@ after(() => {
 });
 
 /** Always a new signature, like the dashboard and like an app that was restarted. */
-const sign = async (to: string) => {
-  const call = calls.withdraw(treasury, usdc, to, 5n * USDC);
+const sign = async (to: string, all = false) => {
+  const call = all ? calls.withdrawAll(treasury, to) : calls.withdraw(treasury, usdc, to, 5n * USDC);
   const auth = await signCall(key, treasury, call, { passphrase, ledger: stellar.ledger });
   return { call: invokeArgs(call).toXdr("base64"), auth: auth.toXdr("base64") };
 };
-const withdraw = async (to: string) => api("owner", await sign(to));
+const withdraw = async (to: string, all = false) => api("owner", await sign(to, all));
 /** The first try: the owner sees an error, and the server has to be started again. */
 async function crashed(to: string, how: typeof stellar.crash, request?: { call: string; auth: string }) {
   request ??= await sign(to);
@@ -186,16 +232,26 @@ async function crashed(to: string, how: typeof stellar.crash, request?: { call: 
   await assert.rejects(api("owner", request), /fetch failed/);
   await restart();
 }
+const SIGNER_KNOWS = readFileSync(new URL("../../signer/src/client.rs", import.meta.url), "utf8").match(/Err\(e\) if e\.starts_with\("(.+?)"\)/)![1];
 /** Nothing was sent, and the owner reads why. */
 function held(reply: any, why: RegExp) {
   assert.equal(reply.code, 409, JSON.stringify(reply));
   assert.match(reply.error, why);
   assert.match(reply.error, /Nothing was sent now/);
+  // The signer app knows by these words that the next try needs a new signature. While the old one can land, it keeps it.
+  assert.equal(reply.error.startsWith(SIGNER_KNOWS), !/can still go through/.test(reply.error), reply.error);
 }
 let next = 100;
 const address = () => contract(next++);
 
 // ---------- the ways to pay twice ----------
+
+test("search engines get whole addresses", async () => {
+  const robots = await fetch(`http://127.0.0.1:${port}/robots.txt`);
+  assert.match(await robots.text(), new RegExp(`Disallow: /api/\nSitemap: http://127.0.0.1:${port}/sitemap.xml`));
+  const map = await fetch(`http://127.0.0.1:${port}/sitemap.xml`);
+  assert.match(await map.text(), new RegExp(`<loc>http://127.0.0.1:${port}/docs</loc>`));
+});
 
 test("landed before a crash: a new tab is told so and nothing is sent", async () => {
   const to = address();
@@ -212,6 +268,29 @@ test("landed, and the signature has expired since", async () => {
   const retry = await withdraw(to);
   assert.equal(stellar.paid(to), 1);
   held(retry, /went through/);
+});
+
+test("somebody else sent the owner's signature first, in another form", async () => {
+  const to = address();
+  stellar.isOvertaken = true;
+  assert.equal((await withdraw(to)).ok, false);
+  assert.equal(stellar.paid(to), 1);
+  stellar.later();
+  const retry = await withdraw(to);
+  assert.equal(stellar.paid(to), 1);
+  held(retry, /went through/);
+});
+
+test("the bytes of a signature in some other transaction don't count as paid", async () => {
+  const { took } = await import("../src/chain.ts");
+  const mine = await sign(address()), other = await sign(address());
+  const tx = (auth: string) => {
+    const { credentials } = xdr.SorobanAuthorizationEntry.fromXdr(auth, "base64") as any;
+    return { resultMetaXdr: xdr.TransactionMeta.fromXdr(record({ nonce: String(credentials.addressV2.nonce) } as Tx), "base64") };
+  };
+  assert.equal(took(tx(mine.auth), mine.auth), true);
+  assert.equal(took(tx(other.auth), mine.auth), false);
+  assert.throws(() => took({ resultMetaXdr: xdr.TransactionMeta.operations([]) }, mine.auth), /can't be read/);
 });
 
 test("not landed yet: the retry can't be paid next to it", async () => {
@@ -266,6 +345,49 @@ test("the signer app is not asked again for what went through", async () => {
   assert.equal(stellar.paid(to), 1);
 });
 
+// The page sends "everything" as a call of its own, so one amount can come in two forms.
+
+test("half of the money: the retry is everything that is left", async () => {
+  const to = address();
+  stellar.balance = 10n * USDC;
+  await crashed(to, "lands");
+  held(await withdraw(to, true), /went through/);
+  assert.deepEqual(stellar.payments(to), [5n]);
+});
+
+test("everything, and new money comes in before the retry", async () => {
+  const to = address();
+  stellar.balance = 5n * USDC;
+  await crashed(to, "lands", await sign(to, true));
+  stellar.balance = 25n * USDC;
+  held(await withdraw(to), /went through/);
+  assert.deepEqual(stellar.payments(to), [5n]);
+});
+
+test("everything, not landed yet: the retry of the amount waits, and is not sent as everything", async () => {
+  const to = address();
+  stellar.balance = 5n * USDC;
+  await crashed(to, "waits", await sign(to, true));
+  stellar.balance = 25n * USDC;
+  held(await withdraw(to), /can still go through/);
+  stellar.later();
+  assert.ok((await withdraw(to)).ok);
+  stellar.held.forEach(land);
+  assert.deepEqual(stellar.payments(to), [5n]);
+});
+
+test("everything, twice", async () => {
+  const to = address();
+  stellar.balance = 5n * USDC;
+  assert.ok((await withdraw(to, true)).ok);
+  stellar.balance = 5n * USDC;
+  held(await withdraw(to, true), /went through/);
+  stellar.ledger++; // they read before they click
+  assert.ok((await withdraw(to, true)).ok);
+  assert.deepEqual(stellar.payments(to), [5n, 5n]);
+  stellar.balance = 1_000_000n * USDC;
+});
+
 // ---------- and what must still work ----------
 
 test("the same withdrawal is paid again once the owner was told of the first", async () => {
@@ -317,9 +439,43 @@ test("an answer from a server that is behind does not count", async () => {
 });
 
 test("a signature that lives for long is not relayed for a withdrawal", async () => {
-  const call = calls.withdraw(treasury, usdc, address(), 5n * USDC);
-  const auth = await signCall(key, treasury, call, { passphrase, ledger: stellar.ledger + 5_000 });
-  assert.equal((await api("owner", { call: invokeArgs(call).toXdr("base64"), auth: auth.toXdr("base64") })).code, 400);
+  for (const call of [calls.withdraw(treasury, usdc, address(), 5n * USDC), calls.withdrawAll(treasury, address())]) {
+    const auth = await signCall(key, treasury, call, { passphrase, ledger: stellar.ledger + 5_000 });
+    assert.equal((await api("owner", { call: invokeArgs(call).toXdr("base64"), auth: auth.toXdr("base64") })).code, 400);
+  }
+});
+
+test("a mistyped BASE_WALLET stops the server, and correcting it is enough", async () => {
+  const good = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed";
+  process.env.BASE_WALLET = good.replace("5", "6");
+  await assert.rejects(restart(), /the server stopped/);
+  process.env.BASE_WALLET = good;
+  await start();
+  assert.equal((await api("state")).code, 200);
+  delete process.env.BASE_WALLET;
+});
+
+// Every signature that landed can be read on the chain, so anyone can send it here again.
+test("without a session a freeze works, but nobody can replay an old one or touch a withdrawal", async () => {
+  const freeze = invokeArgs(calls.setFrozen(treasury, true)).toXdr("base64");
+  const signed = async () => ({
+    call: freeze, auth: (await signCall(key, treasury, calls.setFrozen(treasury, true), { passphrase, ledger: stellar.ledger })).toXdr("base64"),
+  });
+  const old = await signed();
+  assert.ok((await api("owner", old, "")).ok);
+
+  await api("request", { call: freeze });
+  assert.equal((await api("owner", old, "")).code, 401);
+  assert.equal((await api("state")).request.answer, undefined, "a new freeze looks done, and is not");
+  assert.ok((await api("owner", await signed(), "")).ok);
+
+  const to = address(), lost = await sign(to);
+  assert.equal((await api("owner", lost, "")).code, 401);
+  assert.equal(stellar.paid(to), 0);
+  await crashed(to, "lands", lost);
+  assert.equal((await api("owner", lost, "")).code, 401);
+  held(await withdraw(to), /went through/); // still the first time that the owner hears it
+  assert.equal(stellar.paid(to), 1);
 });
 
 test("harmless calls can be repeated as before", async () => {
@@ -330,4 +486,8 @@ test("harmless calls can be repeated as before", async () => {
   };
   assert.ok((await freeze()).hash);
   assert.ok((await freeze()).hash);
+});
+
+test("a public key that is no key is refused, not a crash", async () => {
+  for (const owner of [undefined, "", "xy".repeat(1952), "ab".repeat(1951), "ab".repeat(1952) + " "]) assert.equal((await api("setup", { owner })).code, 400);
 });

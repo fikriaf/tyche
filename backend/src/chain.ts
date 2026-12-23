@@ -1,12 +1,13 @@
 // Talks to Stellar. The sponsor is an ordinary Ed25519 account that only pays
 // fees: it cannot move treasury money.
+import { NULL_ACCOUNT } from "@stellar/stellar-sdk/contract";
 import {
-  Address, Asset, Keypair, Operation, TransactionBuilder, hash, humanizeEvents, rpc, scValToNative, xdr,
+  Account, Address, Asset, Keypair, Operation, TransactionBuilder, hash, humanizeEvents, rpc, scValToNative, xdr,
 } from "@stellar/stellar-sdk";
 import { config } from "./config.ts";
 import { invokeArgs, terms, type Call } from "./treasury.ts";
 
-export const server = new rpc.Server(config.rpcUrl, { allowHttp: config.local });
+export const server = new rpc.Server(config.rpcUrl, { allowHttp: config.local, timeout: 15_000 });
 
 export class Rejected extends Error {}
 
@@ -19,7 +20,7 @@ const CIRCLE: Record<number, string> = {
   6100: "Circle has banned this treasury from its bridge",
   6304: "Circle allows less than this per transfer",
   7105: "Circle now asks for a higher bridge fee",
-  7106: "Circle has cut off Base",
+  7106: "Circle does not deliver from Stellar to this chain",
 };
 
 /** The root cause of a failed simulation: its first error event. */
@@ -81,26 +82,55 @@ export async function bridged(
 }
 
 /**
- * Whether the network took the owner's signature `auth` for a USDC call from `startLedger` to `endLedger`, when it
- * expired. Undefined: this RPC no longer goes back that far. Throws when it can't tell yet.
- * Looks for the signature itself, because the transaction we know of may not be the one that carried it.
+ * The transaction in which the network took the signature `auth` for a USDC call by `account`, from `startLedger` to
+ * `endLedger`, when it expired. False if there is none. Undefined: this RPC no longer goes back that far. Throws when
+ * it can't tell yet. Looks for the signature itself, because the transaction we know of may not be the one that used it.
  */
-export async function usedIn(usdc: string, treasury: string, auth: string, startLedger: number, endLedger: number) {
+export async function usedIn(usdc: string, account: string, auth: string, startLedger: number, endLedger: number) {
   if ((await server.getHealth()).oldestLedger > startLedger) return undefined;
   const limit = 10_000;
   const { events, latestLedger } = await server.getEvents({
     startLedger, endLedger: endLedger + 1, limit,
-    filters: [{ type: "contract", contractIds: [usdc], topics: [["*", new Address(treasury).toScVal().toXdr("base64"), "**"]] }],
+    filters: [{ type: "contract", contractIds: [usdc], topics: [["*", new Address(account).toScVal().toXdr("base64"), "**"]] }],
   });
   const wait = new Rejected("Stellar's server can't tell yet how the last try ended. Nothing was sent now. Try again in a minute.");
   if (latestLedger <= endLedger || events.length === limit) throw wait;
-  const signature = Buffer.from(auth, "base64").toString("hex");
   for (const hash of new Set(events.map((e) => e.txHash))) {
     const tx = await server.getTransaction(hash);
     if (tx.status !== rpc.Api.GetTransactionStatus.SUCCESS) throw wait;
-    if (tx.envelopeXdr.toXdr("hex").includes(signature)) return true;
+    if (took(tx, auth)) return hash;
   }
   return false;
+}
+/**
+ * Whether this transaction used up the signature `auth`. The network writes down every nonce it takes. The bytes of the
+ * signature say less: without any key, others can send it in another form, or send its bytes and not use it.
+ */
+export function took({ resultMetaXdr: record }: Pick<rpc.Api.GetSuccessfulTransactionResponse, "resultMetaXdr">, auth: string) {
+  const { credentials } = xdr.SorobanAuthorizationEntry.fromXdr(auth, "base64");
+  // "No" can lead to a second payment, so never say it about something that can't be read.
+  if (record.type !== "v4" || credentials.type !== "sorobanCredentialsAddressV2") throw new Error("this record of a transaction can't be read");
+  const { address, nonce } = credentials.addressV2;
+  return record.v4.operations.some(({ changes }) => changes.some((change) => {
+    const data = change.type === "ledgerEntryCreated" && change.created.data;
+    return data && data.type === "contractData" && data.contractData.key.type === "scvLedgerKeyNonce"
+      && data.contractData.key.nonceKey.nonce === nonce && String(Address.fromScAddress(data.contractData.contract)) === String(Address.fromScAddress(address));
+  }));
+}
+
+/** Whether the transaction `hash` went through and used the signature `auth`. */
+export async function carried(hash: string, auth: string) {
+  const tx = await server.getTransaction(hash);
+  return tx.status === rpc.Api.GetTransactionStatus.SUCCESS && took(tx, auth);
+}
+
+/** A transaction that someone else will send and pay for. Its signatures are checked here, by simulating it. */
+export async function forOthers(call: Call, auth: xdr.SorobanAuthorizationEntry[]): Promise<string> {
+  const tx = new TransactionBuilder(new Account(NULL_ACCOUNT, "0"), { fee: "100", networkPassphrase: config.passphrase })
+    .addOperation(invoke(call, auth)).setTimeout(300).build();
+  const sim = await server.simulateTransaction(tx);
+  if (rpc.Api.isSimulationError(sim)) throw new Rejected(explain(sim));
+  return rpc.assembleTransaction(tx, sim).build().toXdr();
 }
 
 let queue: Promise<unknown> = Promise.resolve();

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { StrKey } from "@stellar/stellar-sdk";
-import { knownHost, ownerMay } from "../src/guard.ts";
+import { isOwnHost, knownHost, ownerMay } from "../src/guard.ts";
 import { USDC, calls } from "../src/treasury.ts";
 
 const contract = (n: number) => StrKey.encodeContract(new Uint8Array(32).fill(n));
@@ -13,11 +13,32 @@ test("only this server's names and plain addresses may call the API", () => {
   for (const bad of [undefined, "", "evil.example:4000", "127.0.0.1.evil.example"]) assert.ok(!knownHost(bad, "127.0.0.1"), bad);
 });
 
+test("a sign-in made for another server's address opens nothing here", () => {
+  const here = { address: "::ffff:10.0.0.7", port: 4000 };
+  for (const good of ["10.0.0.7:4000", "127.0.0.1:4401", "localhost:4000", "[::1]:4000", "treasury.test"]) assert.ok(isOwnHost(good, "treasury.test", here), good);
+  for (const bad of [undefined, "", "10.0.0.66:4000", "10.0.0.7:5000", "10.0.0.7", "[fe80::1]:4000", "evil.example:4000"])
+    assert.ok(!isOwnHost(bad, "treasury.test", here), bad);
+});
+
 test("relays only owner actions and USDC withdrawals", () => {
   const withdrawal = calls.withdraw(treasury, usdc, other, USDC);
   assert.ok(ownerMay(calls.setFrozen(treasury, true), treasury, usdc));
   assert.ok(ownerMay(withdrawal, treasury, usdc));
+  assert.ok(ownerMay(calls.withdrawAll(treasury, other), treasury, usdc));
+  assert.ok(!ownerMay(calls.withdrawAll(other, other), treasury, usdc));
   assert.ok(!ownerMay({ ...withdrawal, fn: "approve" }, treasury, usdc));
   assert.ok(!ownerMay({ ...withdrawal, contract: other }, treasury, usdc));
   assert.ok(!ownerMay({ contract: treasury, fn: "status", args: [] }, treasury, usdc));
+});
+
+test("relays the owner's orders to this server's purse only", () => {
+  const purse = contract(4);
+  for (const call of [calls.setPurseLimits(purse, { per_payment: USDC, per_day: USDC }), calls.setPayee(purse, other, true), calls.takeBack(purse)]) {
+    assert.ok(ownerMay(call, treasury, usdc, purse), call.fn);
+    assert.ok(!ownerMay(call, treasury, usdc), call.fn);
+    assert.ok(!ownerMay({ ...call, contract: other }, treasury, usdc, purse), call.fn);
+    assert.ok(!ownerMay({ ...call, contract: treasury }, treasury, usdc, purse), call.fn);
+  }
+  assert.ok(!ownerMay({ contract: purse, fn: "status", args: [] }, treasury, usdc, purse));
+  assert.ok(!ownerMay({ ...calls.setFrozen(treasury, true), contract: purse }, treasury, usdc, purse));
 });

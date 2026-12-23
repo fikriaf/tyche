@@ -1,4 +1,5 @@
 import "./landing.css";
+import "./offline.ts";
 import { animate, createTimeline, onScroll } from "animejs";
 import { createMachine, type Part, type State } from "./machine.ts";
 
@@ -13,6 +14,7 @@ const machine = createMachine(document.getElementById("machine") as HTMLCanvasEl
 if (machine) {
   const { state, intro } = machine;
   state.keys = 0;
+  state.logo = 1;
 
   // Below, chapter n holds still from n * 2 to n * 2 + 1, and the machine gets into place
   // for the next one until n * 2 + 2, while the text scrolls away.
@@ -28,8 +30,11 @@ if (machine) {
     tour.add(state, { ...pose, ease, duration: at(to) - at(from) }, at(from));
 
   go(0, 1, { yaw: -0.4, distance: 11.8 });
+  // The logo's bars are drawn, and the machine is behind them.
+  go(1, 1.7, { logo: 0 }, "linear");
   // The old key breaks, and the shutter closes in front of the money.
-  go(1, 2, { side: -0.2, yaw: 0.45, pitch: 0.12, distance: 12, cold: 1, oldKey: 1 });
+  go(1, 2, { side: -0.2, yaw: 0.45, pitch: 0.12, distance: 12, cold: 1 });
+  go(1.6, 2.1, { oldKey: 1 });
   go(1.75, 2.35, { iris: 1 }, "inOutQuad");
   go(2.1, 3, { broken: 1 });
   // The machine opens up.

@@ -10,7 +10,7 @@ The server deploys the treasury itself, because the constructor needs the owner'
 (cd smart-contract && stellar contract build)
 ```
 
-2. In `.env.local`, set `STELLAR_NETWORK=testnet` and `BASE_WALLET` to your own wallet on Base Sepolia.
+2. In `.env.local`, set `STELLAR_NETWORK=testnet` and `BASE_WALLET` to your own wallet on Base Sepolia, or a wallet on [another chain](../README.md#chains).
 
 3. Install the packages and start the server:
 
@@ -18,7 +18,7 @@ The server deploys the treasury itself, because the constructor needs the owner'
 npm ci && npm start
 ```
 
-4. Open <http://127.0.0.1:4000> and create the treasury, best with the [signer app](../README.md#the-signer-app). The server gets free test XLM for the fees.
+4. Open <http://127.0.0.1:4000>, sign up with the code that the server printed and create the treasury, best with the [signer app](../README.md#the-signer-app). The server gets free test XLM for the fees.
 
 5. Give the treasury 20 test USDC:
 
@@ -26,7 +26,7 @@ npm ci && npm start
 scripts/testnet-usdc.sh <treasury address>
 ```
 
-6. Approve the Base wallet. The agent then needs to reach Circle's fee API.
+6. Approve the wallet. The agent then needs to reach Circle's fee API.
 
 `node scripts/e2e-testnet.ts --new` does all of this without the page, on port 4100 and with keys of its own.
 
@@ -42,7 +42,7 @@ Contract IDs and transaction hashes are in the [root README](../README.md#on-ste
 
 ## Frontend and backend
 
-- **Hosting:** none. The app has no login and holds the agent's key, so it is made to run on your own computer. `compose.yaml` opens its port only on `127.0.0.1`.
+- **Hosting:** none. The app has one account, speaks plain http and holds the agent's key, so it is made to run on your own computer. `compose.yaml` opens its port only on `127.0.0.1`.
 - **Live URL:** none. [How to run](../README.md#how-to-run) needs one command.
 
 ## Before submitting

@@ -31,7 +31,7 @@ cp -n .env.example .env.local
 
 The [root README](../README.md#settings) lists the variables. `OPENROUTER_API_KEY` is the only secret among them. Add new variables to `.env.example` without real values. Secrets go only in `.env.local`, and never in variables the frontend bundles.
 
-The server keeps its own keys in `.local/`, which git ignores. Deleting `.local/testnet.json` loses the agent's key and the account that pays the fees for that treasury.
+The server keeps its own keys in `.local/`, which git ignores. The account to sign in with is in `.local/<network>-account.json`, and [deleting that file resets it](../README.md#signing-in). Deleting `.local/testnet.json` loses the agent's key and the account that pays the fees for that treasury.
 
 ## Run
 
@@ -63,13 +63,14 @@ One process serves all of them. There is no hot reload: stop it and run `npm run
 | Smart contract | `npm run check:contract` |
 | Backend and frontend: types and tests | `npm run check` |
 | Signer app | `cd signer && cargo test` |
-| Whole product on the local network | `node scripts/e2e-local.ts`, next to a fresh demo without a treasury |
+| Whole product on the local network | `SETUP_CODE=<code> node scripts/e2e-local.ts`, next to a fresh demo without an account |
+| A top-up on Solana, with Circle's programs on a local validator | `node scripts/e2e-solana.ts`, with a local Stellar network and `solana-test-validator` |
 | Whole product on testnet | `node scripts/e2e-testnet.ts --new` |
 | Proofs | `smart-contract/verify/run.sh`, see [its README](../smart-contract/verify/README.md) |
 
 When you change a rule in the contract, change these too:
 
-- `ERRORS` and the calls in `backend/src/treasury.ts`
+- `ERRORS` or `PURSE_ERRORS`, and the calls, in `backend/src/treasury.ts`
 - the signer app, in `signer/src/signing.rs`
-- both models in `smart-contract/verify/`, or the proofs fail
+- both models in `smart-contract/verify/`, or the proofs fail. They cover the treasury, not the purse
 - the tables in [smart-contract.md](smart-contract.md) and in `frontend/src/docs/reference.tsx`

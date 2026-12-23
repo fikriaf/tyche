@@ -19,6 +19,7 @@ test("payments, mints and burns become money in or out", () => {
   assert.deepEqual(read([word("mint"), address(MINE), nativeToScVal("USDC:G")], amount), [false, null, "250000000"]);
   assert.deepEqual(read([word("burn"), address(MINE), nativeToScVal("USDC:G")], amount), [true, null, "250000000"]);
   assert.equal(read([word("transfer"), address(MINE), address(MINE)], amount), null);
+  assert.equal(read([word("transfer"), address(MINE), address(OTHER)], nativeToScVal(0n, { type: "i128" })), null);
 });
 test("a payment with a memo keeps its amount", () => {
   const value = nativeToScVal({ amount: 25_0000000n, to_muxed_id: 7n }, { type: { amount: ["symbol", "i128"], to_muxed_id: ["symbol", "u64"] } });

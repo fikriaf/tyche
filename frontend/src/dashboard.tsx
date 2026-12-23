@@ -4,6 +4,7 @@ import "@astryxdesign/core/astryx.css";
 import "./theme/tyche.css";
 import "./theme/layers.css";
 import "./dashboard.css";
+import "./offline.ts";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { AppShell } from "@astryxdesign/core/AppShell";
@@ -15,16 +16,18 @@ import { Heading } from "@astryxdesign/core/Heading";
 import { Icon } from "@astryxdesign/core/Icon";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { LayerProvider } from "@astryxdesign/core/Layer";
-import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from "@astryxdesign/core/SideNav";
+import { SideNav, SideNavItem, SideNavSection } from "@astryxdesign/core/SideNav";
 import { Skeleton } from "@astryxdesign/core/Skeleton";
 import { Text } from "@astryxdesign/core/Text";
-import { TopNav, TopNavHeading } from "@astryxdesign/core/TopNav";
+import { TopNav } from "@astryxdesign/core/TopNav";
 import { VStack } from "@astryxdesign/core/VStack";
 import { Theme } from "@astryxdesign/core/theme";
 import {
-  ArrowLeftRight, BookOpen, ChevronRight, ExternalLink, LayoutDashboard, Settings, SlidersHorizontal, UserRound, UsersRound, Waypoints,
+  ArrowLeftRight, BookOpen, ChevronRight, ExternalLink, LayoutDashboard, Settings, SlidersHorizontal, UserRound, UsersRound, WalletCards,
+  Waypoints,
 } from "lucide-react";
 import { describe, readCall } from "../../backend/src/treasury.ts";
+import { SignedOut, SignOut } from "./account.tsx";
 import { useAlerts } from "./alerts.ts";
 import { Chat } from "./chat.tsx";
 import { Crash } from "./crash.tsx";
@@ -32,11 +35,12 @@ import { alarm, blockedBy, isRetrying } from "./news.ts";
 import { SettingsPage } from "./options.tsx";
 import { Overview } from "./overview.tsx";
 import { Funds, Rules, Setup } from "./pages.tsx";
-import { CopyButton, explorer, Face, networkName, RenewAgent, Treasury, useAct, useSettled, useTreasury } from "./parts.tsx";
+import { CopyButton, explorer, Face, Home, networkName, RenewAgent, Treasury, useAct, useSettled, useTreasury } from "./parts.tsx";
 import { Unlock, useAutoLock } from "./password.tsx";
+import { PursePage } from "./purse.tsx";
 import { useSettings } from "./settings.ts";
 import { tycheTheme } from "./theme/tyche.js";
-import { api, holdsKey, isLive, isLocked, LOCK, SEED, setFrozen, spent, units, type Live, type State } from "./treasury.ts";
+import { api, hasApproved, holdsKey, isLive, isLocked, LOCK, SEED, setFrozen, spent, units, type Live, type State } from "./treasury.ts";
 import { Access, Profile } from "./you.tsx";
 
 const Flow = lazy(() => import("./flow.tsx")); // its drawing library is only for this page
@@ -46,6 +50,7 @@ const PAGES = {
   flow: { title: "Money flow", icon: Waypoints },
   funds: { title: "Move funds", icon: ArrowLeftRight },
   rules: { title: "Rules", icon: SlidersHorizontal },
+  purse: { title: "Agent's purse", icon: WalletCards },
   access: { title: "Access", icon: UsersRound },
   settings: { title: "Settings", icon: Settings },
   profile: { title: "Profile", icon: UserRound },
@@ -71,7 +76,8 @@ const onRoute = (changed: () => void) => {
 function useServer() {
   const [state, setState] = useState<State>();
   const [failure, setFailure] = useState("");
-  const asked = useRef(0), shown = useRef(0);
+  const [door, setDoor] = useState<{ isNew: boolean; isExpired: boolean }>(); // only without a session
+  const asked = useRef(0), shown = useRef(0), wasIn = useRef(false);
   const [, redraw] = useState(0);
   const look = useCallback(async () => {
     const turn = ++asked.current;
@@ -79,10 +85,19 @@ function useServer() {
       const next = await api<State>("state");
       if (turn < shown.current) return; // a newer answer is already on screen
       shown.current = turn;
+      wasIn.current = true;
       setState(next);
+      setDoor(undefined);
       setFailure("");
     } catch (error) {
-      setFailure((error as Error).message);
+      if ((error as { status?: number }).status !== 401) return setFailure((error as Error).message);
+      const account = await api<{ exists: boolean; name?: string }>("account").catch(() => null);
+      // With a name there is a session by now, and the next look finds it.
+      if (!account || account.name !== undefined || turn < shown.current) return;
+      shown.current = turn;
+      setState(undefined);
+      setDoor({ isNew: !account.exists, isExpired: wasIn.current });
+      setFailure("");
     }
   }, []);
   /** After an action. The key may have changed even when the server does not answer. */
@@ -101,18 +116,18 @@ function useServer() {
       clearTimeout(timer);
     };
   }, [look]);
-  return { state, failure, refresh };
+  return { state, door, failure, refresh };
 }
 
 function App() {
-  const { state, failure, refresh } = useServer();
+  const { state, door, failure, refresh } = useServer();
   const here = useSyncExternalStore(onRoute, readRoute);
   const [name, tab = ""] = here.split("/") as [Name, string?];
   const live = state && isLive(state);
   const gone = useSettled(live ? spent(state) : 0n);
   useAlerts(state, gone);
   useAutoLock(refresh);
-  const title = live ? PAGES[name].title : "Dashboard";
+  const title = live ? PAGES[name].title : door ? (door.isNew ? "Create your account" : "Sign in") : "Dashboard";
   useEffect(() => void (document.title = `${title} | Tyche Treasury`), [title]);
   const [isMenuOpen, setMenuOpen] = useState(false); // on a phone
   const first = useRef(true);
@@ -132,8 +147,8 @@ function App() {
   );
   if (!live)
     return (
-      <AppShell height="auto" banner={banner} contentPadding={0} topNav={<TopNav heading={<TopNavHeading heading="Tyche" headingHref="/" logo={<Logo />} />} />}>
-        <div className="page">{state ? <Setup state={state} refresh={refresh} /> : !failure && <Loading />}</div>
+      <AppShell height="auto" banner={banner} contentPadding={0} topNav={<TopNav heading={<Home />} endContent={state && <SignOut />} />}>
+        <div className="page">{state ? <Setup state={state} refresh={refresh} /> : door ? <SignedOut key={String(door.isNew)} {...door} refresh={refresh} /> : !failure && <Loading />}</div>
       </AppShell>
     );
   return (
@@ -145,6 +160,7 @@ function App() {
           {name === "flow" ? <Suspense fallback={<Loading />}><Flow /></Suspense>
             : name === "funds" ? <Funds tab={tab} />
             : name === "rules" ? <Rules />
+            : name === "purse" ? <PursePage />
             : name === "access" ? <Access />
             : name === "settings" ? <SettingsPage />
             : name === "profile" ? <Profile />
@@ -157,15 +173,13 @@ function App() {
   );
 }
 
-const Logo = () => <img src="/icon.svg" alt="" width="32" height="32" />;
-
 function Menu({ here, onLeave }: { here: Name; onLeave: () => void }) {
   const { state, mine, locked } = useTreasury();
   const { name } = useSettings();
   const role = mine ? "Owner" : locked ? "Owner, locked" : "Viewer";
   return (
     <SideNav
-      header={<SideNavHeading heading="Tyche" headingHref="/" icon={<Logo />} />}
+      header={<Home />}
       footer={
         <section className="account" aria-label="You and your treasury">
           <a className="you" href="#profile" onClick={onLeave} aria-current={here === "profile" ? "page" : undefined}>
@@ -217,7 +231,7 @@ function Header({ title, offline }: { title: string; offline: ReactNode }) {
   const stolen = alarm(state), isRenewed = stolen?.startsWith("The agent has a new key");
   const [words, look] = offline ? (["Not connected", "error"] as const)
     : frozen ? (["Frozen", "info"] as const)
-    : !state.approved ? (["Needs approval", "warning"] as const)
+    : !hasApproved(state) ? (["Needs approval", "warning"] as const)
     : !units(state.balance) ? (["Needs USDC", "warning"] as const)
     : blockedBy(state) ? (["Refills stopped", "warning"] as const)
     : isRetrying(state) ? (["Trying again", "warning"] as const)
@@ -228,7 +242,7 @@ function Header({ title, offline }: { title: string; offline: ReactNode }) {
         <Heading level={1} id="title" tabIndex={-1}>{title}</Heading>
         <Badge variant={look} label={words} />
         {/* Before the first approval there is nothing to freeze. */}
-        {canAct && state.approved && !frozen && (
+        {canAct && hasApproved(state) && !frozen && (
           <Button
             className="freeze"
             label="Freeze transfers"

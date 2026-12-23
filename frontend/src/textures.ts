@@ -148,7 +148,7 @@ export const plate = () =>
     g.fillText("ML-DSA-65  /  STELLAR", 256, 126);
   });
 
-/** The dial on the valve: how much is on Base, 0 to 100. */
+/** The dial on the valve: how much is in the wallets, 0 to 100. */
 export const dial = () =>
   drawn(256, 256, (g) => {
     g.fillStyle = "#efe7df";

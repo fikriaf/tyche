@@ -7,7 +7,7 @@
     <script type="module" src="main.js"></script>
   </head>
   <body>
-    <header><img src="icon.svg" alt="" width="32" height="32" /> Tyche</header>
+    <header><img src="logo.svg" alt="Tyche" width="127" height="32" /></header>
     <main>
       <p id="note" role="status"></p>
 
@@ -37,6 +37,11 @@
         <form id="connect">
           <label for="server">Server address</label>
           <input id="server" value="http://127.0.0.1:4000" required spellcheck="false" autocomplete="off" />
+          <p>Only for a new treasury: the name and password you signed up with on the server's page.</p>
+          <label for="name">Name</label>
+          <input id="name" spellcheck="false" autocomplete="off" />
+          <label for="password">Password</label>
+          <input id="password" type="password" autocomplete="off" />
           <button class="main">Connect</button>
         </form>
         <button class="show">Show recovery code</button>
@@ -50,7 +55,9 @@
           <dt>Treasury</dt><dd id="treasury"></dd>
           <dt>Server</dt><dd id="at"></dd>
         </dl>
+        <p>Is something wrong? Freeze stops the agent at once. You don't need to sign in on the page first.</p>
         <div class="buttons">
+          <button id="freeze" class="main">Freeze transfers</button>
           <button class="show">Show recovery code</button>
           <button id="disconnect">Disconnect</button>
         </div>

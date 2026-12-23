@@ -1,12 +1,13 @@
-// Saves the treasury's payments as a table for your bookkeeping. Needs no key.
-//   node examples/export.ts payments.csv
+// Saves the treasury's payments as a table for your bookkeeping. Needs your password, and no key.
+//   TYCHE_NAME=... TYCHE_PASSWORD=... node examples/export.ts payments.csv
 import { writeFileSync } from "node:fs";
+import { withPassword } from "./session.ts";
 
 const url = process.env.TYCHE_URL ?? "http://127.0.0.1:4000";
 const file = process.argv[2] ?? "payments.csv";
 
 type Payment = { hash: string; at: number; amount: string; out: boolean; other: string | null; refill: boolean };
-const answer = await fetch(`${url}/api/money`);
+const answer = await fetch(`${url}/api/money`, { headers: await withPassword(url) });
 const money: { list: Payment[]; error?: string } = await answer.json();
 if (!answer.ok) throw new Error(money.error);
 

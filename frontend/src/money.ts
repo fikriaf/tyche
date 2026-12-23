@@ -14,6 +14,8 @@ export type Movement = {
   other: string | null;
   /** The number of the chain, when the agent sent it. Ethereum's is 0. */
   refill?: number;
+  /** The web address the agent bought from, when the purse paid instead of the treasury. */
+  paid?: string;
 };
 export interface Money {
   /** Nothing is known about the time before this. */
@@ -92,6 +94,16 @@ export function perAddress(list: Movement[], most: number): { top: Side[]; rest?
       count: others.reduce((sum, side) => sum + side.count, 0),
     },
   };
+}
+
+/** Every place that money can have passed on its way to this one, and every place it can have reached from here. */
+export function trace(steps: { source: string; target: string }[], place: string) {
+  const follow = (from: "source" | "target", to: "source" | "target") => {
+    const seen = new Set([place]);
+    for (const at of seen) for (const step of steps) if (step[from] === at) seen.add(step[to]); // also visits what it adds
+    return seen;
+  };
+  return new Set([...follow("target", "source"), ...follow("source", "target")]);
 }
 
 // ---------- other currencies ----------

@@ -10,7 +10,7 @@ Object.assign(globalThis, {
     removeItem: (key: string) => void kept.delete(key),
   },
 });
-const { balanceOverTime, currencyAt, from, perAddress, number } = await import("../src/money.ts");
+const { balanceOverTime, currencyAt, from, perAddress, number, trace } = await import("../src/money.ts");
 const { username } = await import("../src/settings.ts");
 const { agentNews, answer, LOST, TOPICS } = await import("../src/news.ts");
 
@@ -34,6 +34,13 @@ test("addresses beyond the largest ones become one group and no money is lost", 
   const { top, rest } = perAddress([move(1, 5, false, "A"), move(2, 9, false, "B"), move(3, 1, false, "C"), move(4, 2, false, "D"), move(5, 6, false, "A")], 3);
   assert.deepEqual(top.map((side) => [side.other, side.sum / USDC, side.count]), [["A", 11n, 2], ["B", 9n, 1]]);
   assert.deepEqual([rest!.sum / USDC, rest!.addresses], [3n, 2]);
+});
+
+test("tracing a place finds where its money came from and went, and nothing beside that", () => {
+  const steps = [["deposit", "treasury"], ["treasury", "base"], ["treasury", "purse"], ["purse", "shop"], ["base", "spent"]]
+    .map(([source, target]) => ({ source, target }));
+  assert.deepEqual([...trace(steps, "purse")].sort(), ["deposit", "purse", "shop", "treasury"]);
+  assert.deepEqual([...trace(steps, "deposit")].length, 6);
 });
 
 test("the region decides the currency, and a dollar region needs none", () => {

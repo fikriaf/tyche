@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#141213" />
+    <title>Dashboard | Tyche Treasury</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body>
+    <a class="skip button" href="#main">Skip to content</a>
+    <div class="side">
+      <a class="brand" href="/"><img src="/icon.svg" alt="" width="32" height="32" /> Tyche</a>
+      <nav id="nav" aria-label="Dashboard" hidden>
+        <a href="#overview">Overview</a>
+        <a href="#rules">Rules</a>
+        <a href="#funds">Move funds</a>
+        <a href="#attack">Attack test</a>
+        <a href="#key">Owner key</a>
+      </nav>
+    </div>
+
+    <main id="main" tabindex="-1">
+      <p id="offline" class="notice bad" role="alert" hidden></p>
+      <p id="loading">Loading the treasury…</p>
+
+      <section id="setup" aria-labelledby="setup-h" hidden>
+        <div class="act">
+          <h1 id="setup-h">Create your treasury</h1>
+          <p>
+            It is a contract on Stellar that holds your USDC. Withdrawing takes your owner key. An agent refills your
+            wallet on Base, inside limits that the contract enforces and you can change.
+          </p>
+          <div class="warning">
+            <h2>Keep the backup file safe</h2>
+            <p>
+              Your owner key is made in this browser and stays here. A backup file downloads when you start. Whoever
+              holds that file controls the money, and nobody can recover it for you.
+            </p>
+          </div>
+          <button id="create" class="button main">Create treasury</button>
+          <p class="note" role="status" tabindex="-1"></p>
+        </div>
+        <div class="slot"></div>
+      </section>
+
+      <div id="live" hidden>
+        <header class="act">
+          <h1 id="title" tabindex="-1">Overview</h1>
+          <p id="mode" class="mode"></p>
+          <p class="note" role="status" tabindex="-1"></p>
+          <button class="button" data-do="freeze" data-owner></button>
+        </header>
+        <p id="watching" class="notice" hidden>
+          This browser does not hold the owner key, so you can watch the treasury but not control it.
+          <a href="#key">Use a key backup</a>
+        </p>
+
+        <section id="view-overview">
+          <div class="money">
+            <div>
+              <h2>Treasury on Stellar</h2>
+              <p class="big"><strong id="safe"></strong> USDC</p>
+              <p id="safe-note"></p>
+            </div>
+            <div class="slot"><canvas id="vault" aria-hidden="true"></canvas></div>
+            <div>
+              <h2>Your wallet on Base</h2>
+              <p class="big"><strong id="out"></strong> <span id="out-unit">USDC</span></p>
+              <p id="out-note"></p>
+            </div>
+            <div id="split" class="split" aria-hidden="true"><i id="split-safe"></i><i id="split-coming" class="gone"></i><i id="split-out"></i></div>
+          </div>
+
+          <div class="agent">
+            <div class="act">
+              <div class="top"><h2>Agent</h2><p id="health" class="mode"></p></div>
+              <p id="thought" role="status"></p>
+              <p id="job"></p>
+              <div id="next" hidden>
+                <p>Approve this wallet and the agent starts refilling it: <span class="address" data-wallet></span></p>
+                <button class="button main" data-do="approve" data-owner></button>
+              </div>
+              <a id="held" class="button" hidden></a>
+              <p class="note" role="status" tabindex="-1"></p>
+            </div>
+            <div id="demo" class="act" hidden>
+              <button id="spend" class="button">Spend 40 USDC from the Base wallet</button>
+              <p id="demo-note"></p>
+              <p class="note" role="status" tabindex="-1"></p>
+            </div>
+          </div>
+
+          <div class="limits">
+            <div class="top"><h2>Agent limits in use</h2><a href="#rules">Change limits</a></div>
+            <div>
+              <p><span id="today-name">Sent today</span> <strong id="today"></strong></p>
+              <div class="meter" id="today-bar" role="meter" aria-labelledby="today-name"><i></i></div>
+              <p id="today-note"></p>
+            </div>
+            <div>
+              <p><span id="outside-name">Outside Stellar</span> <strong id="outside"></strong></p>
+              <div class="meter" id="outside-bar" role="meter" aria-labelledby="outside-name"><i class="gold"></i><i class="gone"></i></div>
+              <p id="outside-note"></p>
+            </div>
+          </div>
+
+          <div class="log">
+            <h2 id="log-name">Transfers to Base</h2>
+            <table role="table" aria-labelledby="log-name">
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th role="columnheader" scope="col">Amount</th>
+                  <th role="columnheader" scope="col">Status</th>
+                  <th role="columnheader" scope="col">Reason</th>
+                  <th role="columnheader" scope="col">Time</th>
+                  <th role="columnheader" scope="col">Transaction</th>
+                </tr>
+              </thead>
+              <tbody id="transfers" role="rowgroup"></tbody>
+            </table>
+            <p id="empty" hidden></p>
+          </div>
+        </section>
+
+        <section id="view-rules" hidden>
+          <div class="setting">
+            <div>
+              <h2>Base wallet</h2>
+              <p>The agent can only send to a wallet you approved. This is the one it refills.</p>
+            </div>
+            <div class="act">
+              <p class="address" data-wallet></p>
+              <p id="approval" class="mode"></p>
+              <button class="button" data-do="approve" data-owner></button>
+              <p class="note" role="status" tabindex="-1"></p>
+            </div>
+          </div>
+          <div class="setting">
+            <div>
+              <h2>Limits</h2>
+              <p>The contract refuses any agent transfer above these. They do not limit your own withdrawals.</p>
+              <p id="fee"></p>
+            </div>
+            <form id="limits" class="act">
+              <fieldset data-owner>
+                <legend class="unseen">Agent limits in USDC</legend>
+                <label for="per_transfer">Per transfer, in USDC</label>
+                <input id="per_transfer" name="per_transfer" inputmode="decimal" autocomplete="off" required pattern="\s*\d+(\.\d{1,6})?\s*" title="An amount like 25 or 25.50" />
+                <label for="per_day">Per day, in USDC</label>
+                <input id="per_day" name="per_day" inputmode="decimal" autocomplete="off" required pattern="\s*\d+(\.\d{1,6})?\s*" title="An amount like 25 or 25.50" aria-describedby="per-day-hint" />
+                <p id="per-day-hint">Resets at midnight UTC, so up to twice this can move around midnight.</p>
+                <label for="max_exposure">Outside at once, in USDC</label>
+                <input id="max_exposure" name="max_exposure" inputmode="decimal" autocomplete="off" required pattern="\s*\d+(\.\d{1,6})?\s*" title="An amount like 25 or 25.50" aria-describedby="max-exposure-hint" />
+                <p id="max-exposure-hint">Money sent to Base that you have not recorded as spent or returned.</p>
+                <div class="row">
+                  <button class="button">Save limits</button>
+                  <button type="reset" id="discard" class="button">Discard changes</button>
+                </div>
+              </fieldset>
+              <p class="note" role="status" tabindex="-1"></p>
+            </form>
+          </div>
+          <div class="setting">
+            <div>
+              <h2>Freeze</h2>
+              <p>Stops every agent transfer until you unfreeze. You can still withdraw while transfers are frozen.</p>
+            </div>
+            <div class="act">
+              <button class="button" data-do="freeze" data-owner></button>
+              <p class="note" role="status" tabindex="-1"></p>
+            </div>
+          </div>
+        </section>
+
+        <section id="view-funds" hidden>
+          <div class="setting">
+            <div>
+              <h2>Withdraw on Stellar</h2>
+              <p>Sends USDC from the treasury to any Stellar address. The agent's limits do not apply.</p>
+              <p>
+                Taking everything out? Freeze transfers first. Otherwise a refill can go out before your withdrawal and
+                make it fail.
+              </p>
+            </div>
+            <form id="withdraw" class="act">
+              <fieldset data-owner>
+                <legend class="unseen">Withdraw on Stellar</legend>
+                <label for="amount">Amount, in USDC</label>
+                <input id="amount" name="amount" inputmode="decimal" autocomplete="off" required pattern="\s*\d+(\.\d{1,6})?\s*" title="An amount like 25 or 25.50" aria-describedby="available" />
+                <p id="available"></p>
+                <label for="to">To Stellar address</label>
+                <input id="to" name="to" autocomplete="off" autocapitalize="characters" spellcheck="false" required aria-describedby="to-hint" />
+                <p id="to-hint">56 characters, starting with G or C.</p>
+                <button class="button">Withdraw</button>
+              </fieldset>
+              <p class="note" role="status" tabindex="-1"></p>
+            </form>
+          </div>
+          <div class="setting">
+            <div>
+              <h2>Record spent or returned money</h2>
+              <p>
+                The contract can't see Base. It counts money as outside until you record that it was spent or came back,
+                and that frees up room under your limit.
+              </p>
+              <p>Enter the total since the treasury was created, from your own books, not only the latest amount.</p>
+            </div>
+            <form id="clear" class="act">
+              <fieldset data-owner>
+                <legend class="unseen">Record spent or returned money</legend>
+                <label for="returned">Total so far, in USDC</label>
+                <input id="returned" name="returned" inputmode="decimal" autocomplete="off" required pattern="\s*\d+(\.\d{1,6})?\s*" title="An amount like 25 or 25.50" aria-describedby="returned-hint" />
+                <p id="returned-hint"></p>
+                <button class="button">Save total</button>
+              </fieldset>
+              <p class="note" role="status" tabindex="-1"></p>
+            </form>
+          </div>
+        </section>
+
+        <section id="view-attack" hidden>
+          <div>
+            <p>
+              Suppose someone took over the agent's server and its key. Each attempt below runs against your live contract,
+              which decides. It is a dry run, so no money moves even if an attempt gets through.
+            </p>
+            <ul id="attacks"></ul>
+          </div>
+          <div class="slot"></div>
+        </section>
+
+        <section id="view-key" hidden>
+          <div class="setting">
+            <div>
+              <h2>Key backup</h2>
+              <p>
+                The owner key signs everything you do here. It is stored in this browser only, so clearing this site's
+                data deletes it.
+              </p>
+              <p>Whoever holds the backup file controls the money, and nobody can recover it for you.</p>
+            </div>
+            <div class="act">
+              <p id="holds" class="mode"></p>
+              <button id="backup" class="button">Download key backup</button>
+              <p class="note" role="status" tabindex="-1"></p>
+            </div>
+          </div>
+          <div class="setting">
+            <div>
+              <h2>Use a key backup</h2>
+              <p>Load the backup file of this treasury to control it from this browser.</p>
+            </div>
+            <div class="act">
+              <label class="button">Choose backup file <input id="restore" type="file" accept="application/json" /></label>
+              <p class="note" role="status" tabindex="-1"></p>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <footer class="act" id="where" hidden>
+      <p><span id="network"></span><br /><span id="ledger"></span></p>
+      <div id="account">
+        <p>Treasury address</p>
+        <p id="treasury" class="address"></p>
+        <button id="copy">Copy address</button>
+      </div>
+      <p class="note" role="status" tabindex="-1"></p>
+    </footer>
+
+    <dialog id="confirm" aria-labelledby="confirm-h">
+      <form method="dialog">
+        <h2 id="confirm-h">Withdraw <span id="confirm-amount"></span>?</h2>
+        <p>It goes to this address:</p>
+        <p id="confirm-to" class="address"></p>
+        <p>You can't undo a withdrawal. Check that every character of the address is right.</p>
+        <div class="row">
+          <button class="button main" value="yes">Withdraw</button>
+          <button class="button" value="" autofocus>Cancel</button>
+        </div>
+      </form>
+    </dialog>
+  </body>
+</html>

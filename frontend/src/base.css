@@ -1,0 +1,27 @@
+@import "@fontsource-variable/plus-jakarta-sans";
+
+:root {
+  --ground: #141213;
+  --raised: #1d1a1b;
+  --text: #f6f1ee;
+  --soft: #b9aeaa;
+  --line: #ffffff24;
+  /* Red is money in the treasury, gold is money on Base. */
+  --ember: #ff5a36;
+  --gold: #ffc14d;
+  --gutter: clamp(1.25rem, 4vw, 4rem);
+  --round: 1rem;
+  --round-small: 0.625rem;
+  font: 400 1.0625rem/1.6 "Plus Jakarta Sans Variable", system-ui, sans-serif;
+  word-spacing: 0.04em;
+  color: var(--text);
+  background: var(--ground);
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+a { color: inherit; text-underline-offset: 0.2em; }
+:focus-visible { outline: 2px solid var(--gold); outline-offset: 4px; }
+.button { display: inline-block; padding: 0.6rem 1.25rem; font-weight: 600; line-height: 1.3; text-decoration: none; border: 1px solid var(--text); border-radius: 999px; transition: background 0.2s, color 0.2s, border-color 0.2s; }
+.button:hover { background: var(--text); color: var(--ground); }
+.button.main { padding: 0.85rem 1.75rem; background: var(--ember); border-color: var(--ember); color: #160503; }
+.button.main:hover { background: var(--gold); border-color: var(--gold); }

@@ -12,7 +12,7 @@ rpc() {
     -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\"}"
 }
 
-[ -d node_modules ] || npm install --no-fund --no-audit
+[ -d node_modules ] || npm ci --no-fund --no-audit
 (cd smart-contract && rustup target add wasm32v1-none >/dev/null 2>&1 || true; stellar contract build)
 npm run build -w frontend
 

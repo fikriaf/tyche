@@ -3,115 +3,163 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="theme-color" content="#1a0302" />
-    <title>Quantum-safe treasury</title>
+    <meta name="theme-color" content="#141213" />
+    <title>Tyche Treasury</title>
+    <meta
+      name="description"
+      content="Keep your USDC on Stellar behind post-quantum keys. An agent tops up your Base wallet, and you set the limits."
+    />
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
-    <script type="module" src="/src/main.ts"></script>
+    <script type="module" src="/src/landing.ts"></script>
   </head>
   <body>
-    <canvas id="scene" aria-hidden="true"></canvas>
+    <canvas id="machine" aria-hidden="true"></canvas>
 
     <header>
-      <a class="brand" href="#top"><img src="/icon.svg" alt="" width="38" height="38" /> Cross-chain agent</a>
-      <nav id="nav" aria-label="Sections" hidden>
-        <a class="pill" href="#agent">Agent</a>
-        <a class="pill" href="#owner-section">Owner</a>
-        <a class="pill" href="#attack">Attack it</a>
+      <a class="brand" href="#top"><img src="/icon.svg" alt="" width="36" height="36" /> Tyche</a>
+      <nav aria-label="Main">
+        <a class="quiet" href="#inside">How it works</a>
+        <a class="quiet" href="#keys">What each key can do</a>
+        <a class="button" href="/dashboard">Open dashboard</a>
       </nav>
     </header>
 
     <main>
-      <section class="hero" id="top">
-        <span class="tag" id="tag-safe" hidden>On Stellar</span>
-        <span class="tag" id="tag-out" hidden>On Base</span>
-        <h1>Quantum-safe treasury</h1>
-        <div id="split" hidden>
-          <p class="split"><span id="safe"></span><span id="out"></span><span id="limit"></span></p>
-          <div class="gauge" aria-hidden="true">
-            <i id="bar-safe"></i><i id="bar-gone"></i><i id="bar-out"></i><b id="bar-limit"></b>
-          </div>
-        </div>
-        <div class="foot">
-          <p class="lines" id="where"></p>
-          <a class="down" href="#agent" id="down" hidden>Scroll to see it work</a>
-          <div>
-            <div id="setup" hidden>
-              <p>
-                Dollars on Stellar that obey only ML-DSA signatures. An agent tops up your wallet on Base, inside limits
-                the contract enforces.
-              </p>
-              <p>
-                Your owner key is made in this browser and stays here. A backup file downloads when you start. Whoever
-                holds it controls the money, and nobody can recover it for you.
-              </p>
-              <button id="create" class="pill main">Create treasury</button>
-              <p id="setup-note" role="status"></p>
-            </div>
-            <p id="thought" class="thought" role="status" hidden></p>
-          </div>
-        </div>
-      </section>
-
-      <p id="offline" class="notice" role="alert" hidden></p>
-
-      <div id="live" hidden>
-        <section id="agent" class="step" aria-labelledby="agent-h">
-          <div class="panel">
-            <h2 id="agent-h">It moves money when Base runs low.</h2>
-            <p id="job"></p>
-            <button id="spend" class="pill" hidden>Spend 40 USDC from the Base wallet</button>
-            <h3>Transfers</h3>
-            <ol id="transfers"></ol>
-          </div>
-        </section>
-
-        <section id="owner-section" class="step right" aria-labelledby="owner-h">
-          <div class="panel">
-            <h2 id="owner-h">You set the rules.</h2>
-            <p id="owner-note" role="status"></p>
-            <fieldset id="owner">
-              <legend class="hidden">Owner controls</legend>
-              <div class="row">
-                <button id="approve" class="pill"></button>
-                <button id="freeze" class="pill"></button>
-              </div>
-              <form id="limits">
-                <h3>Limits in USDC</h3>
-                <label>Per transfer <input name="per_transfer" inputmode="decimal" required /></label>
-                <label>Per day <input name="per_day" inputmode="decimal" required /></label>
-                <label>Outside at once <input name="max_exposure" inputmode="decimal" required /></label>
-                <button class="pill">Save limits</button>
-              </form>
-              <form id="clear">
-                <h3>Money that was spent or came back</h3>
-                <label>Total so far <input name="returned" inputmode="decimal" required /></label>
-                <button class="pill">Save total</button>
-              </form>
-              <form id="withdraw">
-                <h3>Withdraw on Stellar</h3>
-                <p class="wide">Freeze transfers first if you withdraw everything.</p>
-                <label>Amount <input name="amount" inputmode="decimal" required /></label>
-                <label class="wide">To address <input name="to" autocomplete="off" spellcheck="false" required /></label>
-                <button class="pill">Withdraw</button>
-              </form>
-            </fieldset>
-            <div class="row last">
-              <button id="backup" class="pill">Download key backup</button>
-              <label class="pill">Use a key backup <input id="restore" type="file" accept="application/json" /></label>
+      <div id="story">
+        <section id="top">
+          <div class="copy">
+            <h1>Tyche</h1>
+            <p class="lead">A vault for your USDC, built with quantum computers in mind.</p>
+            <p>An agent keeps your Base wallet topped up. You set the limits.</p>
+            <div class="actions">
+              <a class="button main" href="/dashboard">Open dashboard</a>
+              <a class="quiet" href="#start">Skip the tour</a>
             </div>
           </div>
         </section>
 
-        <section id="attack" class="step" aria-labelledby="attack-h">
-          <div class="panel">
-            <h2 id="attack-h">Now try to rob it.</h2>
+        <section id="threat" class="right">
+          <div class="copy">
+            <h2>One day, a computer could work out your key.</h2>
             <p>
-              Suppose someone took over the agent's server. Each attempt runs against the live contract, which decides.
-              Nothing is sent.
+              Most wallets use keys a big enough quantum computer could crack. Nobody has built one yet, but
+              <a href="https://stellar.org/blog/foundation-news/introducing-the-quantum-preparedness-plan">Stellar is already preparing</a>.
             </p>
-            <ul id="attacks"></ul>
           </div>
         </section>
+
+        <section id="inside">
+          <div class="copy">
+            <h2>So we changed the lock.</h2>
+            <p>Your USDC sits in a contract on Stellar. It only opens for ML&#8209;DSA, a signature standard made for that day.</p>
+          </div>
+          <dl id="parts">
+            <div data-part="owner"><dt>Owner key</dt><dd>Yours. Controls it all</dd></div>
+            <div data-part="agent"><dt>Agent key</dt><dd>Only for refills</dd></div>
+            <div data-part="crown"><dt>Crown</dt><dd>Holds your limits</dd></div>
+            <div data-part="lock"><dt>Lock</dt><dd>Checks signatures</dd></div>
+            <div data-part="core"><dt>Core</dt><dd>Your USDC</dd></div>
+            <div data-part="valve"><dt>Valve</dt><dd>Sends USDC to Base</dd></div>
+          </dl>
+        </section>
+
+        <section id="refill">
+          <div class="copy">
+            <h2>Running low on Base? It tops you up.</h2>
+            <p>
+              Drop below <strong class="gold">50 USDC</strong> and the agent brings you back to
+              <strong class="gold">100</strong>. The rest stays home on Stellar.
+            </p>
+          </div>
+        </section>
+
+        <section id="limits" class="right">
+          <div class="copy">
+            <h2>What if someone steals the agent's key?</h2>
+            <p>They can only send to wallets you've approved, and only up to:</p>
+            <ul class="limits">
+              <li><strong>100 USDC</strong> per transfer</li>
+              <li><strong>250 USDC</strong> per day</li>
+              <li><strong>400 USDC</strong> outside Stellar</li>
+            </ul>
+            <p>Anything more needs your owner key.</p>
+          </div>
+        </section>
+
+        <section id="start">
+          <div class="copy">
+            <h2>Set it up. Then try to rob it.</h2>
+            <ol>
+              <li><strong>Create your treasury.</strong> Your browser makes the key and saves a backup.</li>
+              <li><strong>Approve your Base wallet.</strong> The agent sends the first refill.</li>
+              <li><strong>Break in.</strong> Five attacks, one click each. See what the contract says.</li>
+            </ol>
+            <div class="actions"><a class="button main" href="/dashboard">Open dashboard</a></div>
+          </div>
+        </section>
+      </div>
+
+      <div id="more">
+        <section id="keys" aria-labelledby="keys-h">
+          <h2 id="keys-h">What each key can do</h2>
+          <table>
+            <thead>
+              <tr><th scope="col">Action</th><th scope="col">Owner key</th><th scope="col">Agent key</th></tr>
+            </thead>
+            <tbody>
+              <tr><th scope="row">Refill Base, within your limits</th><td>No</td><td class="yes">Yes</td></tr>
+              <tr><th scope="row">Withdraw USDC</th><td class="yes">Yes</td><td>No</td></tr>
+              <tr><th scope="row">Change the limits</th><td class="yes">Yes</td><td>No</td></tr>
+              <tr><th scope="row">Approve or remove a wallet</th><td class="yes">Yes</td><td>No</td></tr>
+              <tr><th scope="row">Freeze refills</th><td class="yes">Yes</td><td>No</td></tr>
+              <tr><th scope="row">Replace either key</th><td class="yes">Yes</td><td>No</td></tr>
+            </tbody>
+          </table>
+        </section>
+
+        <section id="status" aria-labelledby="status-h">
+          <h2 id="status-h">What works today</h2>
+          <div>
+            <p>
+              Tyche is a hackathon prototype. Everything runs on a local Stellar network with test USDC, and a stand-in
+              plays Circle's bridge.
+            </p>
+            <p>
+              It isn't on testnet yet and no professional has audited it, so please don't use real money.
+              <a href="https://github.com/rade-nugroho/Stellar#status">See what works so far</a>.
+            </p>
+          </div>
+        </section>
+
+        <footer>
+          <div class="crest">
+            <a class="brand" href="#top"><img src="/icon.svg" alt="" width="52" height="52" /> Tyche</a>
+            <p>Tyche is the Greek goddess who protected cities. Her crown is a city wall.</p>
+            <a class="button main" href="/dashboard">Open dashboard</a>
+          </div>
+          <nav aria-label="Footer">
+            <div>
+              <h2>This page</h2>
+              <ul>
+                <li><a href="#inside">How it works</a></li>
+                <li><a href="#keys">What each key can do</a></li>
+                <li><a href="#status">What works today</a></li>
+              </ul>
+            </div>
+            <div>
+              <h2>Project</h2>
+              <ul>
+                <li><a href="https://github.com/rade-nugroho/Stellar">Source code</a></li>
+                <li><a href="https://github.com/rade-nugroho/Stellar#how-to-run">Run it yourself</a></li>
+                <li><a href="https://github.com/rade-nugroho/Stellar#security">Security notes</a></li>
+              </ul>
+            </div>
+          </nav>
+          <p class="small">
+            Built for <a href="https://dorahacks.io/hackathon/stellar-hacks-full-orbit/detail">Stellar Hacks: Full Orbit</a>.
+            Test money only. <a href="https://github.com/rade-nugroho/Stellar/blob/main/LICENSE">MIT license</a>
+          </p>
+        </footer>
       </div>
     </main>
   </body>

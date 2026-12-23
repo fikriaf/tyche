@@ -10,5 +10,6 @@
     "start": "npm run build -w frontend && node --env-file-if-exists=.env.local backend/src/server.ts",
     "check": "tsc -p backend && tsc -p frontend && node --test backend/test/*.test.ts",
     "check:contract": "cd smart-contract && cargo test && cargo clippy --all-targets -- -D warnings"
-  }
+  },
+  "overrides": { "axios": "1.21.1" }
 }

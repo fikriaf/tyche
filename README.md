@@ -66,12 +66,12 @@ cd Stellar
 npm run demo
 ```
 
-Then open <http://127.0.0.1:4000>:
+Then open <http://127.0.0.1:4000>. The landing page explains the product; **Open dashboard** leads to the app:
 
 1. **Create treasury.** Your owner key is made in the browser, and a backup file downloads.
 2. **Approve the Base wallet.** The agent sends its first transfer within seconds.
 3. **Spend 40 USDC**, twice, to pull the wallet under its floor and watch the agent refill it.
-4. **Try to rob it** with the buttons at the bottom of the page.
+4. **Try to rob it** under **Attack test**: five attempts, each checked by your live contract.
 
 To start over, stop the demo and delete `.local/local.json`.
 
@@ -88,7 +88,7 @@ All optional. To change one, copy `.env.example` to `.env.local`, which git igno
 | `AGENT_INTERVAL_MS` | How often the agent looks | `5000` |
 | `OPENROUTER_API_KEY` | **Secret.** Lets a model pick the amount | empty |
 | `OPENROUTER_MODEL` | Which model | `anthropic/claude-haiku-5.5` |
-| `HOST`, `PORT` | Where the app listens | `127.0.0.1`, `4000` |
+| `HOST`, `PORT` | Where the app listens. Keep `127.0.0.1`: there is no login | `127.0.0.1`, `4000` |
 
 ## Test
 
@@ -101,7 +101,7 @@ npm run check:contract
 Types and agent tests:
 
 ```bash
-npm install && npm run check
+npm ci && npm run check
 ```
 
 The whole product on the local network. Start the demo without creating a treasury, then in a second terminal:
@@ -122,7 +122,7 @@ cd smart-contract && cargo test -- --include-ignored
 
 ## Security
 
-AI reviewers checked the contract, and a second round checked the fixes. No way was found to steal funds or to forge or reuse a signature. **It has had no professional audit, so do not put real money in it.**
+AI reviewers checked the contract, the server and the dependencies, and a second round checked the contract fixes. No way was found to steal funds or to forge or reuse a signature. **It has had no professional audit, so do not put real money in it.**
 
 | Finding | Severity | State |
 |---|---|---|
@@ -131,6 +131,9 @@ AI reviewers checked the contract, and a second round checked the fixes. No way 
 | Approving a wallet did not extend how long the approval is stored | Low | Fixed |
 | The first transfer made the contract's state bigger, so an owner transaction prepared just before it, such as a freeze, could be refused and had to be prepared again | Low | Fixed |
 | The agent can make a withdrawal of the full balance fail by moving a tiny amount first | Medium | Open: freeze first, then withdraw. The agent cannot block a freeze |
+| Any web page could crash the local server with one request to `//` | Medium | Fixed: odd paths are refused |
+| The server relayed calls that nobody signed for the treasury. The fee payer's own signature then authorized them, and junk calls could delay a freeze | Medium | Fixed: it relays only owner actions and withdrawals signed for the treasury |
+| A website could reach the local API by pointing its own name at this computer (DNS rebinding) | Medium | Fixed: the server answers only to its own name |
 | Each agent transfer replaces an allowance the owner gave Circle's contract by hand | Low | Open: freeze first |
 
 Each fix in the contract has a test that failed before it.
@@ -141,10 +144,11 @@ Known limits:
 - **The contract cannot see Base.** The cap is only right if the owner records returns honestly, from their own books.
 - **The daily limit resets at midnight UTC,** so up to twice the limit can move around midnight.
 - **There is no upgrade function.** If Circle replaces its bridge contract, the owner withdraws and creates a new treasury.
-- **An owner signature stays valid for about five minutes,** even if sending it failed. Anyone who has it can still send it in that time.
+- **An owner signature stays valid for about five minutes,** even if sending it failed. Anyone who has it can still send it in that time. This assumes the Stellar node reports the current ledger honestly.
 - **The agent can pay twice in a rare case.** If someone else submits its signed transfer first, the money still goes to the approved wallet, but the agent counts its own try as failed and may top up again, inside the limits.
-- **A dependency has a known flaw.** `npm audit` reports a [high-severity crash bug](https://github.com/advisories/GHSA-6746-99mh-37fc) in axios, which the newest Stellar SDK pins. The contract does not use it.
-- **The dashboard sends owner actions through the app's server,** which also pays the fees. A server that is down or taken over can refuse to pass on a freeze. The signature works from any Stellar account, but the app offers no second route yet.
+- **Test tools have known flaws.** The simulator that runs the contract tests pulls in [curve25519-dalek](https://rustsec.org/advisories/RUSTSEC-2026-0620.html) and [crypto-bigint](https://rustsec.org/advisories/RUSTSEC-2026-0387.html) versions with open advisories. The deployed contract does not contain them.
+- **npm packages wait two weeks.** `.npmrc` refuses releases younger than 14 days and never runs install scripts. The Stellar SDK pins an axios with a [known crash bug](https://github.com/advisories/GHSA-6746-99mh-37fc), so `package.json` overrides it with a fixed one.
+- **The dashboard sends owner actions through the app's server,** which also pays the fees. A server that is down cannot pass on a freeze. One that is taken over can also change the page and steal the owner key. The signature works from any Stellar account, but the app offers no second route yet.
 - **The app is for one person on one machine.** The owner key sits in the browser's storage, and whoever opens a new instance first creates its treasury.
 
 ## Repository
@@ -153,14 +157,14 @@ Known limits:
 |---|---|
 | [`smart-contract/`](smart-contract) | Treasury contract, its tests and the local bridge stand-in |
 | [`backend/`](backend) | Agent, API and shared signing code |
-| [`frontend/`](frontend) | Dashboard |
+| [`frontend/`](frontend) | Landing page and dashboard |
 | [`scripts/`](scripts) | Demo, end-to-end run, copy of Circle's testnet contracts |
 | [`document/`](document/README.md) | Development documentation, still an outline |
 
 ## Credits
 
 - [solana-winternitz-vault](https://github.com/blueshift-gg/solana-winternitz-vault) (MIT) showed the way for quantum-safe vaults: store only a hash of the public key and keep no upgrade authority. No code was copied. It uses one-time signatures. An agent signs again and again, so this project uses ML-DSA.
-- The dashboard's look is inspired by [qu.ai](https://www.qu.ai/), with its own code, text and graphics. It is built with [Three.js](https://threejs.org) (MIT) and [GSAP](https://gsap.com/licensing/) (GSAP's own free licence).
+- The landing page's look is inspired by [animejs.com](https://animejs.com/), with its own code, text and graphics. The landing page and the dashboard are built with [Three.js](https://threejs.org) (MIT) and [anime.js](https://github.com/juliangarnier/anime) (MIT).
 
 ## License
 

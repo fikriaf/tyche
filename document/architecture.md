@@ -147,12 +147,14 @@ flowchart TD
 ```mermaid
 flowchart TD
     ownerkey(["Owner's signature"]) --> auth["__check_auth<br/>hash of the key = Owner?<br/>signature valid?"]
+    auth --> all["withdraw_all"]
     auth --> admin["set_policy, set_destination, set_frozen,<br/>record_return, set_agent, set_owner"]
     auth --> transfer["transfer on the USDC contract"]
     agentkey(["Agent's signature"]) --> own["Checked inside the function<br/>hash of the key = Agent?<br/>signature valid?"]
     own --> bridge["bridge"]
     own --> freeze["freeze"]
     admin --> state[("Limits, wallets, freeze,<br/>usage, keys")]
+    all --> any
     transfer --> any["Any Stellar address"]
     bridge --> approved["Approved wallet<br/>on another chain"]
     bridge --> state
@@ -187,7 +189,9 @@ flowchart TD
     day -->|no| e108["108 OverDailyLimit"]
     day -->|yes| out{"Within max_exposure?"}
     out -->|no| e109["109 OverExposureLimit"]
-    out -->|yes| save["Save usage"] --> allow["Allow Circle this amount,<br/>until this ledger ends"] --> burn["Circle burns the USDC"] --> done(["Event: bridged"])
+    out -->|yes| given{"No allowance by the owner<br/>that is still open?"}
+    given -->|no| e112["112 AllowanceInUse"]
+    given -->|yes| save["Save usage"] --> allow["Allow Circle this amount,<br/>until this ledger ends"] --> burn["Circle burns the USDC"] --> done(["Event: bridged"])
 ```
 
 ### How money outside is counted
@@ -360,6 +364,8 @@ flowchart TD
 ```
 
 To find out how a try ended, the server looks for the signature itself in the treasury's USDC transactions, because someone else may have sent it. While Stellar's server can't tell yet, nothing is sent and the owner is asked to try again in a minute. If an old signature turns out to have landed, the owner gets the same 409.
+
+Withdrawing everything is a call of its own, `withdraw_all`. The page uses it when the amount is the whole balance, so a retry can arrive as the other call: 100 of 200 first, then "everything" when 100 is left. The server therefore remembers withdrawals by address and amount, and for `withdraw_all` the amount is the balance at that moment. If the earlier try can still land and was the other call, the new one waits until it can't.
 
 ## Networks
 

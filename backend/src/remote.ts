@@ -1,13 +1,15 @@
 // The other side of the bridge: the Base wallet's balance, fees and arrivals.
+import { StrKey } from "@stellar/stellar-sdk";
 import { config } from "./config.ts";
-import { BASE_DOMAIN } from "./treasury.ts";
+import { BASE_DOMAIN, toHex } from "./treasury.ts";
 
 export interface Remote {
   /**
-   * The wallet's balance and what became of these burns, all at one moment, so
+   * The wallet's balance and what became of the treasury's burns, all at one moment, so
    * money is never missing from both. `undelivered` needs someone to finish it.
    */
-  read(burns: string[]): Promise<{ balance: bigint; minted: string[]; undelivered: string[] }>;
+  read(burns: string[], treasury: string): Promise<{ balance: bigint; minted: string[]; undelivered: string[] }>;
+  /** What to offer Circle so that `amount` arrives. */
   fee(amount: bigint): Promise<bigint>;
 }
 
@@ -23,12 +25,16 @@ const json = async (url: string, init?: RequestInit) => {
   return res.json();
 };
 
-/** Circle's API works out what to charge. Stellar USDC has one more decimal. */
+/**
+ * What it costs to let `amount` arrive. Circle takes its share of everything that leaves, the fee too, and drops
+ * the seventh decimal of Stellar USDC, so this rounds up to the sixth.
+ */
 export function feeFromQuote(quotes: any[], amount: bigint): bigint {
   const quote = quotes.find((q) => q.finalityThreshold === 2000);
   const forward = quote?.forwardFee?.med ?? quote?.forwardFee?.medium;
   if (forward === undefined) throw new Error("Circle returned no standard fee quote");
-  return (amount * BigInt(Math.ceil(quote.minimumFee * 100))) / 1_000_000n + BigInt(forward) * 10n;
+  const delivery = BigInt(forward) * 10n, share = BigInt(Math.ceil(quote.minimumFee * 100)), rest = 1_000_000n - share;
+  return delivery + (((amount + delivery) * share + rest * 10n - 1n) / (rest * 10n)) * 10n;
 }
 
 async function base(method: string, params: unknown[]): Promise<bigint> {
@@ -41,20 +47,30 @@ async function base(method: string, params: unknown[]): Promise<bigint> {
   return BigInt(result);
 }
 
-/** Circle's message for a burn, or undefined while it has not seen the burn. */
-async function messageOf(burnHash: string) {
+/**
+ * Circle's message for the treasury's burn, or undefined while it has not seen it. Others may have burned something in
+ * the same transaction, because anyone can pass on what the agent signed. The layout is in Circle's MessageV2.sol and
+ * BurnMessageV2.sol: bytes 248 to 280 say whose money was burned.
+ */
+async function messageOf(burnHash: string, treasury: string) {
   const res = await reach(`${config.circle.iris}/v2/messages/27?transactionHash=${burnHash}`);
   if (res.status === 404) return undefined;
   if (!res.ok) throw new Error(`Circle returned ${res.status}`);
-  return (await res.json()).messages?.[0];
+  return (await res.json()).messages?.find((m: any) => String(m.message).slice(2 + 248 * 2, 2 + 280 * 2).toLowerCase() === treasury);
 }
+
+/** The newest block any server told us of. One that is behind would show a balance from before a refill arrived. */
+let newest = 0n;
 
 /** On testnet Base Sepolia and Circle's sandbox, on the local network local.ts. */
 export const circleRemote: Remote = {
-  async read(burns) {
-    const messages = await Promise.all(burns.map(messageOf));
+  async read(burns, treasury) {
+    const id = burns.length ? toHex(StrKey.decodeContract(treasury)) : "";
+    const messages = await Promise.all(burns.map((hash) => messageOf(hash, id)));
     // One block for every question. A server that does not have it yet fails, and we ask again later.
-    const block = `0x${(await base("eth_blockNumber", [])).toString(16)}`;
+    const latest = await base("eth_blockNumber", []);
+    if (latest > newest) newest = latest;
+    const block = `0x${newest.toString(16)}`;
     const ask = (to: string, data: string) => base("eth_call", [{ to, data }, block]);
     const used = await Promise.all(messages.map(async (m) => {
       // Bytes 12 to 44 of an attested message are its nonce. usedNonces(bytes32) is 1 once it was minted.

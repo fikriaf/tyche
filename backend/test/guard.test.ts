@@ -17,6 +17,8 @@ test("relays only owner actions and USDC withdrawals", () => {
   const withdrawal = calls.withdraw(treasury, usdc, other, USDC);
   assert.ok(ownerMay(calls.setFrozen(treasury, true), treasury, usdc));
   assert.ok(ownerMay(withdrawal, treasury, usdc));
+  assert.ok(ownerMay(calls.withdrawAll(treasury, other), treasury, usdc));
+  assert.ok(!ownerMay(calls.withdrawAll(other, other), treasury, usdc));
   assert.ok(!ownerMay({ ...withdrawal, fn: "approve" }, treasury, usdc));
   assert.ok(!ownerMay({ ...withdrawal, contract: other }, treasury, usdc));
   assert.ok(!ownerMay({ contract: treasury, fn: "status", args: [] }, treasury, usdc));

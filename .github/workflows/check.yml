@@ -35,10 +35,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - run: docker build --target contract --tag contract .
-      - run: |
+      - shell: bash # stops when docker fails, instead of looking for nothing
+        run: |
           hash=$(docker run --rm --entrypoint sha256sum contract /build/target/wasm32v1-none/release/treasury.wasm | cut -d ' ' -f 1)
           echo "built: $hash"
-          grep -F "$hash" README.md
+          grep -F "In this repository: \`$hash\`" README.md
 
   app:
     name: Backend and frontend

@@ -6,7 +6,7 @@ import {
 import { config } from "./config.ts";
 import { invokeArgs, terms, type Call } from "./treasury.ts";
 
-export const server = new rpc.Server(config.rpcUrl, { allowHttp: config.local });
+export const server = new rpc.Server(config.rpcUrl, { allowHttp: config.local, timeout: 15_000 });
 
 export class Rejected extends Error {}
 

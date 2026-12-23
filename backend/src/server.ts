@@ -2,6 +2,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
+import { brotliCompressSync, constants } from "node:zlib";
 import { Address, Keypair, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { LAG, advise, decide, fate, whose, type View } from "./agent.ts";
 import * as chain from "./chain.ts";
@@ -40,6 +41,7 @@ interface Transfer {
 }
 /** The last try of one withdrawal. The network takes its signature at most once, until it expires. */
 interface Withdrawal {
+  call: string;
   auth: string;
   /** The ledgers it can land in. */
   from: number;
@@ -58,7 +60,7 @@ interface Saved {
   /** Every Base wallet this server was ever set to. The treasury may still approve old ones. */
   wallets: string[];
   transfers: Transfer[];
-  /** By call. A withdrawal is the one call that does harm when it is repeated: it pays again. */
+  /** By address and amount. A withdrawal is the one call that does harm when it is repeated: it pays again. */
   withdrawals?: Record<string, Withdrawal>;
   /** The agent key (hash) at the last check, and how many transfers and how much USDC had left by then. */
   seen?: { agent: string; transfers: number; sent: string };
@@ -79,14 +81,20 @@ function save() {
   writeFileSync(`${file}.tmp`, JSON.stringify(saved, null, 2), { mode: 0o600 });
   renameSync(`${file}.tmp`, file);
 }
-saved.wallets = [...new Set([...(saved.wallets ?? []), config.baseWallet])];
+const wallet = evmToBytes32(config.baseWallet); // throws on a typing mistake, before that is saved
+saved.wallets = [...new Set([...(saved.wallets ?? []), config.baseWallet])].filter((w) => {
+  try {
+    return Boolean(evmToBytes32(w)); // earlier versions did save them
+  } catch {
+    return false;
+  }
+});
 save();
 
 if (saved.treasury) chain.errorNames.set(saved.treasury, ERRORS);
 
 const sponsor = Keypair.fromSecret(saved.sponsor);
 let agent: Key = keyFromSeed(fromHex(saved.agentSeed));
-const wallet = evmToBytes32(config.baseWallet);
 const network = async () => ({
   passphrase: config.passphrase,
   ledger: (await chain.server.getLatestLedger()).sequence,
@@ -123,8 +131,8 @@ const approved = (address = config.baseWallet) =>
 
 let settingUp = false;
 async function setup(ownerPublicKey: string) {
-  const owner = fromHex(ownerPublicKey);
-  if (owner.length !== 1952) throw new BadRequest("owner must be an ML-DSA-65 public key in hex");
+  const owner = /^[0-9a-f]{3904}$/i.test(ownerPublicKey) && fromHex(ownerPublicKey);
+  if (!owner) throw new BadRequest("owner must be an ML-DSA-65 public key in hex");
   if (saved.treasury || settingUp) throw new BadRequest("a treasury already exists", 409);
   settingUp = true;
   try {
@@ -167,8 +175,9 @@ async function setup(ownerPublicKey: string) {
 let thought = "Waiting for a treasury";
 
 /** Left Stellar or may still leave it, and is not on Base yet. */
+const isOpen = (t: Transfer) => t.status !== "arrived" && t.status !== "failed";
 const onTheWay = () =>
-  saved.transfers.filter((t) => t.status !== "arrived" && t.status !== "failed").reduce((sum, t) => sum + BigInt(t.amount), 0n);
+  saved.transfers.filter(isOpen).reduce((sum, t) => sum + BigInt(t.amount), 0n);
 
 /** What landed under the number of `t`, which was still free when `t` was signed. */
 const landing = (t: Transfer) => chain.bridged(saved.treasury!, t.sequence, t.validUntil - VALID_LEDGERS - LAG);
@@ -243,7 +252,7 @@ async function look(s: Status, ledger: number): Promise<View> {
       const found = await landing(t);
       if (found.forgotten) {
         // It is long over. Unless Circle still holds the money, the wallet's balance already has all there is.
-        next = (await remote.read([t.hash])).undelivered.length ? "undelivered" : "arrived";
+        next = (await remote.read([t.hash], saved.treasury!)).undelivered.length ? "undelivered" : "arrived";
       } else if (!found.terms) continue;
       else if (found.terms === t.terms) t.hash = found.hash!;
       else next = "failed";
@@ -251,7 +260,7 @@ async function look(s: Status, ledger: number): Promise<View> {
     t.status = next;
   }
   const open = saved.transfers.filter((t) => t.status === "burned" || t.status === "undelivered");
-  const there = await remote.read(open.map((t) => t.hash));
+  const there = await remote.read(open.map((t) => t.hash), saved.treasury!);
   for (const t of open)
     t.status = there.minted.includes(t.hash) ? "arrived" : there.undelivered.includes(t.hash) ? "undelivered" : "burned";
   save();
@@ -376,18 +385,22 @@ let reading: Promise<History> | undefined;
 /** What Stellar says about a signature it took before. */
 const USED = "nonce already exists for address";
 
+const signature = (auth: string) => xdr.SorobanAuthorizationEntry.fromXdr(auth, "base64");
+
 /** How the last try of a withdrawal ended. open: it can still land. forgotten: nobody here can tell any more. */
 async function ending(w: Withdrawal, usdc: string, ledger: number): Promise<"landed" | "lost" | "open" | "forgotten"> {
   if (!w.landed) {
-    if (ledger <= w.until) return "open";
-    const used = await chain.usedIn(usdc, saved.treasury!, w.auth, w.from, w.until);
+    const alive = ledger <= w.until;
+    const used = alive ? (await chain.refusal(sponsor, readCall(w.call), [signature(w.auth)])) === USED
+      : await chain.usedIn(usdc, saved.treasury!, w.auth, w.from, w.until);
+    if (alive && !used) return "open";
     if (!used) return used === undefined ? "forgotten" : "lost";
     w.landed = true;
     save();
   }
   return "landed";
 }
-const sentOn = (w: Withdrawal) => `Exactly this withdrawal was sent on ${new Date(w.at).toUTCString()}`;
+const sentOn = (w: Withdrawal) => `This much was sent to this address on ${new Date(w.at).toUTCString()}`;
 const ENDED = {
   landed: (w: Withdrawal) => `${sentOn(w)} and went through. Nothing was sent now. To pay it once more, do it again.`,
   forgotten: (w: Withdrawal) => `${sentOn(w)}, but Stellar's server no longer knows how it ended. Nothing was sent now. `
@@ -406,12 +419,13 @@ const routes: Record<string, (body: any) => Promise<unknown>> = {
       target: config.target,
       ai: config.ai.key ? config.ai.model : null,
       thought,
-      transfers: saved.transfers.slice(-20).reverse(),
+      // The last ones, and older ones that are still open.
+      transfers: saved.transfers.filter((t, i, list) => i >= list.length - 20 || isOpen(t)).reverse(),
     };
     if (!saved.treasury) return base;
     const s = await status();
     // Circle or Base being down must not hide the Stellar side.
-    const there = await remote.read([]).then((r) => r.balance, () => null);
+    const there = await remote.read([], saved.treasury).then((r) => r.balance, () => null);
     const old = saved.wallets.filter((w) => w.toLowerCase() !== config.baseWallet.toLowerCase());
     const still = await Promise.all(old.map(approved));
     return {
@@ -480,7 +494,7 @@ const routes: Record<string, (body: any) => Promise<unknown>> = {
     let entry: xdr.SorobanAuthorizationEntry;
     let call: Call;
     try {
-      entry = xdr.SorobanAuthorizationEntry.fromXdr(String(body.auth), "base64");
+      entry = signature(String(body.auth));
       call = readCall(String(body.call));
     } catch {
       throw new BadRequest("auth and call must be base64 XDR");
@@ -494,8 +508,10 @@ const routes: Record<string, (body: any) => Promise<unknown>> = {
       if (request?.call === body.call) request!.answer = text;
     };
     const { ledger } = await network();
-    const pays = call.contract === s.usdc;
-    const id = invokeArgs(call).toXdr("base64");
+    const all = call.fn === "withdraw_all", pays = all || call.fn === "transfer";
+    // The page asks for everything once the amount is all there is, so a retry can be the other call.
+    const args = call.args.map((x) => scValToNative(x)), text = invokeArgs(call).toXdr("base64");
+    const id = all ? `${await balance(s.usdc)} to ${args[0]}` : `${args[2]} to ${args[1]}`;
     const tries = (saved.withdrawals ??= {});
     const last = pays ? tries[id] : undefined;
     const until = expires(entry);
@@ -512,11 +528,17 @@ const routes: Record<string, (body: any) => Promise<unknown>> = {
     if (last) {
       const end = await ending(last, s.usdc, ledger);
       // The same signature can't pay twice. The new one next to it could.
+      if (end === "open" && last.call !== text) {
+        const wait = "An earlier try to send this much to this address can still go through. Nothing was sent now. "
+          + "Look at the balance in about five minutes, and do it again if the money is still there.";
+        answer(wait);
+        throw new BadRequest(wait, 409);
+      }
       if (end === "open") next = last;
       else if (end !== "lost" && !(last.told && until > last.told)) throw hold(last, end);
     }
     try {
-      const auth = [xdr.SorobanAuthorizationEntry.fromXdr(next.auth, "base64")];
+      const auth = [signature(next.auth)];
       const reason = await chain.refusal(sponsor, call, auth);
       if (reason) throw new chain.Rejected(reason);
       const { hash } = await chain.submit(sponsor, call, auth, () => {
@@ -524,7 +546,7 @@ const routes: Record<string, (body: any) => Promise<unknown>> = {
         if (tries[id] !== last)
           throw new BadRequest("The same withdrawal was just sent from another window. Nothing was sent now. Try again to see how it ended.", 409);
         // Written before sending, so that not even a crash forgets it.
-        tries[id] = { auth: next.auth, from: next.from, until: next.until, at: Date.now(), landed: false, told: 0 };
+        tries[id] = { call: text, auth: next.auth, from: next.from, until: next.until, at: Date.now(), landed: false, told: 0 };
         save();
       });
       if (pays) {
@@ -556,14 +578,25 @@ const routes: Record<string, (body: any) => Promise<unknown>> = {
   async "POST /api/demo/spend"(body) {
     needTreasury();
     if (!config.local) throw new BadRequest("only on localnet", 404);
-    return { hash: await spend(BigInt(Math.round(Number(body.amount) * 1_000_000)) * 10n) };
+    const amount = Math.round(Number(body.amount) * 1_000_000);
+    if (!(amount > 0 && amount <= Number.MAX_SAFE_INTEGER)) throw new BadRequest("amount must be a number above zero");
+    return { hash: await spend(BigInt(amount) * 10n) };
   },
 };
 
 const types: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml",
-  ".woff2": "font/woff2",
+  ".woff2": "font/woff2", ".png": "image/png", ".webmanifest": "application/manifest+json", ".ttl": "text/turtle; charset=utf-8",
 };
+/** For search engines, which want whole addresses. The dashboard asks them itself to leave it out. */
+const listed: Record<string, (site: string) => [type: string, text: string]> = {
+  "/robots.txt": (site) => ["text/plain; charset=utf-8", `User-agent: *\nDisallow: /api/\nSitemap: ${site}/sitemap.xml\n`],
+  "/sitemap.xml": (site) => ["application/xml", `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${site}/</loc></url><url><loc>${site}/docs</loc></url></urlset>
+`],
+};
+/** Built files by path, compressed. Their names change with their content. */
+const packed = new Map<string, Buffer>();
 
 async function readJson(req: IncomingMessage) {
   // Browsers cannot send this type cross-site without permission, which stops CSRF.
@@ -591,14 +624,23 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
     const route = `${req.method} ${path}`;
     if (Object.hasOwn(routes, route)) return reply(200, await routes[route](req.method === "POST" ? await readJson(req) : {}));
     if (req.method !== "GET" || path.startsWith("/api/")) return reply(404, { error: "not found" });
+    if (Object.hasOwn(listed, path)) {
+      const [type, text] = listed[path](`${req.headers["x-forwarded-proto"] === "https" ? "https" : "http"}://${req.headers.host}`);
+      return res.writeHead(200, { "content-type": type }).end(text);
+    }
     const asset = join(dist, path === "/" ? "index.html" : extname(path) ? path : `${path}.html`);
     if (!asset.startsWith(`${dist}/`) || !types[extname(asset)] || !existsSync(asset)) return reply(404, { error: "not found" });
+    const built = path.startsWith("/assets/"), small = built && /\bbr\b/.test(req.headers["accept-encoding"] ?? "");
+    if (small && !packed.has(asset))
+      packed.set(asset, brotliCompressSync(readFileSync(asset), { params: { [constants.BROTLI_PARAM_QUALITY]: 6 } }));
     res.writeHead(200, {
       "content-type": types[extname(asset)],
+      ...(built && { "cache-control": "public, max-age=31536000, immutable", vary: "accept-encoding" }),
+      ...(small && { "content-encoding": "br" }),
       "content-security-policy": "default-src 'self'; frame-ancestors 'none'",
       "x-content-type-options": "nosniff",
     });
-    res.end(readFileSync(asset));
+    res.end(small ? packed.get(asset) : readFileSync(asset));
   } catch (error) {
     if (error instanceof BadRequest) return reply(error.status, { error: error.message });
     if (error instanceof chain.Rejected) return reply(422, { error: error.message });

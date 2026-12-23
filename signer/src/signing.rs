@@ -115,6 +115,8 @@ pub fn parse(call: &str) -> Result<InvokeContractArgs, String> {
     InvokeContractArgs::from_xdr_base64(call, limits).map_err(|_| "This request is damaged.".into())
 }
 
+const NOWHERE: &str = "This sends the money to the treasury itself, so nothing would move.";
+
 /// What signing `call` does. Fails unless the text tells the whole truth about it.
 pub fn describe(call: &InvokeContractArgs, treasury: &ScAddress, usdc: &ScAddress) -> Result<String, String> {
     let name = call.function_name.to_string();
@@ -125,6 +127,9 @@ pub fn describe(call: &InvokeContractArgs, treasury: &ScAddress, usdc: &ScAddres
         };
         if from != treasury {
             return Err("This request moves money that is not the treasury's.".into());
+        }
+        if to == treasury {
+            return Err(NOWHERE.into());
         }
         return Ok(format!("Send {} USDC from the treasury to {to}. This can't be undone.", usd(amount)?));
     }
@@ -164,6 +169,10 @@ pub fn describe(call: &InvokeContractArgs, treasury: &ScAddress, usdc: &ScAddres
         }
         ("set_agent", [ScVal::Bytes(agent)]) if agent.len() == 32 => {
             Ok(format!("Give the agent a new key, {}. Its old key stops working.", hex::encode(agent.as_slice())))
+        }
+        ("withdraw_all", [ScVal::Address(to)]) if to == treasury => Err(NOWHERE.into()),
+        ("withdraw_all", [ScVal::Address(to)]) => {
+            Ok(format!("Send all the USDC in the treasury to {to}. This can't be undone."))
         }
         ("record_return", [total]) => Ok(format!(
             "Save {} USDC as the total that came back, was spent or went to fees. \
@@ -241,6 +250,12 @@ mod tests {
         // Money that is not the treasury's, or less than nothing.
         refused(7, &|c| arg(c, 0, ScVal::Address(other.clone())));
         refused(7, &|c| arg(c, 2, ScVal::from(-1i128)));
+        // Money that would not leave the treasury.
+        let itself = ScVal::Address(TREASURY.parse().unwrap());
+        refused(7, &|c| arg(c, 1, itself.clone()));
+        refused(9, &|c| arg(c, 0, itself.clone()));
+        refused(9, &|c| c.contract_address = other.clone());
+        refused(9, &|c| arg(c, 0, ScVal::Bool(true)));
         // Limits with a missing, an extra or a renamed entry.
         for name in ["per_day", "zzz"] {
             refused(0, &|c| {

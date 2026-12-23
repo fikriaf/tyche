@@ -8,6 +8,6 @@ export const knownHost = (header = "", own: string) => {
   return name === "localhost" || name === own || isIP(name) !== 0;
 };
 
-const OWNER_CALLS = ["set_policy", "set_destination", "set_frozen", "record_return", "set_agent", "set_owner"];
+const OWNER_CALLS = ["set_policy", "set_destination", "set_frozen", "record_return", "set_agent", "set_owner", "withdraw_all"];
 export const ownerMay = (call: Call, treasury: string, usdc: string) =>
   call.contract === treasury ? OWNER_CALLS.includes(call.fn) : call.contract === usdc && call.fn === "transfer";

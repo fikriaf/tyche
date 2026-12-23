@@ -16,11 +16,11 @@ The money is USDC, held by the treasury contract on Stellar. This is the worst c
 |---|---|---|
 | Owner's key | Everything is gone | Nothing. Keep it in the signer app |
 | Computer with the signer app | Everything is gone | The system's keychain, as long as the computer itself is clean |
-| Agent's key | Up to 250 USDC a day and 400 in total goes to a wallet the owner approved, a tenth of it at most as bridge fees | The contract. This key can't add a wallet, raise a limit or sign for the account. The server freezes the treasury when it sees a transfer that it did not make. That took 2 to 6 seconds in tests, so it stops the following days, but not a thief who takes the whole day's limit at once |
+| Agent's key | Up to 250 USDC a day and 400 in total goes to a wallet the owner approved, a tenth of it at most as bridge fees. Around midnight UTC that can be all 400 at once | The contract. This key can't add a wallet, raise a limit or sign for the account. The server freezes the treasury when it sees a transfer that it did not make. That took 2 to 6 seconds in tests, so it stops the following days, but not a thief who takes the whole day's limit at once |
 | Server | The same, because it holds the agent's key, and without the automatic freeze. The key that pays the fees is there too. Without fees neither the server nor the page can freeze. It can also hold back what the owner signed and show wrong numbers | The signer app builds its text from the bytes it signs, so the server can't disguise a request. A signature pays at most once. But a server that lies about a failed withdrawal can make you sign a second one, so look up the address first |
 | AI model that picks the amount | A lower or higher amount, inside a range that the server's fixed rule works out. It can also write a false reason, which the page shows | It has three tools and none takes an address. The run ends when it asks for anything else or for too much, and then the fixed rule decides |
 | Web page, with the owner's key in the browser | Everything is gone | Nothing. That mode is for demos |
-| Circle's bridge contract | Each transfer the agent makes, inside the limits | The allowance covers one transfer and ends with the same ledger |
+| Circle's bridge contract | Each transfer the agent makes, inside the limits | The allowance covers one transfer and ends with the same ledger. One that you give it by hand is not covered by that |
 | Circle as the issuer of USDC | The balance is frozen, for the owner too. Circle can't take it back: that feature is off today for its USDC on Stellar | Nothing. This is true for all USDC |
 | The wallet on Base | What it holds | `max_exposure`, if the owner records returns honestly |
 
@@ -46,6 +46,8 @@ Each has a test in [`test.rs`](smart-contract/treasury/src/test.rs), run with re
 | No limit can be passed, not even by overflow | `limits_are_inclusive_and_enforced`, `huge_policy_values_cannot_overflow_into_success` |
 | Circle is told exactly what to pay and to whom | `circle_is_told_exactly_what_to_pay_and_to_whom` |
 | When Circle refuses, nothing changes: no money, no limit, no sequence number | `a_refusal_by_circle_changes_nothing` |
+| The agent can't spoil a withdrawal of everything, and only the owner can sign one | `the_agent_cannot_spoil_a_withdrawal_of_everything`, `only_the_owner_withdraws_everything_and_only_when_there_is_something` |
+| An allowance the owner gave by hand is not replaced or used up | `a_transfer_leaves_the_owners_allowance_alone` |
 | A hijacked bridge contract gets no more than the transfer | `a_hijacked_circle_contract_gets_no_more_than_the_transfer` |
 | The agent's key can freeze but not unfreeze, and that gets in the way of nothing the owner signed | `the_agent_can_freeze_but_only_the_owner_unfreezes`, `a_freeze_by_the_agent_does_not_get_in_the_owners_way`, `forged_and_altered_freezes_fail` |
 | The agent can't block a freeze | `the_agent_cannot_cancel_the_owners_freeze` |
@@ -53,15 +55,19 @@ Each has a test in [`test.rs`](smart-contract/treasury/src/test.rs), run with re
 
 The limits, the bookkeeping, the sequence numbers and the freeze are also proven, for every input and any sequence of calls, with Kani and Lean ([`smart-contract/verify`](smart-contract/verify/README.md)). The proofs are about the contract's source and a model of it. They assume that the signature checks, Stellar and Circle's contracts work as they should. A random test compares the model with the built contract. The proofs are no replacement for an audit.
 
-The server keeps one more. A withdrawal is written down before it is sent. The same one again is held until Stellar says how the last try ended and the owner was told ([`withdraw.test.ts`](backend/test/withdraw.test.ts)).
+The server keeps one more. A withdrawal is written down before it is sent. The same amount to the same address is held until Stellar says how the last try ended and the owner was told, also when one of the two was "everything" ([`withdraw.test.ts`](backend/test/withdraw.test.ts)).
 
 The model was also attacked on purpose ([`injection.test.ts`](backend/test/injection.test.ts)). With the real `deepseek/deepseek-v4.1-flash-1214`, instructions planted in its data or in a message were followed 0 of 46 times. A false system prompt, which only a hacked server can send, made it lie in 2 of 5 tries. No USDC could go to another wallet in any of them.
 
 ## Known limits
 
-- **The contract can't see Base.** `max_exposure` is only right if the owner records returns from their own books. A total that is too high can't be lowered: reduce `max_exposure` by the difference.
+- **The contract can't see Base.** `max_exposure` is only right if the owner records returns from their own books. A total that is too high can't be lowered: reduce `max_exposure` by the difference. A total the contract refused as too high can still count within five minutes, if the agent sends enough in between.
 - **The daily limit starts again at midnight UTC,** so up to twice the limit can move around midnight.
-- **Withdrawing everything can fail** if the agent sends a transfer first. Freeze, then withdraw.
+- **Withdrawing everything takes what is there when it lands.** If you sign it twice, the second one also sends what came in since.
+- **An allowance you give Circle's bridge by hand stops the agent** until it is used or runs out.
+- **One key is the owner.** There is no multisig, no waiting time for large withdrawals or new limits, and no second recovery key.
+- **The agent believes one Base server and Circle's API.** It reads Base's newest block, not a final one. A wrong answer makes it send too much or nothing, inside the limits. No limit uses a price.
+- **The treasury on testnet runs an older version** without `withdraw_all` ([README](README.md#on-stellar)). Freeze it, then withdraw the balance with a plain transfer.
 - **The server's memory of withdrawals is a file in `.local/`.** If it is lost, look up the address before you repeat a withdrawal.
 - **The automatic freeze needs the server.** It does not work while the server is down, and it waits while the model chooses an amount (up to a minute). Two servers with one key, or an old backup of `.local/`, set it off by mistake.
 - **A freeze signature works for about five minutes.** Until then anyone can send it again after you unfreeze. Changing the agent's key ends that.
@@ -79,6 +85,8 @@ The model was also attacked on purpose ([`injection.test.ts`](backend/test/injec
 2. Clean the server first. A new agent key made on a hacked server is stolen too. A new one has to be given the treasury's address by hand, in `.local/<network>.json`.
 3. Change the agent's key. Signatures by the old key stop working at once.
 4. Unfreeze.
+
+An owner signature that was never used works for about five minutes, even if sending it failed. So if you signed an unfreeze or new limits just before you froze, whoever has that signature can undo the freeze. Changing the agent's key makes that harmless. Look at the page again after five minutes.
 
 If the page can't freeze because the account that pays the fees is empty, send XLM to that account. Its address is `sponsor` in `/api/state`.
 

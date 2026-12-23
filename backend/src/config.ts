@@ -3,12 +3,12 @@ import { USDC, type Policy } from "./treasury.ts";
 
 const env = process.env;
 const usdc = (name: string, fallback: number) => {
-  const value = Number(env[name] ?? fallback);
+  const value = Number(env[name] || fallback);
   if (!Number.isFinite(value) || value < 0) throw new Error(`${name} must be a positive number`);
   return BigInt(Math.round(value * 1_000_000)) * 10n;
 };
 
-export const network = env.STELLAR_NETWORK ?? "local";
+export const network = env.STELLAR_NETWORK || "local";
 if (network !== "local" && network !== "testnet") throw new Error("STELLAR_NETWORK must be local or testnet");
 const local = network === "local";
 // The default below is everyone's burn address, so real money must not go there.
@@ -20,13 +20,13 @@ export const config = {
   rpcUrl: local ? "http://localhost:8000/rpc" : "https://soroban-testnet.stellar.org",
   passphrase: local ? Networks.STANDALONE : Networks.TESTNET,
   friendbot: local ? "http://localhost:8000/friendbot" : "https://friendbot.stellar.org",
-  host: env.HOST ?? "127.0.0.1",
-  port: Number(env.PORT ?? 4000),
+  host: env.HOST || "127.0.0.1",
+  port: Number(env.PORT || 4000),
   /** The wallet on Base that the agent keeps topped up. */
   baseWallet: env.BASE_WALLET || "0x000000000000000000000000000000000000dEaD",
   floor: usdc("AGENT_FLOOR", 50),
   target: usdc("AGENT_TARGET", 100),
-  everyMs: Number(env.AGENT_INTERVAL_MS ?? 5_000),
+  everyMs: Number(env.AGENT_INTERVAL_MS || 5_000),
   ai: { key: env.OPENROUTER_API_KEY, model: env.OPENROUTER_MODEL || "deepseek/deepseek-v4.1-flash-1214" },
   // Circle's testnet contracts, from developers.stellar.org/docs/tokens/cross-chain-transfers
   circle: {

@@ -56,7 +56,12 @@ On testnet since 2026-12-23. Every action is signed with ML-DSA-65, and the cont
 | Agent's key sends 10 USDC to Base | [`f0331e23deb25f9b8ec3449c24b9998526df598701f767dec6aa9149e92ee7ad`](https://stellar.expert/explorer/testnet/tx/f0331e23deb25f9b8ec3449c24b9998526df598701f767dec6aa9149e92ee7ad) |
 | It arrives on Base Sepolia | [`0x9374dca88ffbdc67525f678307c7d9d650002fe62098630d89ddea6bfff76cde`](https://sepolia.basescan.org/tx/0x9374dca88ffbdc67525f678307c7d9d650002fe62098630d89ddea6bfff76cde) |
 
-Treasury code there and here (SHA-256 of the wasm): `7b9031b04061364159cc3fcc3924c9dd83e4f1178cf6a0599dc98a3c5583b6b8`
+The code has changed since. SHA-256 of the wasm:
+
+- On testnet: `7b9031b04061364159cc3fcc3924c9dd83e4f1178cf6a0599dc98a3c5583b6b8`
+- In this repository: `9bd9e5d10078637d5265f9a837cedb75591478508e93eea26bbad25bd3f91938`
+
+The treasury on testnet has no `withdraw_all` and no check for the owner's own allowance (see [Findings](#findings)). The dashboard uses `withdraw_all` to withdraw everything, so there it can only withdraw less than the full balance. A contract without an upgrade function can't get the new code: it takes a new treasury.
 
 ## How to run
 
@@ -221,25 +226,35 @@ Circle issues USDC, and no key of ours can overrule it.
 
 | Finding | Severity | State |
 |---|---|---|
-| A withdrawal that landed but looked failed was paid again when the owner retried it | High | Fixed: the server writes each withdrawal down before it sends it. The same one again is held until Stellar says how the last try ended and the owner was told |
+| A withdrawal that landed but looked failed was paid again when the owner retried it | High | Fixed: the server writes each withdrawal down before it sends it. The same amount to the same address is held until Stellar says how the last try ended and the owner was told. A later review found a way around this through "withdraw everything", which is closed too |
 | The agent could cancel the owner's pending transactions, including a freeze. Both keys signed for the same account, and Stellar keeps one list of used nonces per account | Medium | Fixed: the agent no longer signs for the account. It signs a transfer that `bridge` checks itself, with its own sequence number and expiry |
 | A return that was signed again after a failed send counted twice, which let more money out than the limit allows | Medium | Fixed: the owner signs the lifetime total, so the same total counts once |
 | Approving a wallet did not extend how long the approval is stored | Low | Fixed |
 | The first transfer made the contract's state bigger, so an owner transaction prepared just before it, such as a freeze, could be refused and had to be prepared again | Low | Fixed |
-| The agent can make a withdrawal of the full balance fail by moving a tiny amount first | Medium | Open: freeze first, then withdraw. The agent cannot block a freeze |
+| The agent can make a withdrawal of the full balance fail by moving a tiny amount first | Medium | Fixed: `withdraw_all` sends what is there when it lands |
 | Any web page could crash the local server with one request to `//` | Medium | Fixed: odd paths are refused |
 | The server relayed calls that nobody signed for the treasury. The fee payer's own signature then authorized them, and junk calls could delay a freeze | Medium | Fixed: it relays only owner actions and withdrawals signed for the treasury |
 | A website could reach the local API by pointing its own name at this computer (DNS rebinding) | Medium | Fixed: the server answers only to its own name and to plain IP addresses |
-| Each agent transfer replaces an allowance the owner gave Circle's contract by hand | Low | Open: freeze first |
+| Each agent transfer replaces an allowance the owner gave Circle's contract by hand | Low | Fixed: `bridge` refuses until that allowance is used or runs out |
+| Anyone could submit the agent's signed transfer together with a burn of their own. The server then followed the wrong one, and could count money as arrived that was still on its way | Low | Fixed: it picks the message that says the treasury's money was burned. The contract's limits held either way |
+| The fee offered to Circle was a tiny part too low: worked out for what arrives instead of what leaves, and with a seventh decimal that Circle drops | Low | Fixed: it is worked out for the whole amount and rounded up to the sixth decimal |
+| A wrong public key or demo amount made the server answer 500 | Low | Fixed: it answers 400 |
+| A typing mistake in `BASE_WALLET` was saved before it was refused. The dashboard then stayed broken after it was corrected | Low | Fixed: it is checked first |
+| A Base server that was one block behind made the agent refill a second time | Low | Fixed: the server never asks about an earlier block than before |
+| A Stellar server that didn't answer stopped the agent for five minutes | Low | Fixed: it waits 15 seconds |
+| The page counted a refill as spent when it was undelivered and 20 newer ones followed | Low | Fixed: it uses the server's own sum |
+| A withdrawal to the treasury's own address went through and moved nothing | Low | Fixed: the page, the server and the signer app refuse it |
 
-Each fix has a test that failed before it.
+Each fix rated Medium or High has a test that failed before it.
 
 ### Known limits
 
 - **The contract cannot see Base.** The cap is only right if the owner records returns honestly, from their own books.
 - **The daily limit resets at midnight UTC,** so up to twice the limit can move around midnight.
+- **One key is the owner.** There is no multisig, no waiting time for large withdrawals or new limits, and no second recovery key.
+- **The agent believes one Base server and Circle's API,** and reads Base's newest block, not a final one. A wrong answer makes it send too much or nothing, inside the contract's limits.
 - **There is no upgrade function.** If Circle replaces its bridge contract, the owner withdraws and creates a new treasury.
-- **An owner signature stays valid for about five minutes,** even if sending it failed. Anyone who has it can still send it in that time, but only once.
+- **An owner signature stays valid for about five minutes,** even if sending it failed. Anyone who has it can still send it in that time, but only once. An older unfreeze can undo a newer freeze that way: see [SECURITY.md](SECURITY.md#in-an-emergency).
 - **The server's memory of withdrawals is a file in `.local/`.** If it is lost, look up the address before you repeat a withdrawal.
 - **Circle may fail to deliver a transfer.** The dashboard says so. The money is not lost: anyone can finish it by passing Circle's message and attestation to `receiveMessage` on Circle's contract on Base. There is no button for that.
 - **The dashboard sends owner actions through the app's server,** which also pays the fees. A server that is down cannot pass on a freeze. One that is taken over can also change the page and steal an owner key that is in the browser. The signature works from any Stellar account, but the app offers no second route yet.
@@ -261,6 +276,7 @@ Each fix has a test that failed before it.
 | [`signer/`](signer) | Desktop app that holds the owner key |
 | [`scripts/`](scripts) | Demo, end-to-end run, copy of Circle's testnet contracts |
 | [`document/`](document/README.md) | Development documentation: product, architecture, contract, API and deployment |
+| [`document/brand/`](document/brand/README.md) | Brand kit: logo, colours, type, voice and what we never claim |
 
 ## Credits
 

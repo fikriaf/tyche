@@ -21,6 +21,13 @@ export const usd = (x: bigint) => {
   const cents = (x < 0n ? -x : x) / (USDC / 100n);
   return `${x < 0n ? "-" : ""}${(cents / 100n).toLocaleString("en-US")}.${String(cents % 100n).padStart(2, "0")} USDC`;
 };
+/** An amount someone typed, exact to the last of the 7 decimals. */
+export function toUnits(value: string) {
+  const input = value.trim();
+  if (!/^\d+(\.\d{1,7})?$/.test(input)) throw new Error("Enter an amount like 25 or 25.50.");
+  const [whole, part = ""] = input.split(".");
+  return BigInt(whole + part.padEnd(7, "0"));
+}
 /** Every digit, for forms and signatures. */
 export const exact = (units: bigint | string) => {
   const digits = String(units).padStart(8, "0");
@@ -68,6 +75,7 @@ export const ERRORS = [
   "OverExposureLimit",
   "InvalidPolicy",
   "KeysMustDiffer",
+  "AllowanceInUse",
 ];
 
 export const keyFromSeed = (seed: Uint8Array): Key => ml_dsa65.keygen(seed);
@@ -115,11 +123,15 @@ export const calls = {
     fn: "transfer",
     args: [new Address(treasury).toScVal(), new Address(to).toScVal(), i128(amount)],
   }),
+  /** All the USDC that is there when it lands. A refill just before can't make it fail. */
+  withdrawAll: (treasury: string, to: string): Call => ({ contract: treasury, fn: "withdraw_all", args: [new Address(to).toScVal()] }),
 };
 
 /** What signing `call` does, read back from the call itself. */
-export function describe({ fn, args }: Call): string {
+export function describe({ contract, fn, args }: Call): string {
   const [a, b, c] = args.map((x) => scValToNative(x));
+  if (fn === "transfer" ? a === b : fn === "withdraw_all" && a === contract)
+    throw new Error("This sends the money to the treasury itself, so nothing would move.");
   switch (fn) {
     case "set_policy":
       return `Set the limits to ${exact(a.per_transfer)} USDC per transfer, ${exact(a.per_day)} USDC per day and ${
@@ -137,6 +149,8 @@ export function describe({ fn, args }: Call): string {
       return `Save ${exact(a)} USDC as the total that came back, was spent or went to fees. You can raise it later, but not lower it.`;
     case "transfer":
       return `Send ${exact(c)} USDC from the treasury to ${b}. This can't be undone.`;
+    case "withdraw_all":
+      return `Send all the USDC in the treasury to ${a}. This can't be undone.`;
     default:
       throw new Error(`This app does not sign ${fn}.`);
   }

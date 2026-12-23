@@ -3,7 +3,7 @@
 - **Base URL:** where the server runs, `http://127.0.0.1:4000` by default.
 - **Authentication:** none. Whoever reaches the server can read everything it shows, so keep it on `127.0.0.1`. Changing a treasury needs a signature from its owner's key, which the server checks and then the contract.
 
-The full reference, with every field, examples and a button to try each read, is in the app at `/docs`. Its source is [`reference.tsx`](../frontend/src/docs/reference.tsx). This page is the overview.
+The full reference, with every field, examples and a button to try each read, is in the app at `/docs`. Its source is [`reference.tsx`](../frontend/src/docs/reference.tsx). This page is the overview. For tools, such as client generators, [`openapi.yaml`](openapi.yaml) describes the same API in OpenAPI 3.1.
 
 ## Conventions
 
@@ -15,7 +15,7 @@ The full reference, with every field, examples and a button to try each read, is
 
 | Method | Path | Purpose | Needs |
 |---|---|---|---|
-| GET | `/api/state` | Balances, limits, usage, the agent's last thought and last 20 transfers | |
+| GET | `/api/state` | Balances, limits, usage, the agent's last thought, its last 20 transfers and older ones that are still open | |
 | GET | `/api/money` | USDC that went in or out, the last 1,000 | |
 | GET | `/api/rates` | What one US dollar is worth in other currencies | |
 | POST | `/api/setup` | Creates the treasury. Body: `owner`, a public key in hex | That there is no treasury yet |

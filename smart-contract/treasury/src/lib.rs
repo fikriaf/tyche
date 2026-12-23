@@ -4,7 +4,8 @@
 //! * The **owner** key signs for the account and can do anything it can do.
 //! * The **agent** key never signs for the account. It can only sign a
 //!   [`Transfer`] for [`Treasury::bridge`], which sends USDC to approved
-//!   addresses on other chains within limits this contract enforces.
+//!   addresses on other chains within limits this contract enforces, and stop
+//!   those transfers with [`Treasury::freeze`].
 //!
 //! Money on other chains is no longer protected by ML-DSA, so `max_exposure`
 //! caps how much of it can be out there at once.
@@ -24,6 +25,7 @@ mod test;
 /// FIPS 204 context strings. Signers must use exactly these bytes.
 pub const AUTH_CONTEXT: &[u8] = b"quantum-safe-treasury-v1/auth";
 pub const TRANSFER_CONTEXT: &[u8] = b"quantum-safe-treasury-v1/transfer";
+pub const FREEZE_CONTEXT: &[u8] = b"quantum-safe-treasury-v1/freeze";
 pub const OWNER_PROOF_CONTEXT: &[u8] = b"quantum-safe-treasury-v1/new-owner";
 
 /// Circle's version 0 forwarding hook: Circle submits the mint on the other chain.
@@ -342,6 +344,34 @@ impl Treasury {
         authorize(&env);
         env.storage().instance().set(&DataKey::Frozen, &frozen);
         FrozenSet { frozen }.publish(&env);
+    }
+
+    /// The agent's emergency stop, for when someone else uses its key and the
+    /// owner's key is offline. Whoever stole the key can call it too, but only to
+    /// stop `bridge`: unfreezing, withdrawing and changing the key stay with the
+    /// owner. Checked here and not with `require_auth` for the same reason as in
+    /// [`Treasury::bridge`].
+    ///
+    /// Until `valid_until`, anyone can send the signature again after an
+    /// unfreeze. Changing the agent's key first ends that.
+    pub fn freeze(env: Env, valid_until: u32, signature: Signature) -> Result<(), Error> {
+        if key_hash(&env, &signature.public_key) != get::<BytesN<32>>(&env, &DataKey::Agent) {
+            return Err(Error::UnknownSigner);
+        }
+        let message = (env.current_contract_address(), valid_until).to_xdr(&env);
+        verify(&env, &signature, &message, FREEZE_CONTEXT);
+        extend_instance(&env);
+
+        let now = env.ledger().sequence();
+        if now > valid_until || valid_until - now > MAX_VALID_LEDGERS {
+            return Err(Error::StaleTransfer);
+        }
+        if get::<bool>(&env, &DataKey::Frozen) {
+            return Err(Error::Frozen);
+        }
+        env.storage().instance().set(&DataKey::Frozen, &true);
+        FrozenSet { frozen: true }.publish(&env);
+        Ok(())
     }
 
     /// Owner only. Free up exposure after money came back, was spent or went to

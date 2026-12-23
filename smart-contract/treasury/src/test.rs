@@ -324,6 +324,18 @@ impl World {
         self.client().set_frozen(&frozen);
     }
 
+    /// Exactly what an honest agent signs to freeze: this treasury's address and the last ledger.
+    fn sign_freeze(&self, key: &Key, valid_until: u32) -> Signature {
+        let message = (self.id.clone(), valid_until).to_xdr(&self.env);
+        self.signature(key, &message.iter().collect::<StdVec<u8>>(), FREEZE_CONTEXT)
+    }
+
+    /// `None` is a host error, such as an invalid signature.
+    fn freeze(&self, valid_until: u32, signature: &Signature) -> Result<(), Option<Error>> {
+        self.env.set_auths(&[]);
+        self.client().try_freeze(&valid_until, signature).map(|_| ()).map_err(|e| e.ok())
+    }
+
     /// The message for Base that Circle's contract published in the last call.
     /// Circle signs it, and its contract on Base pays out what it says.
     fn circle_message(&self) -> StdVec<u8> {
@@ -554,6 +566,116 @@ fn freeze_stops_bridging_but_not_owner_withdrawals() {
     assert!(!w.client().status().frozen);
 }
 
+/// The agent notices first when someone else uses its key, and the owner is offline.
+#[test]
+fn the_agent_can_freeze_but_only_the_owner_unfreezes() {
+    let w = World::new();
+    let until = w.env.ledger().sequence() + 60;
+    let signature = w.sign_freeze(&w.agent, until);
+    assert_eq!(w.freeze(until, &signature), Ok(()));
+    assert_eq!(w.events(), [FrozenSet { frozen: true }.to_xdr(&w.env, &w.id)]);
+    assert!(w.client().status().frozen);
+    assert_eq!(w.send(USDC), Err(Error::Frozen));
+
+    // Once is enough: more of them change nothing and tell nobody.
+    assert_eq!(w.freeze(until, &signature), Err(Some(Error::Frozen)));
+    assert_eq!(w.events(), []);
+
+    w.auth(&w.agent, "set_frozen", (false,).into_val(&w.env));
+    assert!(w.client().try_set_frozen(&false).is_err());
+    w.set_frozen(false);
+    assert_eq!(w.send(USDC), Ok(()));
+}
+
+/// Whoever steals the agent's key can freeze too. Nothing the owner signed before
+/// that may stop working, and the way out must stay open.
+#[test]
+fn a_freeze_by_the_agent_does_not_get_in_the_owners_way() {
+    let w = World::new();
+    let (env, safe, new) = (&w.env, Address::generate(&w.env), Key::new(3));
+    let until = env.ledger().sequence() + 60;
+    let all = w.balance();
+    let sign = |contract: &Address, function: &str, args: Vec<Val>| {
+        w.entry(&w.owner, contract, function, args, &w.id)
+    };
+    let withdrawal = sign(&w.usdc, "transfer", (&w.id, &safe, all).into_val(env));
+    let new_key = sign(&w.id, "set_agent", (new.hash(env),).into_val(env));
+    let unfreeze = sign(&w.id, "set_frozen", (false,).into_val(env));
+
+    assert_eq!(w.freeze(until, &w.sign_freeze(&w.agent, until)), Ok(()));
+    assert!(env.auths().is_empty(), "a freeze must not use the account's nonces");
+
+    env.set_auths(&[withdrawal]);
+    TokenClient::new(env, &w.usdc).transfer(&w.id, &safe, &all);
+    assert_eq!(w.balance(), 0);
+    env.set_auths(&[new_key]);
+    w.client().set_agent(&new.hash(env));
+    env.set_auths(&[unfreeze]);
+    w.client().set_frozen(&false);
+
+    // With the new key in place, the stolen one cannot freeze again.
+    let again = w.freeze(until, &w.sign_freeze(&w.agent, until));
+    assert_eq!(again, Err(Some(Error::UnknownSigner)));
+    assert_eq!(w.freeze(until, &w.sign_freeze(&new, until)), Ok(()));
+}
+
+#[test]
+fn a_freeze_signature_does_not_last() {
+    let w = World::new();
+    let stale = Err(Some(Error::StaleTransfer));
+    let now = w.env.ledger().sequence();
+    let too_long = now + MAX_VALID_LEDGERS + 1;
+    assert_eq!(w.freeze(too_long, &w.sign_freeze(&w.agent, too_long)), stale, "for too long");
+    assert_eq!(w.freeze(now - 1, &w.sign_freeze(&w.agent, now - 1)), stale, "already expired");
+
+    let until = now + MAX_VALID_LEDGERS;
+    let signature = w.sign_freeze(&w.agent, until);
+    assert_eq!(w.freeze(until, &signature), Ok(()));
+    // Everybody can read the signature now. If the owner unfreezes without changing the
+    // agent's key, it works again, but only until it expires.
+    w.set_frozen(false);
+    w.env.ledger().set_sequence_number(until);
+    assert_eq!(w.freeze(until, &signature), Ok(()), "valid in its last ledger");
+    w.set_frozen(false);
+    w.env.ledger().set_sequence_number(until + 1);
+    assert_eq!(w.freeze(until, &signature), stale, "expired");
+    assert!(!w.client().status().frozen);
+}
+
+#[test]
+fn forged_and_altered_freezes_fail() {
+    let w = World::new();
+    let until = w.env.ledger().sequence() + 60;
+    let good = w.sign_freeze(&w.agent, until);
+
+    for i in FLIPS {
+        assert_eq!(w.freeze(until, &flipped(&good, i)), Err(None), "flipped signature byte {i}");
+    }
+    for key in [&w.owner, &Key::new(9)] {
+        let other = w.sign_freeze(key, until);
+        assert_eq!(w.freeze(until, &other), Err(Some(Error::UnknownSigner)));
+    }
+    let mut borrowed = w.sign_freeze(&w.owner, until);
+    borrowed.public_key = good.public_key.clone();
+    assert_eq!(w.freeze(until, &borrowed), Err(None), "borrowed public key");
+    assert_eq!(w.freeze(until + 1, &good), Err(None), "another last ledger");
+
+    let bytes = |id: &Address| (id, until).to_xdr(&w.env).iter().collect::<StdVec<u8>>();
+    let elsewhere = w.signature(&w.agent, &bytes(&w.usdc), FREEZE_CONTEXT);
+    assert_eq!(w.freeze(until, &elsewhere), Err(None), "signed for another treasury");
+    for context in [b"" as &[u8], AUTH_CONTEXT, TRANSFER_CONTEXT, OWNER_PROOF_CONTEXT] {
+        let other = w.signature(&w.agent, &bytes(&w.id), context);
+        assert_eq!(w.freeze(until, &other), Err(None), "wrong context");
+    }
+    // Nor the other way round: a freeze is no transfer.
+    let t = w.transfer(USDC, &w.base_wallet, FEE);
+    let message: StdVec<u8> = (w.id.clone(), t.clone()).to_xdr(&w.env).iter().collect();
+    assert_eq!(w.submit(&t, &w.signature(&w.agent, &message, FREEZE_CONTEXT)), Err(None));
+
+    assert!(!w.client().status().frozen);
+    assert_eq!(w.freeze(until, &good), Ok(()));
+}
+
 // ---------- what each key may do ----------
 
 #[test]
@@ -773,6 +895,11 @@ fn a_transfer_does_not_outgrow_a_prepared_freeze() {
     let used = World::new();
     assert_eq!(used.send(USDC), Ok(()));
     assert_eq!(bytes_to_freeze(&used), bytes_to_freeze(&World::new()));
+    // The same goes for what the agent's freeze leaves behind.
+    let until = used.env.ledger().sequence() + 60;
+    used.set_frozen(false);
+    assert_eq!(used.freeze(until, &used.sign_freeze(&used.agent, until)), Ok(()));
+    assert_eq!(bytes_to_freeze(&used), bytes_to_freeze(&World::new()));
 }
 
 /// The agent can spoil a signed withdrawal of the exact balance by moving a
@@ -907,6 +1034,13 @@ fn use_keeps_the_treasury_alive() {
     // So does an owner who only freezes it.
     w.env.ledger().with_mut(|l| l.sequence_number += 70 * LEDGERS_PER_DAY);
     w.set_frozen(true);
+    assert_eq!(instance(), TTL_EXTEND_TO);
+
+    // And an agent that does: a frozen treasury must not expire before the owner is back.
+    w.set_frozen(false);
+    w.env.ledger().with_mut(|l| l.sequence_number += 70 * LEDGERS_PER_DAY);
+    let until = w.env.ledger().sequence() + 60;
+    assert_eq!(w.freeze(until, &w.sign_freeze(&w.agent, until)), Ok(()));
     assert_eq!(instance(), TTL_EXTEND_TO);
 }
 

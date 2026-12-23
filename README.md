@@ -142,6 +142,8 @@ All optional. To change one, copy `.env.example` to `.env.local`, which git igno
 
 ## Test
 
+GitHub runs the first three below on every pull request, and checks that the contract still builds to the hash [above](#on-stellar).
+
 Contract tests, with real ML-DSA signatures:
 
 ```bash

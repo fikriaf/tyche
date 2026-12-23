@@ -7,7 +7,7 @@ import { Address, Keypair, nativeToScVal, scValToNative, xdr } from "@stellar/st
 import { getEstimatedLedgerCloseTimeSeconds } from "@x402/stellar";
 import { OPEN, accountRoutes, hasSession, setupCode } from "./account.ts";
 import { PERIODS, books, facts, isQuiet, plainly, report, type Period } from "./accountant.ts";
-import { LAG, advise, fate, plan, whose, type Decision, type View } from "./agent.ts";
+import { LAG, advise, fate, plan, whose, type Advice, type Decision, type View } from "./agent.ts";
 import * as chain from "./chain.ts";
 import { CHAINS, chainOf, type Chain } from "./chains.ts";
 import { config, type Wallet } from "./config.ts";
@@ -413,6 +413,8 @@ async function look(s: Status, ledger: number): Promise<{ wallet: Wallet; view: 
 
 /** The last try did not get through. Models cost money, so the rule decides until one does. */
 let failed = false;
+/** How the model did when it was last asked for an amount. */
+let aiStatus: (Pick<Advice, "by" | "fallbackReason" | "latencyMs" | "modelCalls" | "toolCalls"> & { at: number }) | undefined;
 
 async function tick() {
   if (!saved.treasury) return;
@@ -462,7 +464,9 @@ async function refill(s: Status, wallet: Wallet, view: View, rule: Decision & { 
   thought = rule.why;
   const past = saved.transfers.filter((t) => whereTo(t).domain === wallet.chain.domain).slice(-20)
     .map((t) => ({ amount: BigInt(t.amount), at: t.at, status: t.status }));
-  const { amount, why, by } = await advise(view, rule, past, failed ? { ...config.ai, key: undefined } : config.ai);
+  const advice = await advise(view, rule, past, config.ai, failed);
+  const { amount, why, by, ...how } = advice;
+  if (how.modelCalls) aiStatus = { at: Date.now(), by, ...how };
   failed = true;
   const call = await ask(s, wallet, amount, view.fee);
   const transfer: Transfer = {
@@ -480,7 +484,7 @@ async function refill(s: Status, wallet: Wallet, view: View, rule: Decision & { 
   save();
   // The page shows this as its own words, so the model's reason stays in the list, under its name.
   thought = `Sent ${usd(amount)}: ${rule.why}`;
-  console.log(`agent sent ${usd(amount)} (${by}) ${hash}`);
+  console.log(`agent sent ${usd(amount)} (${by}${how.fallbackReason ? `, ${how.fallbackReason}` : ""}) ${hash}`);
 }
 
 async function loop() {
@@ -592,6 +596,7 @@ export const routes: Record<string, (body: any, req: IncomingMessage, res: Serve
       ledger: (await network()).ledger,
       sponsor: sponsor.publicKey(),
       ai: config.ai.key ? config.ai.model : null,
+      aiStatus,
       thought,
       // The last ones, and older ones that are still open.
       transfers: saved.transfers.filter((t, i, list) => i >= list.length - 20 || isOpen(t)).reverse()

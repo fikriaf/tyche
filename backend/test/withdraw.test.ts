@@ -183,7 +183,7 @@ async function start() {
     await import("${src}chain.ts"); // the last to need config.local, for plain http
     config.local = false;
     await import("${src}server.ts");
-  `], { env: { ...process.env, STELLAR_NETWORK: "local" }, stdio: ["ignore", "pipe", "inherit"] });
+  `], { env: { ...process.env, STELLAR_NETWORK: "local", OPENROUTER_API_KEY: "" }, stdio: ["ignore", "pipe", "inherit"] });
   await new Promise<void>((ready, fail) => {
     app.stdout!.once("data", () => ready());
     app.once("exit", (code) => fail(new Error(`the server stopped: ${code}`)));

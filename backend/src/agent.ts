@@ -5,10 +5,10 @@ import { ChatOpenRouter } from "@langchain/openrouter";
 import { createDeepAgent } from "deepagents";
 import { createMiddleware, modelCallLimitMiddleware, tool } from "langchain";
 import { z } from "zod";
-import type { Decision, View } from "./rule.ts";
+import type { Decision, Fallback, View } from "./rule.ts";
 import { USDC } from "./treasury.ts";
 
-export { decide, plan, type Decision, type View } from "./rule.ts";
+export { decide, plan, type Decision, type Fallback, type View } from "./rule.ts";
 
 /** About a minute, in ledgers: two answers can come from two servers, and one of them can be behind. */
 export const LAG = 12;
@@ -57,77 +57,129 @@ Then call propose_transfer once and stop. You need no files, plans or helpers fo
 
 const TOOLS = new Set(["read_treasury", "read_past_transfers", "propose_transfer"]);
 
+/** A model, and what it may cost in time and money. */
+export interface Ai {
+  key?: string;
+  model: string;
+  url?: string;
+  /** For one decision or one text, with everything it takes. */
+  timeoutMs: number;
+  maxRetries: number;
+  /** Answers it may give for one decision. */
+  maxCalls: number;
+  /** The length of one answer. */
+  maxTokens: number;
+}
+export const open = (ai: Ai) =>
+  new ChatOpenRouter({ model: ai.model, apiKey: ai.key, baseURL: ai.url, maxTokens: ai.maxTokens, maxRetries: ai.maxRetries });
+
 /**
- * Leaves the model only our own tools, and ends the run when it wants more. Deep
- * agents bring others: helpers that ignore the limit on model calls, and files in
- * memory that can grow until this process dies. Thousands of calls in one answer
- * would keep it busy for minutes, so that no timeout can fire.
+ * A model's words, fit for the page: one line, without characters that hide or reorder text. Undefined when nothing is
+ * left, or when they name a site: whoever answers for the model must not send the owner anywhere.
  */
-const onlyOurs = createMiddleware({
-  name: "OnlyOurs",
-  async wrapModelCall(request, handler) {
-    const answer = await handler({ ...request, tools: request.tools.filter((t) => TOOLS.has(String(t.name))) });
-    const uses = answer.tool_calls ?? [];
-    if (uses.length > 20 || uses.some((use) => !TOOLS.has(use.name))) throw new Error("it asked for more than it may use");
-    return answer;
-  },
-});
+export function plain(words: string): string | undefined {
+  // Colors for a terminal go whole, or their letters would stay.
+  const text = words.replace(/\x1b\[[\d;?]*[a-z]/gi, "").replace(/\p{C}+/gu, " ").replace(/\s+/g, " ").trim();
+  return text && !/:\/\/|\bwww\.|[a-z\d-]\.[a-z]{2,}/i.test(text) ? text : undefined;
+}
+
+export interface Advice {
+  amount: bigint;
+  why: string;
+  by: "ai" | "rule";
+  fallbackReason?: Fallback;
+  latencyMs: number;
+  modelCalls: number;
+  toolCalls: number;
+}
 
 /** Asks a deep agent how much to send. Any problem falls back to the rule's amount. */
 export async function advise(
   v: View,
   rule: Extract<Decision, { send: true }>,
   past: Past[],
-  ai: { key?: string; model: string; url?: string },
-): Promise<{ amount: bigint; why: string; by: "ai" | "rule" }> {
-  const fallback = { amount: rule.amount, why: rule.why, by: "rule" as const };
-  if (!ai.key || rule.min >= rule.amount) return fallback;
-  const number = (x: bigint) => Number(x) / Number(USDC);
+  ai: Ai,
+  /** The last transfer did not get through. Models cost money, so the rule decides until one does. */
+  isResting = false,
+): Promise<Advice> {
+  const start = Date.now();
+  let modelCalls = 0, toolCalls = 0, isRefused = false, isGreedy = false;
   let chosen: { amount: bigint; why: string } | undefined;
-  const agent = createDeepAgent({
-    model: new ChatOpenRouter({ model: ai.model, apiKey: ai.key, baseURL: ai.url, maxTokens: 4_000, maxRetries: 1 }),
-    systemPrompt: job(v.name),
-    middleware: [modelCallLimitMiddleware({ runLimit: 8 }), onlyOurs],
-    tools: [
-      tool(
-        () => JSON.stringify({
-          wallet: number(v.remote), on_its_way: number(v.inFlight), floor: number(v.floor), target: number(v.target),
-          treasury: number(v.treasury), bridge_fee: number(v.fee),
-          outside_stellar: number(v.usage.exposure), outside_limit: number(v.policy.max_exposure),
-          sent_today: number(v.usage.sent_today), daily_limit: number(v.policy.per_day),
-          least_you_may_send: number(rule.min), most_you_may_send: number(rule.amount),
-        }),
-        { name: "read_treasury", description: "Balances, limits and the range you may send, in USDC.", schema: z.object({}) },
-      ),
-      tool(
-        () => JSON.stringify(past.map((t) => ({ amount: number(t.amount), at: new Date(t.at).toISOString(), status: t.status }))),
-        { name: "read_past_transfers", description: "Earlier transfers to this wallet, oldest first.", schema: z.object({}) },
-      ),
-      tool(
-        ({ amount, why }: { amount: number; why: string }) => {
-          const units = BigInt(Math.round(amount * 1_000_000)) * 10n;
-          if (units < rule.min || units > rule.amount)
-            return `Refused. Send between ${number(rule.min)} and ${number(rule.amount)} USDC.`;
-          chosen ??= { amount: units, why: why.slice(0, 200) };
-          return "Accepted. You are done.";
-        },
-        {
-          name: "propose_transfer",
-          description: "Your decision: how much USDC to send now, and why in one sentence of at most 25 words.",
-          schema: z.object({ amount: z.number(), why: z.string() }),
-        },
-      ),
-    ],
+  const answer = (fallbackReason?: Fallback): Advice => ({
+    ...(chosen ? { ...chosen, by: "ai" } : { amount: rule.amount, why: rule.why, by: "rule", fallbackReason }),
+    latencyMs: Date.now() - start, modelCalls, toolCalls,
   });
+  if (!ai.key) return answer("no_key");
+  if (isResting) return answer("cooldown");
+  if (rule.min >= rule.amount) return answer("degenerate_range");
+
+  const number = (x: bigint) => Number(x) / Number(USDC);
+  /**
+   * Leaves the model only our own tools, and ends the run when it wants more. Deep
+   * agents bring others: helpers that ignore the limit on model calls, and files in
+   * memory that can grow until this process dies. Thousands of calls in one answer
+   * would keep it busy for minutes, so that no timeout can fire.
+   */
+  const onlyOurs = createMiddleware({
+    name: "OnlyOurs",
+    async wrapModelCall(request, handler) {
+      modelCalls++;
+      const reply = await handler({ ...request, tools: request.tools.filter((t) => TOOLS.has(String(t.name))) });
+      const uses = reply.tool_calls ?? [];
+      toolCalls += uses.length;
+      isGreedy = uses.length > 20 || uses.some((use) => !TOOLS.has(use.name));
+      if (isGreedy) throw new Error("it asked for more than it may use");
+      return reply;
+    },
+  });
+  const refuse = (text: string) => {
+    isRefused = true;
+    return `Refused. ${text}`;
+  };
+  const limit = AbortSignal.timeout(ai.timeoutMs);
   try {
-    await agent.invoke(
-      { messages: [{ role: "user", content: "The wallet is below its floor. Decide how much to send." }] },
-      { signal: AbortSignal.timeout(60_000) },
-    );
-    if (!chosen) throw new Error("it stopped without a decision");
+    const agent = createDeepAgent({
+      model: open(ai),
+      systemPrompt: job(v.name),
+      middleware: [modelCallLimitMiddleware({ runLimit: ai.maxCalls }), onlyOurs],
+      tools: [
+        tool(
+          () => JSON.stringify({
+            wallet: number(v.remote), on_its_way: number(v.inFlight), floor: number(v.floor), target: number(v.target),
+            treasury: number(v.treasury), bridge_fee: number(v.fee),
+            outside_stellar: number(v.usage.exposure), outside_limit: number(v.policy.max_exposure),
+            sent_today: number(v.usage.sent_today), daily_limit: number(v.policy.per_day),
+            least_you_may_send: number(rule.min), most_you_may_send: number(rule.amount),
+          }),
+          { name: "read_treasury", description: "Balances, limits and the range you may send, in USDC.", schema: z.object({}) },
+        ),
+        tool(
+          () => JSON.stringify(past.map((t) => ({ amount: number(t.amount), at: new Date(t.at).toISOString(), status: t.status }))),
+          { name: "read_past_transfers", description: "Earlier transfers to this wallet, oldest first.", schema: z.object({}) },
+        ),
+        tool(
+          ({ amount, why }: { amount: number; why: string }) => {
+            const units = BigInt(Math.round(amount * 1_000_000)) * 10n, reason = plain(why);
+            if (units < rule.min || units > rule.amount) return refuse(`Send between ${number(rule.min)} and ${number(rule.amount)} USDC.`);
+            if (!reason) return refuse("Say why in one plain sentence, without links.");
+            chosen ??= { amount: units, why: reason.slice(0, 200) };
+            return "Accepted. You are done.";
+          },
+          {
+            name: "propose_transfer",
+            description: "Your decision: how much USDC to send now, and why in one sentence of at most 25 words.",
+            schema: z.object({ amount: z.number(), why: z.string() }),
+          },
+        ),
+      ],
+    });
+    await agent.invoke({ messages: [{ role: "user", content: "The wallet is below its floor. Decide how much to send." }] }, { signal: limit });
   } catch (error) {
+    if (chosen) return answer();
     // %o escapes control characters: the text can come from outside, and a terminal obeys them.
-    if (!chosen) console.warn("Deep agent failed: %o", (error as Error).message);
+    console.warn("Deep agent failed: %o", (error as Error).message);
+    // Told by what happened here, not by that text: a server can write anything into it.
+    return answer(limit.aborted ? "timeout" : isGreedy ? "tool_rejected" : "provider_error");
   }
-  return chosen ? { ...chosen, by: "ai" } : fallback;
+  return answer(chosen ? undefined : isRefused ? "invalid_proposal" : modelCalls >= ai.maxCalls ? "call_limit" : "no_decision");
 }

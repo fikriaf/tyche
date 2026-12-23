@@ -12,7 +12,7 @@ import { answer, LOST, TOPICS } from "./news.ts";
 import { useTreasury } from "./parts.tsx";
 
 type Message = { from: "user" | "assistant"; text: string };
-const HELLO: Message = { from: "assistant", text: "Hi, I'm your agent. Ask me about refills, limits or your balance." };
+const HELLO: Message = { from: "assistant", text: "Hi! Ask me about refills, limits or your balance. My answers are ready-made, without AI, and I can't move money." };
 
 export function Chat() {
   const { state, gone } = useTreasury();
@@ -44,14 +44,14 @@ export function Chat() {
           ref={panel}
           className="chat"
           role="dialog"
-          aria-label="Ask your agent"
+          aria-label="Ask the helper"
           tabIndex={-1}
           onKeyDown={(event) => event.key === "Escape" && close()}
         >
           <header>
             <VStack gap={0.5}>
-              <Heading level={3} accessibilityLevel={2}>Ask your agent</Heading>
-              <Text type="supporting" color="secondary">It only answers. It can't move money or change your rules.</Text>
+              <Heading level={3} accessibilityLevel={2}>Ask the helper</Heading>
+              <Text type="supporting" color="secondary">Ready-made answers from the numbers on this page, without AI. It can't move money or change your rules.</Text>
             </VStack>
             <IconButton label="Close chat" icon={<Icon icon={X} />} variant="ghost" size="sm" onClick={close} />
           </header>
@@ -73,7 +73,7 @@ export function Chat() {
         type="button"
         className="chat-bubble"
         aria-expanded={isOpen}
-        aria-label={isOpen ? "Close chat" : "Ask your agent"}
+        aria-label={isOpen ? "Close chat" : "Ask the helper"}
         onClick={() => setOpen(!isOpen)}
       >
         <Icon icon={isOpen ? X : MessageCircle} size="lg" color="inherit" />

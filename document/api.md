@@ -33,7 +33,7 @@ All of them need a session. The one exception is a freeze through `/api/owner`: 
 
 | Method | Path | Purpose | Needs |
 |---|---|---|---|
-| GET | `/api/state` | Balances, limits, usage, the agent's last thought, its last 20 transfers and older ones that are still open | |
+| GET | `/api/state` | Balances, limits, usage, the agent's last thought, how its AI model did, its last 20 transfers and older ones that are still open | |
 | GET | `/api/money` | USDC that went in or out, the last 1,000 | |
 | GET | `/api/report` | The books of a period in figures and words. Query: `period` (`day`, `month` or `last`), `from` and `to` in milliseconds | A treasury |
 | GET | `/api/rates` | What one US dollar is worth in other currencies | |

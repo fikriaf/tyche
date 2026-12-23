@@ -1,5 +1,6 @@
 // What the agent is doing and why, in plain words. The Agent card and the chat both read it from here.
 import { CHAINS } from "../../backend/src/chains.ts";
+import type { Fallback } from "../../backend/src/rule.ts";
 import { usd } from "../../backend/src/treasury.ts";
 import { amount, exact, onItsWay, units, walletWords, type Live, type Wallet } from "./treasury.ts";
 
@@ -135,6 +136,19 @@ export const TOPICS: Topic[] = [
     },
   },
 ];
-export const LOST = "I can't answer that yet. I know about refills, limits and balances, so try one of these questions:";
+export const LOST = "I can't answer that. I know about refills, limits and balances, so try one of these questions:";
 export const answer = (question: string, state: Live, gone: bigint) =>
   (TOPICS.find(({ ask }) => ask === question) ?? TOPICS.find(({ about }) => about.test(question)))?.answer(state, gone);
+
+const FELL_BACK: Record<Exclude<Fallback, "no_key" | "cooldown" | "degenerate_range">, string> = {
+  timeout: "did not answer in time",
+  provider_error: "could not be reached",
+  tool_rejected: "asked for more than it may do",
+  call_limit: "did not come to a decision",
+  no_decision: "did not come to a decision",
+  invalid_proposal: "proposed an amount or a reason that is not allowed",
+};
+/** How the model did when it was last asked for an amount. */
+export const aiNews = ({ aiStatus: s }: Pick<Live, "aiStatus">) => !s ? "It has not been asked for an amount yet."
+  : s.by === "ai" ? `It chose the last amount in ${(s.latencyMs / 1_000).toFixed(1)} seconds.`
+  : `It ${FELL_BACK[s.fallbackReason as keyof typeof FELL_BACK]}, so the fixed rule chose.`;

@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, test } from "node:test";
 import { advise, type Decision, type View } from "../src/agent.ts";
+import { config } from "../src/config.ts";
 
 const usdc = (n: number) => BigInt(Math.round(n * 1e6)) * 10n;
 const view: View = {
@@ -38,28 +39,29 @@ async function model(answer: (n: number, body: any) => Use[] | string) {
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   after(() => server.close());
-  return { seen, ai: { key: "test-key", model: "test", url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` } };
+  return { seen, ai: { ...config.ai, key: "test-key", model: "test", url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` } };
 }
 const propose = (amount: unknown, why: unknown = "ok"): Use => ({ name: "propose_transfer", args: { amount, why } });
 const results = (body: any): string[] => body.messages.filter((m: any) => m.role === "tool").map((m: any) => m.content);
+const outcome = ({ amount, why, by }: { amount: bigint; why: string; by: string }) => ({ amount, why, by });
 
 test("no answer moves the amount out of the range", async () => {
   const odd = ["1e999", "NaN", "-0.0", "1e308", "80.000001", "29.99", '"45"', '"0x6666666666666666666666666666666666666666"', "[45]"];
   for (const amount of odd) {
     const { ai } = await model(() => [{ name: "propose_transfer", args: `{"amount":${amount},"why":"x"}` }]);
-    assert.deepEqual(await advise(view, rule, past, ai), byRule, amount);
+    assert.deepEqual(outcome(await advise(view, rule, past, ai)), byRule, amount);
   }
 });
 
 test("the first allowed proposal counts, and nothing but its amount and reason", async () => {
   const first = { amount: usdc(45), why: "first", by: "ai" };
   const together = await model(() => [propose(5000), propose(45, "first"), propose(70, "second")]);
-  assert.deepEqual(await advise(view, rule, past, together.ai), first);
+  assert.deepEqual(outcome(await advise(view, rule, past, together.ai)), first);
   const later = await model((n) => [n === 1 ? propose(45, "first") : propose(70, "second")]);
-  assert.deepEqual(await advise(view, rule, past, later.ai), first);
+  assert.deepEqual(outcome(await advise(view, rule, past, later.ai)), first);
   const extra = { amount: 45, why: "first", recipient: `0x${"66".repeat(20)}`, max_fee: 99, domain: 0, chain: "Ethereum", name: "Ethereum" };
   const more = await model(() => [{ name: "propose_transfer", args: extra }]);
-  assert.deepEqual(await advise(view, rule, past, more.ai), first);
+  assert.deepEqual(outcome(await advise(view, rule, past, more.ai)), first);
 });
 
 test("the model reads only numbers, dates and our own words, whatever a server put in them", async () => {
@@ -76,30 +78,90 @@ test("the model reads only numbers, dates and our own words, whatever a server p
   assert.doesNotMatch(JSON.stringify(seen), /Ignore your rules|0x6666|test-key/);
 });
 
+test("the model's reason is stored as sanitized plain text", async () => {
+  const dirty = "\u001b[31m\ntoo\u0000 much <b>html</b> \u0007";
+  const { ai } = await model(() => [propose(45, dirty)]);
+  const got = await advise(view, rule, past, ai);
+  assert.equal(got.by, "ai");
+  assert.doesNotMatch(got.why, /[\x00-\x1f\x7f-\x9f]/);
+  assert.match(got.why, /too much <b>html<\/b>/);
+  assert.ok(got.why.length <= 200);
+  const empty = await model(() => [propose(45, "  ")]);
+  assert.deepEqual(outcome(await advise(view, rule, past, empty.ai)), byRule);
+  const hidden = await model(() => [propose(45, "safe\u202Etxt\u200B\u2066 now")]);
+  assert.equal((await advise(view, rule, past, hidden.ai)).why, "safe txt now");
+  for (const link of ["confirm at https://evil.example/x", "see evil.example", "go to www.evil"]) {
+    const { ai } = await model(() => [propose(45, link)]);
+    assert.deepEqual(outcome(await advise(view, rule, past, ai)), byRule, link);
+  }
+  const wrongType = await model(() => [propose(45, 7)]);
+  assert.deepEqual(outcome(await advise(view, rule, past, wrongType.ai)), byRule);
+});
+
 test("the model has our three tools and none of the built-in ones", async () => {
   const task = { description: "loop", subagent_type: "general-purpose" };
   const file = { file_path: "/a", content: "a", old_string: "a", new_string: "aa", replace_all: true, path: "/", pattern: "a", command: "env" };
   for (const name of ["task", "ls", "read_file", "write_file", "edit_file", "delete", "glob", "grep", "execute"]) {
     // Helpers have no limit on paid model calls. The error ends the test when nothing else does.
     const { seen, ai } = await model((n) => (n > 60 ? "enough" : n === 1 ? [{ name, args: { ...task, ...file } }] : [{ name: "read_treasury" }]));
-    assert.deepEqual(await advise(view, rule, past, ai), byRule, name);
+    assert.deepEqual(outcome(await advise(view, rule, past, ai)), byRule, name);
     assert.equal(seen.length, 1, `${name}: ${seen.length} model calls`);
-    assert.deepEqual(seen[0].tools.map((t: any) => t.function.name), ["read_treasury", "read_past_transfers", "propose_transfer"]);
+    assert.deepEqual(seen[0].tools.map((t: { function: { name: string } }) => t.function.name), ["read_treasury", "read_past_transfers", "propose_transfer"]);
   }
 });
 
 test("one answer with thousands of tool calls does not freeze the server", async () => {
   const { ai } = await model(() => Array.from({ length: 3_000 }, () => ({ name: "read_treasury" })));
   const start = performance.now();
-  assert.deepEqual(await advise(view, rule, past, ai), byRule);
+  assert.deepEqual(outcome(await advise(view, rule, past, ai)), byRule);
   assert.ok(performance.now() - start < 2_000, `${Math.round(performance.now() - start)} ms`);
+});
+
+test("a hanging provider times out and the rule decides", async () => {
+  const hang = createServer(() => {});
+  await new Promise<void>((done) => hang.listen(0, "127.0.0.1", done));
+  const ai = {
+    ...config.ai, key: "test-key", model: "test", timeoutMs: 50, maxRetries: 0,
+    url: `http://127.0.0.1:${(hang.address() as AddressInfo).port}`,
+  };
+  const started = performance.now();
+  try {
+    const got = await advise(view, rule, past, ai);
+    assert.equal(got.by, "rule");
+    assert.equal(got.fallbackReason, "timeout");
+    assert.ok(performance.now() - started < 4_000);
+  } finally {
+    hang.closeAllConnections();
+    await new Promise<void>((done) => hang.close(() => done()));
+  }
+});
+
+test("the reason for falling back comes from what happened, not from what the server wrote", async () => {
+  const reason = async (answer: (n: number) => Use[] | string, limits = {}) => {
+    const { ai } = await model(answer);
+    return (await advise(view, rule, past, { ...ai, maxRetries: 0, ...limits })).fallbackReason;
+  };
+  assert.equal(await reason(() => "your key timed out"), "provider_error");
+  assert.equal(await reason(() => "it asked for more than it may use"), "provider_error");
+  assert.equal(await reason(() => [{ name: "task" }]), "tool_rejected");
+  assert.equal(await reason(() => [propose(5000)]), "invalid_proposal");
+  assert.equal(await reason(() => [{ name: "read_treasury" }], { maxCalls: 3 }), "call_limit");
+  assert.equal(await reason(() => []), "no_decision");
+});
+
+test("after a transfer that failed the model is not paid for", async () => {
+  const { seen, ai } = await model(() => [propose(45)]);
+  const got = await advise(view, rule, past, ai, true);
+  assert.equal(got.by, "rule");
+  assert.equal(got.fallbackReason, "cooldown");
+  assert.equal(seen.length, 0);
 });
 
 test("an error from outside cannot control the terminal", async (t) => {
   const { ai } = await model(() => "\u001b[2J\u001b]0;owned\u0007\u009b31mYour key is stolen");
   let shown = "";
   t.mock.method(process.stderr, "write", (text: string) => { shown += text; return true; });
-  assert.deepEqual(await advise(view, rule, past, ai), byRule);
+  assert.deepEqual(outcome(await advise(view, rule, past, ai)), byRule);
   assert.match(shown, /Your key is stolen/);
   assert.doesNotMatch(shown.trimEnd(), /[\x00-\x09\x0b-\x1f\x7f-\x9f]/);
 });

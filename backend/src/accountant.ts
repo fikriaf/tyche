@@ -1,7 +1,7 @@
 // Explains the treasury's money like an accountant would. Every figure comes from the network and this server's own
 // records. The model only finds the words: it gets amounts and nothing that strangers wrote, and a text with a number
 // that is not in the books is thrown away. Then the fixed words stay.
-import { ChatOpenRouter } from "@langchain/openrouter";
+import { open, plain, type Ai } from "./agent.ts";
 import type { Movement } from "./history.ts";
 import { usd } from "./treasury.ts";
 
@@ -116,14 +116,12 @@ export function usesOnly(text: string, known: string) {
   return numbers(text).every((n) => all.has(n));
 }
 
-type Ai = { key?: string; model: string; url?: string };
 /** The model's words, or undefined when they can't be shown. */
 export async function explain(known: string, ai: Ai, tries = 2): Promise<string | undefined> {
   try {
-    const model = new ChatOpenRouter({ model: ai.model, apiKey: ai.key, baseURL: ai.url, maxTokens: 4_000, maxRetries: 1 });
-    const answer = await model.invoke([["system", JOB], ["human", known]], { signal: AbortSignal.timeout(60_000) });
-    const text = answer.text.replace(/[*_#`]/g, "").replace(/\s+/g, " ").trim();
-    if (!text || text.length > 1_000) throw new Error("its answer is empty or too long");
+    const answer = await open(ai).invoke([["system", JOB], ["human", known]], { signal: AbortSignal.timeout(ai.timeoutMs) });
+    const text = plain(answer.text.replace(/[*_#`]/g, ""));
+    if (!text || text.length > 1_000) throw new Error("its answer is empty, too long, or names a site");
     if (!usesOnly(text, known)) throw new Error("it used a number that is not in the books");
     return text;
   } catch (error) {

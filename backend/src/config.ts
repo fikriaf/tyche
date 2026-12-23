@@ -14,6 +14,13 @@ const usdc = (fallback: string, ...names: string[]) => {
   }
 };
 
+/** A whole number. Node takes a wait that is too long for none at all, so there is a most, too. */
+const whole = (name: string, fallback: number, least: number, most: number) => {
+  const value = Number(env[name]?.trim() || fallback);
+  if (!Number.isInteger(value) || value < least || value > most) throw new Error(`${name} must be a whole number from ${least} to ${most}`);
+  return value;
+};
+
 export const network = env.STELLAR_NETWORK || "local";
 if (network !== "local" && network !== "testnet") throw new Error("STELLAR_NETWORK must be local or testnet");
 const local = network === "local";
@@ -35,10 +42,9 @@ function read(chain: Chain, address: string): Wallet {
   } catch (error) {
     throw new Error(`${setting(chain, "WALLET")}: ${(error as Error).message}`);
   }
-  return {
-    chain, address, account: chain.isSolana ? tokenAccount(address) : address,
-    floor: usdc("50", setting(chain, "FLOOR"), "AGENT_FLOOR"), target: usdc("100", setting(chain, "TARGET"), "AGENT_TARGET"),
-  };
+  const floor = usdc("50", setting(chain, "FLOOR"), "AGENT_FLOOR"), target = usdc("100", setting(chain, "TARGET"), "AGENT_TARGET");
+  if (target <= floor) throw new Error(`${setting(chain, "TARGET")} or AGENT_TARGET must be more than the floor of ${chain.name}`);
+  return { chain, address, account: chain.isSolana ? tokenAccount(address) : address, floor, target };
 }
 const wallets = CHAINS.flatMap((chain) => env[setting(chain, "WALLET")] ? [read(chain, env[setting(chain, "WALLET")]!)] : []);
 // The defaults below are everyone's burn address, so real money must not go there.
@@ -58,8 +64,15 @@ export const config = {
   wallets,
   /** By chain number, for all chains: money can still be on its way to one that has no wallet any more. */
   rpc: Object.fromEntries(CHAINS.map((c) => [c.domain, env[setting(c, "RPC")] || (local ? COPIES[c.name] ?? "" : c.rpc)])) as Record<number, string>,
-  everyMs: Number(env.AGENT_INTERVAL_MS || 5_000),
-  ai: { key: env.OPENROUTER_API_KEY, model: env.OPENROUTER_MODEL || "deepseek/deepseek-v4.1-flash-1214" },
+  everyMs: whole("AGENT_INTERVAL_MS", 5_000, 100, 3_600_000),
+  ai: {
+    key: env.OPENROUTER_API_KEY,
+    model: env.OPENROUTER_MODEL?.trim() || "deepseek/deepseek-v4.1-flash-1214",
+    timeoutMs: whole("AI_TIMEOUT_MS", 60_000, 1_000, 600_000),
+    maxRetries: whole("AI_MAX_RETRIES", 1, 0, 5),
+    maxCalls: whole("AI_MAX_CALLS", 8, 1, 50),
+    maxTokens: whole("AI_MAX_TOKENS", 4_000, 100, 100_000),
+  },
   // Circle's testnet contracts, from developers.stellar.org/docs/tokens/cross-chain-transfers
   circle: {
     usdc: "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",

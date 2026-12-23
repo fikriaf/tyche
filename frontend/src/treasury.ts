@@ -5,6 +5,7 @@ import {
   calls, fromHex, invokeArgs, keyFromSeed, keyHash, signCall, toBytes32, toHex, usd, type Call, type Key, type Policy,
   type PurseLimits,
 } from "../../backend/src/treasury.ts";
+import type { Fallback } from "../../backend/src/rule.ts";
 import { change } from "./settings.ts";
 
 /** Amounts arrive as strings because JSON has no big integers. */
@@ -14,6 +15,8 @@ export interface State {
   ledger: number;
   wallets: Wallet[];
   ai: string | null;
+  /** How the model did when it was last asked for an amount. */
+  aiStatus?: { at: number; by: "ai" | "rule"; fallbackReason?: Fallback; latencyMs: number; modelCalls: number; toolCalls: number };
   thought: string;
   transfers: Transfer[];
   treasury?: string;

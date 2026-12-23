@@ -61,6 +61,7 @@ export const reference: Record<string, Page> = {
             ["sponsor", "string", "The account that pays network fees. It has no rights in the treasury."],
             ["wallets", "list", "The wallets that the agent tops up, one per chain. See below."],
             ["ai", "string or null", "The model that picks amounts, or null when the fixed rule does."],
+            ["aiStatus", "object", "How the model did when it was last asked for an amount: at, by (ai or rule), latencyMs, modelCalls, toolCalls, and fallbackReason when the rule had to choose. Missing until it was asked."],
             ["thought", "string", "Why the agent acted or waited last time, in one sentence."],
             ["transfers", "list", "The last 20 refills and older ones that are still open, newest first."],
           ]} />

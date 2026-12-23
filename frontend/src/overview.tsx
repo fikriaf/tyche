@@ -19,7 +19,7 @@ import { usd } from "../../backend/src/treasury.ts";
 import { Accountant } from "./accountant.tsx";
 import { BalanceChart } from "./chart.tsx";
 import { ConvertButton } from "./convert.tsx";
-import { agentNews, alarm, blockedBy, friendly, OUTSIDE, walletNews } from "./news.ts";
+import { agentNews, aiNews, alarm, blockedBy, friendly, OUTSIDE, walletNews } from "./news.ts";
 import { About, AddUsdc, Local, WalletAddress, useAct, useTreasury } from "./parts.tsx";
 import { useSettings } from "./settings.ts";
 import {
@@ -211,7 +211,10 @@ function Agent() {
             </VStack>
           </MetadataListItem>
           <MetadataListItem label="Amount set by">
-            <Text>{ai ?? "A fixed rule"}, inside your limits</Text>
+            <VStack>
+              <Text>{ai ?? "A fixed rule"}, inside your limits</Text>
+              {ai && <Text type="supporting" color="secondary">{aiNews(state)}</Text>}
+            </VStack>
           </MetadataListItem>
         </MetadataList>
         {blocked?.startsWith("a key") && <Button label="Change the agent's key" href="#access" />}

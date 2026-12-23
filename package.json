@@ -5,6 +5,7 @@
   "license": "MIT",
   "engines": { "node": ">=24.7" },
   "workspaces": ["backend", "frontend"],
+  "overrides": { "axios": "1.23.0" },
   "scripts": {
     "demo": "scripts/demo.sh",
     "start": "npm run build -w frontend && node --env-file-if-exists=.env.local backend/src/server.ts",

@@ -11,6 +11,8 @@ const usdc = (name: string, fallback: number) => {
 export const network = env.STELLAR_NETWORK ?? "local";
 if (network !== "local" && network !== "testnet") throw new Error("STELLAR_NETWORK must be local or testnet");
 const local = network === "local";
+// The default below is everyone's burn address, so real money must not go there.
+if (!local && !env.BASE_WALLET) throw new Error("Set BASE_WALLET to your wallet on Base Sepolia");
 
 export const config = {
   local,
@@ -25,14 +27,18 @@ export const config = {
   floor: usdc("AGENT_FLOOR", 50),
   target: usdc("AGENT_TARGET", 100),
   everyMs: Number(env.AGENT_INTERVAL_MS ?? 5_000),
-  ai: { key: env.OPENROUTER_API_KEY, model: env.OPENROUTER_MODEL || "anthropic/claude-haiku-5.5" },
+  ai: { key: env.OPENROUTER_API_KEY, model: env.OPENROUTER_MODEL || "deepseek/deepseek-v4.1-flash-1214" },
   // Circle's testnet contracts, from developers.stellar.org/docs/tokens/cross-chain-transfers
   circle: {
     usdc: "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
     messenger: "CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP",
-    iris: "https://iris-api-sandbox.circle.com",
-    baseRpc: "https://sepolia.base.org",
+    /** On the local network the server fills this in when it starts its own attesters. */
+    iris: local ? "" : "https://iris-api-sandbox.circle.com",
+    /** The local one is a private copy of Base Sepolia, with the same contracts at the same addresses. */
+    baseRpc: local ? "http://localhost:8545" : "https://sepolia.base.org",
     baseUsdc: "0x036CbD53842c5426634e7929541eC2318f3dCF7e",
+    /** Circle's MessageTransmitterV2 on Base Sepolia. */
+    baseTransmitter: "0xE737e5cEBEEBa77EFE34D4aa090756590b1CE275",
   },
   /** Starting limits. The owner can change them later. */
   policy: { per_transfer: 100n * USDC, per_day: 250n * USDC, max_exposure: 400n * USDC, max_fee: USDC } as Policy,

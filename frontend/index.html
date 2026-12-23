@@ -41,10 +41,14 @@
                 the contract enforces.
               </p>
               <p>
-                Your owner key is made in this browser and stays here. A backup file downloads when you start. Whoever
-                holds it controls the money, and nobody can recover it for you.
+                The owner key controls the money, so keep it off web pages: open the signer app and connect it to
+                <strong id="here"></strong>. That creates the treasury.
               </p>
-              <button id="create" class="pill main">Create treasury</button>
+              <p>
+                For a demo, the key can also live in this browser. Whoever controls this page could then take it. A
+                backup file downloads when you start.
+              </p>
+              <button id="create" class="pill">Create with a key in this browser</button>
               <p id="setup-note" role="status"></p>
             </div>
             <p id="thought" class="thought" role="status" hidden></p>
@@ -74,7 +78,9 @@
               <div class="row">
                 <button id="approve" class="pill"></button>
                 <button id="freeze" class="pill"></button>
+                <button id="new-agent" class="pill">Change the agent's key</button>
               </div>
+              <div id="old-wallets"></div>
               <form id="limits">
                 <h3>Limits in USDC</h3>
                 <label>Per transfer <input name="per_transfer" inputmode="decimal" required /></label>
@@ -83,7 +89,7 @@
                 <button class="pill">Save limits</button>
               </form>
               <form id="clear">
-                <h3>Money that was spent or came back</h3>
+                <h3>Money that was spent, came back or went to fees</h3>
                 <label>Total so far <input name="returned" inputmode="decimal" required /></label>
                 <button class="pill">Save total</button>
               </form>
@@ -106,8 +112,8 @@
           <div class="panel">
             <h2 id="attack-h">Now try to rob it.</h2>
             <p>
-              Suppose someone took over the agent's server. Each attempt runs against the live contract, which decides.
-              Nothing is sent.
+              Suppose someone stole the agent's key. Each attempt runs against the live contract, which decides. Nothing
+              is sent.
             </p>
             <ul id="attacks"></ul>
           </div>

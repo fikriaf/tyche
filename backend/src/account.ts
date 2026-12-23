@@ -72,7 +72,7 @@ export function hasSession(req: IncomingMessage): boolean {
   const session = sessions.get(sessionOf(req));
   if (!session || isOver(session)) return false;
   // The dashboard asks every 2 seconds, and says so when nobody has touched it for a while.
-  if (!req.url!.endsWith("?idle")) session.seen = Date.now();
+  if (!/[?&]idle$/.test(req.url!)) session.seen = Date.now();
   return true;
 }
 function open(req: IncomingMessage, res: ServerResponse) {

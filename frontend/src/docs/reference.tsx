@@ -117,7 +117,25 @@ export const reference: Record<string, Page> = {
             ["list[].amount", amount, "Always positive."],
             ["list[].out", "boolean", "True when it left the treasury."],
             ["list[].other", "string or null", "The address on the other side. Null when USDC was made or destroyed."],
-            ["list[].refill", "boolean", "True when the agent sent it."],
+            ["list[].refill", "number", "The chain that the agent sent it to. Missing on all other payments."],
+          ]} />
+        </>
+      ) },
+      { id: "report", title: "Read the books", body: (
+        <>
+          <Endpoint method="GET" path="/api/report" />
+          <P>
+            What came in, what went out, what it cost and what is left in a period, with an explanation in words. The
+            query names the <C>period</C> (<C>day</C>, <C>month</C> or <C>last</C>), and <C>from</C> and <C>to</C> in
+            milliseconds. An AI model writes the words when the server has one. It gets the amounts only, and its text is
+            dropped when it holds a number that is not in the figures.
+          </P>
+          <Fields rows={[
+            ["books", "object", <>The figures. <C>opening + cameIn − refills − toPurse − withdrawn = closing</C>, and <C>result</C> is what came in less withdrawals, fees and purchases.</>],
+            ["text", "string", "The books in words."],
+            ["by", "string", <><C>ai</C>, or <C>rule</C> for the fixed words.</>],
+            ["isWriting", "boolean", "True while the model still writes. Ask again in a few seconds."],
+            ["since", "number", "Where the history starts. Nothing else is in the answer when the period is older."],
           ]} />
         </>
       ) },

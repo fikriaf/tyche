@@ -85,6 +85,12 @@ html { background: #141213; color-scheme: dark; scrollbar-gutter: stable; word-s
 :is(.rights, .facts) thead th { color: var(--color-text-secondary); }
 :is(.rights, .facts) tbody tr { border-top: 1px solid var(--color-border); }
 .rights td { white-space: nowrap; }
+.sums caption { padding-bottom: 0.5rem; text-align: start; }
+.sums :is(th, td) { padding: 0.5rem 0; }
+.sums td { text-align: end; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sums tfoot :is(th, td) { border-top: 2px solid var(--color-text-primary); font-weight: 600; }
+.told { max-width: 46rem; }
+.sheets { align-items: start; column-gap: 3rem; }
 .rights svg { vertical-align: -0.2em; }
 .rights .yes { color: var(--color-text-success); }
 .rights .no { color: var(--color-text-disabled); }

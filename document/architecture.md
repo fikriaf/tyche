@@ -503,7 +503,7 @@ The dashboard reads `/api/state` every 2 seconds and keeps no treasury state of 
 | Circle's API | Bridge fee, and whether a transfer arrived | The agent sends nothing and says why. Withdrawals still work |
 | Circle's contracts | The bridge | The transfer is refused and nothing changes. Withdrawals still work |
 | RPC of another chain | A wallet's balance, and what arrived there | The agent sends nothing to that chain and says so. The others go on |
-| OpenRouter | The AI model that picks the amount | After an error, or a minute, the fixed rule picks it |
+| OpenRouter | The AI model that picks the amount, and the one that explains the books. Both get amounts only, no address and no text from strangers | After an error, or a minute, the fixed rule picks the amount or writes the words |
 | Paid web services | Whatever the agent buys | Nothing is bought, or a payment waits until the chain shows how it ended. The treasury does not depend on it |
 | Frankfurter | Exchange rates on the dashboard | The last rates stay, with their date. No limit or transfer uses them |
 

@@ -323,6 +323,43 @@ paths:
         "421": { $ref: "#/components/responses/UnknownHost" }
         "500": { $ref: "#/components/responses/Fault" }
 
+  /api/report:
+    get:
+      operationId: getReport
+      tags: [Read]
+      summary: Read the books of a period
+      description: >-
+        What came in, what went out, what it cost and what is left, with an explanation in words. The figures come from
+        the payments of `/api/money` and the server's own records. With an AI model on the server, the model writes the
+        words. It gets the amounts only, and its text is dropped when it holds a number that is not in the figures.
+        Until it is done, and when it fails, a fixed rule writes them.
+      parameters:
+        - { name: period, in: query, required: true, description: What to call this time in the words., schema: { type: string, enum: [day, month, last] } }
+        - { name: from, in: query, required: true, description: The start., schema: { $ref: "#/components/schemas/Time" } }
+        - { name: to, in: query, description: The end. Now when it is missing., schema: { $ref: "#/components/schemas/Time" } }
+      responses:
+        "200":
+          description: The books. Only `since` when nothing is known about this time.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Report" }
+        "400":
+          description: The period or the times make no sense.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: "ask for a period (day, month or last), and from when to when" }
+        "401": { $ref: "#/components/responses/SignInFirst" }
+        "403": { $ref: "#/components/responses/OtherSite" }
+        "409":
+          description: There is no treasury yet.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: create a treasury first }
+        "421": { $ref: "#/components/responses/UnknownHost" }
+        "500": { $ref: "#/components/responses/Fault" }
+
   /api/rates:
     get:
       operationId: getRates
@@ -1021,6 +1058,44 @@ components:
               refill:
                 description: The chain that the agent sent it to. Missing on all other payments.
                 $ref: "#/components/schemas/Domain"
+
+    Report:
+      type: object
+      required: [since]
+      dependentRequired:
+        books: [text, by, isWriting]
+      properties:
+        since:
+          description: Where the history starts. Nothing is known about the time before.
+          $ref: "#/components/schemas/Time"
+        books:
+          type: object
+          description: opening + cameIn - refills - toPurse - withdrawn = closing.
+          required: [from, to, opening, cameIn, refills, toPurse, withdrawn, closing, fees, bought, result]
+          properties:
+            from:
+              description: The start, or `since` when that is later.
+              $ref: "#/components/schemas/Time"
+            to: { $ref: "#/components/schemas/Time" }
+            opening: { $ref: "#/components/schemas/Amount" }
+            cameIn: { $ref: "#/components/schemas/Amount" }
+            refills:
+              description: What the agent sent to the wallets, bridge fees included.
+              $ref: "#/components/schemas/Amount"
+            toPurse: { type: string, pattern: "^-?\\d+$", description: "What went to the agent's purse less what came back, in units of 0.0000001 USDC." }
+            withdrawn: { $ref: "#/components/schemas/Amount" }
+            closing: { $ref: "#/components/schemas/Amount" }
+            fees:
+              description: What the bridge could keep of the refills at most.
+              $ref: "#/components/schemas/Amount"
+            bought:
+              description: What the agent paid to web services from its purse.
+              $ref: "#/components/schemas/Amount"
+            result: { type: string, pattern: "^-?\\d+$", description: "cameIn - withdrawn - fees - bought, in units of 0.0000001 USDC." }
+            daysLeft: { type: integer, description: "How long the treasury lasts at this pace. Missing for less than three days, and for more than a year." }
+        text: { type: string, description: The books in words. }
+        by: { type: string, enum: [ai, rule], description: Who wrote the words. }
+        isWriting: { type: boolean, description: The model is still writing. Ask again in a few seconds. }
 
     Rates:
       type: object

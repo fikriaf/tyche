@@ -159,7 +159,7 @@ export const developers: Record<string, Page> = {
             [<C>AGENT_TARGET</C>, <>The agent fills a wallet up to this many USDC. One chain can have its own, such as <C>BASE_TARGET</C>.</>, <C>100</C>],
             [<C>BASE_RPC</C>, "Another server to read that chain from. Works for every chain.", "a public one"],
             [<C>AGENT_INTERVAL_MS</C>, "How often the agent looks.", <C>5000</C>],
-            [<C>OPENROUTER_API_KEY</C>, "Secret. Lets an AI model pick the amount, inside the range the rule allows.", "empty"],
+            [<C>OPENROUTER_API_KEY</C>, "Secret. Lets an AI model pick the amount, inside the range the rule allows, and explain the books on the Overview.", "empty"],
             [<C>OPENROUTER_MODEL</C>, "Which model.", <C>deepseek/deepseek-v4.1-flash-1214</C>],
             [<><C>HOST</C>, <C>PORT</C></>, "Where the server listens.", <><C>127.0.0.1</C>, <C>4000</C></>],
           ]} />

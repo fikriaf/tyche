@@ -16,6 +16,7 @@ import { Timestamp } from "@astryxdesign/core/Timestamp";
 import { VStack } from "@astryxdesign/core/VStack";
 import { chainOf } from "../../backend/src/chains.ts";
 import { usd } from "../../backend/src/treasury.ts";
+import { Accountant } from "./accountant.tsx";
 import { BalanceChart } from "./chart.tsx";
 import { ConvertButton } from "./convert.tsx";
 import { agentNews, alarm, blockedBy, friendly, OUTSIDE, walletNews } from "./news.ts";
@@ -36,6 +37,7 @@ export function Overview() {
       <Balances hasActions={next !== "fund"} />
       {/* Less than 1 USDC is mostly bridge fees, and matters only when it stops the refills. After a theft it was not the owner. */}
       {canAct && !alarm(state) && gone >= (blockedBy(state) === OUTSIDE ? 1n : 10_000_000n) && <Spent />}
+      <Accountant />
       <BalanceChart />
       <div className="pair">
         <Agent />

@@ -6,6 +6,7 @@ import { brotliCompressSync, constants } from "node:zlib";
 import { Address, Keypair, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { getEstimatedLedgerCloseTimeSeconds } from "@x402/stellar";
 import { OPEN, accountRoutes, hasSession, setupCode } from "./account.ts";
+import { PERIODS, books, facts, isQuiet, plainly, report, type Period } from "./accountant.ts";
 import { LAG, advise, fate, plan, whose, type Decision, type View } from "./agent.ts";
 import * as chain from "./chain.ts";
 import { CHAINS, chainOf, type Chain } from "./chains.ts";
@@ -544,6 +545,17 @@ const needPurse = () => {
 };
 
 let reading: Promise<History> | undefined;
+async function readMoney() {
+  const { usdc } = await status();
+  // Two readers at once would both add the same events.
+  reading ??= readHistory(saved.money, usdc, saved.treasury!).finally(() => (reading = undefined));
+  const money = await reading;
+  if (money !== saved.money) {
+    saved.money = money;
+    save();
+  }
+  return { ...money, balance: await balance(usdc) };
+}
 
 /** What Stellar says about a signature it took before. */
 const USED = "nonce already exists for address";
@@ -621,21 +633,29 @@ export const routes: Record<string, (body: any, req: IncomingMessage, res: Serve
   },
   async "GET /api/money"() {
     if (!saved.treasury) return { since: Date.now(), balance: 0n, list: [] };
-    const { usdc } = await status();
-    // Two readers at once would both add the same events.
-    reading ??= readHistory(saved.money, usdc, saved.treasury).finally(() => (reading = undefined));
-    const money = await reading;
-    if (money !== saved.money) {
-      saved.money = money;
-      save();
-    }
+    const money = await readMoney();
     const refills = new Map(saved.transfers.map((t) => [t.hash, whereTo(t).domain]));
     return {
       since: money.since,
-      balance: await balance(usdc),
+      balance: money.balance,
       /** `refill` is the chain number of the agent's own transfers. */
       list: money.list.map((m) => ({ ...m, refill: refills.get(m.hash) })),
     };
+  },
+  /** The books of a period, and what they mean in words. The page asks again while the model is writing. */
+  async "GET /api/report"(_body, req) {
+    needTreasury();
+    const asked = new URL(req.url!, "http://localhost").searchParams, now = Date.now();
+    const period = asked.get("period") as Period, from = Number(asked.get("from")), to = Math.min(Number(asked.get("to") ?? now), now);
+    if (!Object.hasOwn(PERIODS, period) || !(from >= 0 && from < to)) throw new BadRequest("ask for a period (day, month or last), and from when to when");
+    const { since, balance, list } = await readMoney();
+    const b = books({
+      balance, since, list, purse: saved.purse, bought: (saved.payments ?? []).filter((p) => p.status === "paid"),
+      refills: new Map(saved.transfers.map((t) => [t.hash, BigInt(t.terms?.split(" ")[4] ?? 0)])),
+    }, from, to);
+    if (!b) return { since };
+    const { text, isWriting } = isQuiet(b) ? { isWriting: false } as ReturnType<typeof report> : report(facts(b, period), config.ai);
+    return { since, books: b, text: text ?? plainly(b, period), by: text ? "ai" : "rule", isWriting };
   },
   "GET /api/rates": () => readRates(),
   "POST /api/setup": (body) => setup(String(body.owner)),

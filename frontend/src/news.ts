@@ -2,7 +2,7 @@
 import { CHAINS } from "../../backend/src/chains.ts";
 import type { Fallback } from "../../backend/src/rule.ts";
 import { usd } from "../../backend/src/treasury.ts";
-import { amount, exact, onItsWay, units, walletWords, type Live, type Wallet } from "./treasury.ts";
+import { amount, exact, onItsWay, units, walletWords, type Live, type Transfer, type Wallet } from "./treasury.ts";
 
 /** The server says "exposure" and "floor". This page says "outside at once" and just the amount. */
 export const friendly = (why: string) => why
@@ -84,6 +84,16 @@ export function agentNews(state: Live) {
       : spare > 0n ? `After another ${usd(spare)} is spent${ready.length === 1 ? "" : ` on ${lowest!.name}`}`
       : "The next time you spend",
   };
+}
+/** How far the last refill has come, as the networks have shown it. */
+export function trail({ status, domain }: Pick<Transfer, "status" | "domain">): { words: string; is: "done" | "now" | "bad" | "next" }[] {
+  const { name } = CHAINS.find((c) => c.domain === domain)!;
+  const signed = { words: "Signed by the agent", is: "done" } as const, left = { words: "Left Stellar", is: "done" } as const;
+  if (status === "failed") return [signed, { words: "Failed, nothing moved", is: "bad" }];
+  if (status === "sending") return [signed, { words: "Leaving Stellar", is: "now" }, { words: `Arrives on ${name}`, is: "next" }];
+  return [signed, left, status === "arrived" ? { words: `Arrived on ${name}`, is: "done" }
+    : status === "undelivered" ? { words: `Circle did not deliver it to ${name}`, is: "bad" }
+    : { words: `On its way to ${name}`, is: "now" }];
 }
 export const both = (names: string[]) => new Intl.ListFormat("en").format(names);
 

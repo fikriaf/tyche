@@ -21,7 +21,7 @@ Teams that hold USDC on Stellar for the long term but pay for things on Base, Et
 
 ## Status
 
-Everything works on a local network that runs Circle's own contracts. On testnet, the treasury has sent USDC to Base through Circle's live bridge. **One part has not run there: the agent acting by itself.** Our internet provider redirects Circle's API to a block page. The app refuses that page's certificate, as it should, and without a fee from Circle the agent sends nothing. So the [test script](scripts/e2e-testnet.ts) sent the transfer with the agent's key.
+Everything works on a local network that runs Circle's own contracts. On testnet, the agent has refilled a wallet on Base through Circle's live bridge, [by itself](#on-stellar). It needs Circle's API for the fee. Some internet providers redirect that address to a block page. The app then refuses the page's certificate, as it should, and sends nothing.
 
 | Feature | State | How to verify |
 |---|---|---|
@@ -37,7 +37,7 @@ Everything works on a local network that runs Circle's own contracts. On testnet
 | Chat helper | Partial: it answers five kinds of questions from the numbers on screen, with fixed rules and no AI, and says so. It cannot sign or send | `npm run check` |
 | Email alerts, several users per treasury | Not built | |
 | Bridge on the local network | Working. Circle's own contracts burn the USDC on a local Stellar network and mint it on private copies of Base Sepolia and Ethereum Sepolia. One part is ours: Circle's attesters sign with keys only Circle has, so [our own keys](backend/src/local.ts) sign there. The USDC is test money | [Run the whole product](#test) |
-| Bridge through Circle on testnet | Working for the contract: 10 USDC burned on Stellar, 9.9 minted on Base Sepolia 5 seconds later. Circle kept 0.1 as its fee. Not run: the agent's own loop, see above | [Transactions](#on-stellar) |
+| Bridge through Circle on testnet | Working. On December 23, the agent sent 20 USDC by itself and 19.947633 arrived on Base Sepolia. Circle kept the rest as its fee | [Transactions](#on-stellar) |
 | AI model picks the amount | Working: on 2026-12-23 `deepseek/deepseek-v4.1-flash-1214` made 6 of 6 decisions through OpenRouter, in 3 to 14 seconds each. When the model fails, a fixed rule decides. The contract's limits hold either way | Needs an `OPENROUTER_API_KEY` |
 | AI accountant on the Overview: explains the last 24 hours, this month or last month, next to a small statement | Working on the local network. The server works out every figure. The model only writes the words, and its text is dropped when it holds a number that is not in the figures. In a test with 3 made-up months it wrote a usable text 8 of 9 times (one was empty, and is now asked for again). Without a model a fixed rule writes the text | `npm run check`, or open the **Overview** |
 | Bringing money back from another chain | Not built. The owner records returns by hand | |
@@ -72,16 +72,21 @@ On testnet since 2026-12-23. Every action is signed with ML-DSA-65, and the cont
 | Owner unfreezes the treasury | [`659862198eab1fa8f243b0c35b3eda9be931c44e8a90d2bbc69ec12004ceede5`](https://stellar.expert/explorer/testnet/tx/659862198eab1fa8f243b0c35b3eda9be931c44e8a90d2bbc69ec12004ceede5) |
 | Agent's key freezes the treasury | [`74b30b1f06b7745fd087a807b84136d5ef0598c24dbaa347a84d6996ddb45b41`](https://stellar.expert/explorer/testnet/tx/74b30b1f06b7745fd087a807b84136d5ef0598c24dbaa347a84d6996ddb45b41) |
 | Owner unfreezes it again | [`aaba93c91ac974a18c566c80bcda8d8bc855fd6e87a42edf334a56429b854b83`](https://stellar.expert/explorer/testnet/tx/aaba93c91ac974a18c566c80bcda8d8bc855fd6e87a42edf334a56429b854b83) |
-| Agent's key sends 10 USDC to Base | [`f0331e23deb25f9b8ec3449c24b9998526df598701f767dec6aa9149e92ee7ad`](https://stellar.expert/explorer/testnet/tx/f0331e23deb25f9b8ec3449c24b9998526df598701f767dec6aa9149e92ee7ad) |
+| The test script sends 10 USDC to Base with the agent's key | [`f0331e23deb25f9b8ec3449c24b9998526df598701f767dec6aa9149e92ee7ad`](https://stellar.expert/explorer/testnet/tx/f0331e23deb25f9b8ec3449c24b9998526df598701f767dec6aa9149e92ee7ad) |
 | It arrives on Base Sepolia | [`0x9374dca88ffbdc67525f678307c7d9d650002fe62098630d89ddea6bfff76cde`](https://sepolia.basescan.org/tx/0x9374dca88ffbdc67525f678307c7d9d650002fe62098630d89ddea6bfff76cde) |
+| A second treasury | [`CCXCXTDD7X3ASC5Q5MUSFCWTJLOJBWENPC5TFEOEVD63L6ESUFJZHO4Y`](https://stellar.expert/explorer/testnet/contract/CCXCXTDD7X3ASC5Q5MUSFCWTJLOJBWENPC5TFEOEVD63L6ESUFJZHO4Y) |
+| Its agent sends 20 USDC to Base by itself | [`b8a90bf0a8287cb0f0cbad3742d0cf0108939a66a5a8527a0cb7b0e874e6ed46`](https://stellar.expert/explorer/testnet/tx/b8a90bf0a8287cb0f0cbad3742d0cf0108939a66a5a8527a0cb7b0e874e6ed46) |
+| 19.947633 of it arrive on Base Sepolia | [`0x2894459f34ee4932dc3f5f9c6dc8bd16d3e612c96df5e13880cc20b1b0399a24`](https://sepolia.basescan.org/tx/0x2894459f34ee4932dc3f5f9c6dc8bd16d3e612c96df5e13880cc20b1b0399a24) |
+
+The signed transfer says why it was sent. The server's agent writes `low_balance` there, and the test script `e2e`.
 
 The code has changed since. SHA-256 of the wasm:
 
-- On testnet: `7b9031b04061364159cc3fcc3924c9dd83e4f1178cf6a0599dc98a3c5583b6b8`
+- On testnet, both: `7b9031b04061364159cc3fcc3924c9dd83e4f1178cf6a0599dc98a3c5583b6b8`
 - In this repository: `de2deaa4afbccec385408725870b2ccfa1c0760aa7bd2e46ac5cb53acbfa0eb7`
 - The purse in this repository, which is not on testnet: `785ec2e93ad081bd8a30daeb7a697b7b137d1590d6a57ac8b16dd7368aa9a0b5`
 
-The treasury on testnet has no `withdraw_all` no check for the owner's own allowance, and none for a seventh decimal in the fee (see [Findings](#findings)). The dashboard uses `withdraw_all` to withdraw everything, so there it can only withdraw less than the full balance. A contract without an upgrade function can't get the new code: it takes a new treasury.
+The treasuries on testnet have no `withdraw_all`, no check for the owner's own allowance, and none for a seventh decimal in the fee (see [Findings](#findings)). The dashboard uses `withdraw_all` to withdraw everything, so there it can only withdraw less than the full balance. A contract without an upgrade function can't get the new code: it takes a new treasury.
 
 ## How to run
 
@@ -130,6 +135,8 @@ The landing page explains the product. **Open dashboard** leads to the app.
 4. **Spend 40 USDC**, twice, to pull a wallet under its floor and watch the agent refill it.
 
 4. **Open Agent's purse** in the menu to let the agent buy something: create the purse, fund it, approve the test shop and choose **Bridge fee**. The other two buttons show a payment over the limit and one to a payee you did not approve. Both are refused.
+
+[A recording](document/demo/local-demo.mp4) of under two minutes shows the agent refill a wallet, stop at the owner's limit and go on after the owner has signed. The steps are in the [demo flow](document/product.md#demo-flow).
 
 To see the contracts refuse a stolen agent key, run the [test of the whole product](#test) against a fresh demo: it makes seven real attempts.
 

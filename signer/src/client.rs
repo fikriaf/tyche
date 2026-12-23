@@ -342,11 +342,12 @@ mod tests {
             assert_eq!(pairing.freeze(&key).await.unwrap(), "Signed and done.");
             assert!(SESSION.lock().unwrap().is_some(), "read the ledger without a session");
 
-            // A withdrawal back to the treasury itself: allowed, and moves nothing.
+            // A withdrawal to some contract. One to the treasury itself is refused.
             let mut own = parse(&all[8].0).unwrap();
             own.contract_address = usdc;
             let me = stellar_xdr::ScVal::Address(treasury.clone());
-            own.args = vec![me.clone(), me, own.args[2].clone()].try_into().unwrap();
+            let to = ScAddress::Contract(stellar_xdr::ContractId(stellar_xdr::Hash([9; 32])));
+            own.args = vec![me, stellar_xdr::ScVal::Address(to), own.args[2].clone()].try_into().unwrap();
             let own = to_base64(&own);
             let auth = key.sign(&parse(&own).unwrap(), &treasury, &pairing.passphrase, state(&server, &key).await.unwrap().ledger);
             let auth = auth.unwrap();

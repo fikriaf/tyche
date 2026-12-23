@@ -7,7 +7,7 @@ import { describe, keyFromSeed, keyHash, readCall, toHex, toUnits } from "../../
 const seed = "5a".repeat(32);
 Object.assign(globalThis, { localStorage: { getItem: (key: string) => (key === "owner-seed" ? seed : null) } });
 const { ASKED, exact, onItsWay, plain, recordSpent, shouldPromptSpent, spent, withdrawal } = await import("../src/treasury.ts");
-const { agentNews, answer, blockedBy, walletNews } = await import("../src/news.ts");
+const { agentNews, answer, blockedBy, trail, walletNews } = await import("../src/news.ts");
 const { nextAlertState } = await import("../src/alerts.ts");
 type Live = Parameters<typeof recordSpent>[0];
 
@@ -38,6 +38,16 @@ test("an old refill that never arrived is still on its way after 20 newer ones",
     assert.equal(left(65, 40, ...newer, refill(25, status)), 0);
   }
   for (const status of ["arrived", "failed"]) assert.equal(left(65, 40, ...newer, refill(25, status)), 25);
+});
+test("money on its way to a wallet that was replaced is not spent", () => {
+  // The new wallet has nothing on its way. The open transfer to the old one stays in the list.
+  const state = {
+    status: { usage: { exposure: String(25 * USDC) } }, transfers: [refill(25, "burned")],
+    wallets: [{ domain: 6, name: "Base", balance: "0", onTheWay: "0" }],
+  } as unknown as Live;
+  assert.equal(spent(state), 0n);
+  assert.equal(onItsWay(state), BigInt(25 * USDC), "and it is not counted twice");
+  assert.equal(onItsWay({ ...state, wallets: [{ ...state.wallets[0], onTheWay: String(25 * USDC) }] }), BigInt(25 * USDC));
 });
 test("missing pending aggregate or wallet balance suppresses spending prompts and alerts across polling gaps", () => {
   const wallet = {
@@ -174,4 +184,13 @@ test("a fee that Circle does not tell is not a balance that can't be read, and n
   const full = "Base needs money but the exposure limit leaves only 0 USDC";
   const stopped = { ...agent(full, { ...wallet, thought: full }), balance: "10000000000", transfers: [] } as unknown as Live;
   assert.equal(agentNews(stopped).says, "Your Base wallet is low. Refills are stopped by the limit for money outside at once.");
+});
+
+test("the last refill is followed only as far as the networks have shown it", () => {
+  const steps = (status: string) => trail({ status, domain: 6 } as any).map(({ words, is }) => `${is}: ${words}`);
+  assert.deepEqual(steps("sending"), ["done: Signed by the agent", "now: Leaving Stellar", "next: Arrives on Base"]);
+  assert.deepEqual(steps("burned"), ["done: Signed by the agent", "done: Left Stellar", "now: On its way to Base"]);
+  assert.deepEqual(steps("arrived"), ["done: Signed by the agent", "done: Left Stellar", "done: Arrived on Base"]);
+  assert.deepEqual(steps("undelivered"), ["done: Signed by the agent", "done: Left Stellar", "bad: Circle did not deliver it to Base"]);
+  assert.deepEqual(steps("failed"), ["done: Signed by the agent", "bad: Failed, nothing moved"]);
 });

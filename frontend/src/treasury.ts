@@ -283,13 +283,16 @@ const recordReturn = (state: Live, total: bigint) => send(state, calls.recordRet
 /** Whether the server included an authoritative `onTheWay` total for every wallet. */
 export const pendingKnown = ({ wallets }: { wallets?: readonly Pick<Wallet, "onTheWay">[] }) =>
   Boolean(wallets?.length && wallets.every((w) => w.onTheWay != null));
-/** Refills that left Stellar, or may have, and have not arrived yet. Prefers the server's per-wallet aggregate when present. */
-export const onItsWay = (s: { wallets?: Pick<Wallet, "onTheWay">[]; transfers?: Pick<Transfer, "status" | "amount">[] }) =>
-  pendingKnown(s)
-    ? s.wallets!.reduce((sum, w) => sum + units(w.onTheWay), 0n)
-    : (s.transfers ?? [])
-        .filter((t) => ["sending", "burned", "undelivered"].includes(t.status))
-        .reduce((sum, t) => sum + units(t.amount), 0n);
+/**
+ * Refills that left Stellar, or may have, and have not arrived yet. The list has every open one, also to a wallet that
+ * was replaced since. The wallets' own sums leave those out.
+ */
+export const onItsWay = ({ wallets = [], transfers = [] }: { wallets?: Pick<Wallet, "onTheWay">[]; transfers?: Pick<Transfer, "status" | "amount">[] }) => {
+  const sum = (amounts: (string | undefined)[]) => amounts.reduce((a, b) => a + units(b), 0n);
+  const known = sum(wallets.map((w) => w.onTheWay));
+  const open = sum(transfers.filter((t) => ["sending", "burned", "undelivered"].includes(t.status)).map((t) => t.amount));
+  return open > known ? open : known;
+};
 type Wallets = Pick<State, "wallets">;
 /** What the wallets hold together. Null while one of them can't be read. */
 export const inWallets = ({ wallets }: Wallets) =>
@@ -298,10 +301,10 @@ export const hasApproved = ({ wallets }: Wallets) => wallets.some((w) => w.appro
 /** To follow "your" or "the". */
 export const walletWords = ({ wallets }: Wallets) => (wallets.length === 1 ? `${wallets[0].name} wallet` : "wallets");
 /** Estimate only. A balance difference does not prove what happened on destination chains. */
-export function spent({ status, wallets }: Pick<Live, "status" | "wallets">) {
+export function spent({ status, wallets, transfers }: Pick<Live, "status" | "wallets" | "transfers">) {
   const held = inWallets({ wallets });
   if (held === null || !pendingKnown({ wallets })) return 0n;
-  const gone = units(status.usage.exposure) - held - onItsWay({ wallets });
+  const gone = units(status.usage.exposure) - held - onItsWay({ wallets, transfers });
   return gone > 0n ? gone : 0n;
 }
 /** Whether Overview should invite reviewing estimated spending on destination chains. */

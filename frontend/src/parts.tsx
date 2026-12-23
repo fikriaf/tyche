@@ -18,7 +18,7 @@ import { chainOf } from "../../backend/src/chains.ts";
 import { useCurrency } from "./money.ts";
 import { draw } from "./photo.ts";
 import { useSettings } from "./settings.ts";
-import { ASKED, isAddress, renewAgent, type Live, type Wallet } from "./treasury.ts";
+import { ASKED, holdsKey, isAddress, renewAgent, type Live, type Wallet } from "./treasury.ts";
 
 /** What every page of a running treasury can read. */
 export const Treasury = createContext<{
@@ -213,7 +213,8 @@ export function AddUsdc() {
         </VStack>
       </div>
       <Text type="supporting" color="secondary" display="block">
-        Send only USDC. This app can't show or return anything else.
+        Send only USDC. This app can't show or return anything else.{" "}
+        {!holdsKey(state) && "Compare the address with the one in your signer app before you send: a hostile browser extension can change this page."}
       </Text>
     </VStack>
   );

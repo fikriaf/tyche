@@ -5,8 +5,9 @@ import { describe, keyFromSeed, keyHash, readCall, toHex, toUnits } from "../../
 
 // treasury.ts opens the owner key it finds in the browser as it loads.
 const seed = "5a".repeat(32);
-Object.assign(globalThis, { localStorage: { getItem: (key: string) => (key === "owner-seed" ? seed : null) } });
-const { ASKED, exact, onItsWay, plain, recordSpent, shouldPromptSpent, spent, withdrawal } = await import("../src/treasury.ts");
+const heard: Record<string, () => void> = {};
+Object.assign(globalThis, { addEventListener: (name: string, then: () => void) => void (heard[name] = then), localStorage: { getItem: (key: string) => (key === "owner-seed" ? seed : null) } });
+const { ASKED, exact, onItsWay, plain, isMeant, recordSpent, setFrozen, shouldPromptSpent, spent, withdrawal } = await import("../src/treasury.ts");
 const { agentNews, answer, blockedBy, trail, walletNews } = await import("../src/news.ts");
 const { nextAlertState } = await import("../src/alerts.ts");
 type Live = Parameters<typeof recordSpent>[0];
@@ -135,6 +136,18 @@ test("without the owner key here, the signer app is asked and nothing is signed"
   assert.deepEqual(got.map(([path]) => path), ["/api/request"]);
 });
 
+test("a click that lands as the window comes to the front signs nothing, except to freeze", async () => {
+  const got = server([200, {}], [200, {}]);
+  heard.focus();
+  await assert.rejects(recordSpent(live(100), BigInt(5 * USDC)), /Nothing was signed/);
+  assert.equal(got.length, 0);
+  await setFrozen(live(100), true);
+  assert.equal(got.length, 1, "an alarm never waits");
+  assert.ok(isMeant(Date.now() + 1_000));
+  await new Promise((done) => setTimeout(done, 750));
+  await recordSpent(live(100), BigInt(5 * USDC));
+  assert.equal(got.length, 2);
+});
 test("every amount the page fills in can be sent, down to the last digit", () => {
   for (const amount of [1n, 1_234_567_891n, 12_345_671_234_567n]) assert.equal(toUnits(plain(amount)), amount);
   assert.equal(exact(12_345_671_234_567n), "1,234,567.1234567 USDC");

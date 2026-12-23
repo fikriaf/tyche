@@ -63,6 +63,8 @@ struct Asked {
     call: String,
     /// What it does, or why this app won't sign it.
     text: std::result::Result<String, String>,
+    /// The text leaves out a part of an address, and the owner has to fill it in.
+    is_covered: bool,
 }
 
 #[tauri::command]
@@ -104,11 +106,19 @@ fn disconnect(app: AppHandle) -> Result<()> {
 #[tauri::command]
 async fn request(app: AppHandle) -> Result<Option<Asked>> {
     let pairing = need_pairing(&app)?;
-    Ok(pairing.request(&need_key()?).await?.map(|call| Asked { text: pairing.read(&call), call }))
+    let Some(call) = pairing.request(&need_key()?).await? else { return Ok(None) };
+    let to = signing::parse(&call).ok().and_then(|c| signing::receiver(&c));
+    let text = pairing.read(&call).map(|text| to.iter().fold(text, |text, to| signing::covered(&text, &call, to)));
+    Ok(Some(Asked { text, is_covered: to.is_some(), call }))
 }
 
 #[tauri::command]
-async fn approve(app: AppHandle, sent: State<'_, Mutex<Option<Sent>>>, call: String) -> Result<String> {
+async fn approve(app: AppHandle, sent: State<'_, Mutex<Option<Sent>>>, call: String, missing: String) -> Result<String> {
+    if signing::receiver(&signing::parse(&call)?).is_some_and(|to| !signing::fills(&call, &to, &missing)) {
+        return Err("Nothing was signed. This request has another address there. If you took yours from your own \
+                    wallet, something changed the address on the way: reject this, and don't use that web page again."
+            .into());
+    }
     need_pairing(&app)?.approve(&need_key()?, &call, &mut *sent.lock().await).await
 }
 

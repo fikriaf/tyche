@@ -289,6 +289,15 @@ test("search engines get whole addresses", async () => {
   assert.match(await map.text(), new RegExp(`<loc>http://127.0.0.1:${port}/docs</loc>`));
 });
 
+test("no answer can be framed or read by another site, errors included", async () => {
+  for (const path of ["/", "/dashboard", "/nothing-here", "/robots.txt", "/api/state", "/api/nothing"]) {
+    const { headers } = await fetch(`http://127.0.0.1:${port}${path}`);
+    assert.match(headers.get("content-security-policy") ?? "", /^default-src 'self';.*frame-ancestors 'none'$/, path);
+    assert.equal(headers.get("cross-origin-opener-policy"), "same-origin", path);
+    assert.equal(headers.get("x-content-type-options"), "nosniff", path);
+  }
+});
+
 test("landed before a crash: a new tab is told so and nothing is sent", async () => {
   const to = address();
   await crashed(to, "lands");

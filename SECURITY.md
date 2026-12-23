@@ -28,6 +28,15 @@ The money is USDC, held by the treasury contract on Stellar. This is the worst c
 | Circle as the issuer of USDC | The balance is frozen, for the owner too. Circle can't take it back: that feature is off today for its USDC on Stellar | Nothing. This is true for all USDC |
 | A wallet on another chain | What it holds | `max_exposure`, if the owner records returns honestly |
 
+## Thieves who don't break the contract
+
+They come through a browser extension, a copy of the page, a hijacked package or a fake job offer. [`document/mitre`](document/mitre/README.md) lists those ways in the terms of MITRE D3FEND and ATT&CK, with the test for each defence and what is left. In short:
+
+- **Use the signer app.** With the owner's key in the browser, any extension that may read the page can take everything.
+- **Fill in the missing characters from your own wallet.** The app leaves them out so that a swapped address can't be signed by habit.
+- **Compare the treasury's address** on the page with the one in the signer app before you send money to it.
+- Keep the signer app on a computer where you don't run programs from strangers.
+
 ## What is quantum-safe and what is not
 
 Safe against a quantum computer, as far as ML-DSA-65 (FIPS 204) is: every order to move or manage the treasury's money. The contract stores only hashes of the public keys.

@@ -851,7 +851,16 @@ async function readJson(req: IncomingMessage) {
   }
 }
 
+/** On every answer, errors too. No other site may frame this one, open it and keep a hand on it, or read from it. */
+const GUARDS = {
+  "content-security-policy": "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+  "cross-origin-opener-policy": "same-origin",
+  "cross-origin-resource-policy": "same-origin",
+  "referrer-policy": "no-referrer",
+  "x-content-type-options": "nosniff",
+};
 async function handle(req: IncomingMessage, res: ServerResponse) {
+  for (const [name, value] of Object.entries(GUARDS)) res.setHeader(name, value);
   const reply = (code: number, body: unknown) => {
     res.writeHead(code, { "content-type": "application/json", "cache-control": "no-store" });
     res.end(JSON.stringify(body, (_k, v) => (typeof v === "bigint" ? v.toString() : v)));
@@ -881,8 +890,6 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       "content-type": types[extname(asset)],
       ...(built && { "cache-control": "public, max-age=31536000, immutable", vary: "accept-encoding" }),
       ...(small && { "content-encoding": "br" }),
-      "content-security-policy": "default-src 'self'; frame-ancestors 'none'",
-      "x-content-type-options": "nosniff",
     });
     res.end(small ? packed.get(asset) : readFileSync(asset));
   } catch (error) {

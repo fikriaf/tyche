@@ -9,6 +9,7 @@ use stellar_xdr::{
     SorobanAuthorizationEntry, SorobanAuthorizedFunction, SorobanAuthorizedInvocation,
     SorobanCredentials, VecM, WriteXdr,
 };
+use std::sync::LazyLock;
 
 /// How long a signature stays valid: about five minutes.
 pub const VALID_LEDGERS: u32 = 60;
@@ -233,6 +234,41 @@ fn describe_purse(call: &InvokeContractArgs) -> Option<Result<String, String>> {
     }
 }
 
+/// Where `call` lets money go, as the text shows it. None for Solana: there the text has the token account, which the
+/// owner has never seen before.
+pub fn receiver(call: &InvokeContractArgs) -> Option<String> {
+    match (&*call.function_name.to_string(), &call.args[..]) {
+        ("transfer", [_, ScVal::Address(to), _])
+        | ("withdraw_all", [ScVal::Address(to)])
+        | ("set_payee", [ScVal::Address(to), ScVal::Bool(true)]) => Some(to.to_string()),
+        ("set_destination", [ScVal::U32(domain), ScVal::Bytes(account), ScVal::Bool(true)]) if *domain != SOLANA => {
+            account.get(12..).map(checksummed)
+        }
+        _ => None,
+    }
+}
+const GAP: usize = 8;
+/// Which characters of `receiver` the text leaves out: two groups of four, in another place for each request. Nobody
+/// outside this app can foresee the place, so an address that only begins or ends like the right one doesn't help.
+fn gap(call: &str, receiver: &str) -> std::ops::Range<usize> {
+    static SECRET: LazyLock<String> = LazyLock::new(|| Key::random().expect("the system has random numbers").code);
+    let number = Keccak256::digest(format!("{} {call}", *SECRET));
+    let start = 4 * (1 + usize::from(number[0]) % ((receiver.len() - GAP) / 4));
+    start..start + GAP
+}
+/// The text with the gap in it, so that nobody can sign without having the address from somewhere else.
+pub fn covered(text: &str, call: &str, receiver: &str) -> String {
+    let mut shown = receiver.to_string();
+    shown.replace_range(gap(call, receiver), &"\u{2022}".repeat(GAP));
+    text.replace(receiver, &shown)
+}
+/// Whether `typed` fills the gap, or is the whole address. Upper and lower case count the same, because not every
+/// wallet writes an EVM address with its checksum.
+pub fn fills(call: &str, receiver: &str, typed: &str) -> bool {
+    let typed: String = typed.split_whitespace().collect();
+    typed.eq_ignore_ascii_case(&receiver[gap(call, receiver)]) || typed.eq_ignore_ascii_case(receiver)
+}
+
 /// Every digit of an amount in Stellar's 7-decimal units.
 fn usd(amount: &ScVal) -> Result<String, String> {
     let units: i128 = amount.clone().try_into().map_err(|_| "This request has an amount that is not a number.")?;
@@ -291,6 +327,31 @@ mod tests {
         for (call, text) in calls() {
             assert_eq!(read(&call), Ok(text));
         }
+    }
+
+    #[test]
+    fn money_goes_only_where_the_owner_knows_the_address() {
+        let mut places = std::collections::HashSet::new();
+        for (call, text) in calls() {
+            let to = receiver(&call);
+            // Taking a permission away sends nothing, and on Solana the text has an address the owner does not know.
+            let says_where = ["Let the agent send money to 0x", "Send ", "Let the agent pay G", "Let the agent pay C"];
+            assert_eq!(to.is_some(), says_where.iter().any(|s| text.starts_with(s)), "{text}");
+            let Some(to) = to else { continue };
+            for n in 0..200 {
+                let call = format!("request {n}");
+                let shown = covered(&text, &call, &to);
+                assert!(text.contains(&to) && !shown.contains(&to) && shown.contains(&"\u{2022}".repeat(8)), "{shown}");
+                let missing = &to[gap(&call, &to)];
+                assert!(fills(&call, &to, missing) && fills(&call, &to, &format!(" {} ", missing.to_lowercase())));
+                assert!(fills(&call, &to, &to), "the whole address, pasted");
+                for wrong in ["", &missing[1..], &shown, "xxxxxxxx"] {
+                    assert!(!fills(&call, &to, wrong), "{wrong}");
+                }
+                places.insert(gap(&call, &to).start);
+            }
+        }
+        assert!(places.len() > 8, "always in the same place: {places:?}");
     }
 
     #[test]

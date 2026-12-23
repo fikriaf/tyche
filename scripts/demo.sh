@@ -34,7 +34,7 @@ fork() {
   rpc "$1" anvil_nodeInfo | grep -q forkUrl && return
   echo "Starting a local copy of $2 Sepolia."
   docker run -d --rm --name "$2-local" -p "127.0.0.1:$1:8545" --entrypoint anvil \
-    ghcr.io/foundry-rs/foundry:v1.11.0 --host 0.0.0.0 --fork-url "$3" --auto-impersonate >/dev/null
+    ghcr.io/foundry-rs/foundry:v1.11.0@sha256:73cea6c040a2389ba81024b192450226be495638e390d3aa1a943c69b4d94610 --host 0.0.0.0 --fork-url "$3" --auto-impersonate >/dev/null
   tries=0
   until rpc "$1" anvil_nodeInfo | grep -q forkUrl; do
     tries=$((tries + 1))

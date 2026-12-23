@@ -2,7 +2,8 @@
 name: quantum-safe-treasury
 services:
   stellar:
-    image: stellar/quickstart:latest
+    # By hash, because "latest" can change on the day of a demo, or be hijacked.
+    image: stellar/quickstart:latest@sha256:f71acf58972277966ca954ae24c8cec4c028b1dd7e0ee2d588d50e099e6ae14c
     command: --local --enable rpc,horizon
     # The others share this container's network, so the app's port is published here.
     # The networks stay private.
@@ -16,7 +17,7 @@ services:
       timeout: 15s
       retries: 100
   base: &fork
-    image: ghcr.io/foundry-rs/foundry:v1.11.0
+    image: ghcr.io/foundry-rs/foundry:v1.11.0@sha256:73cea6c040a2389ba81024b192450226be495638e390d3aa1a943c69b4d94610
     entrypoint: [anvil, --fork-url, "https://sepolia.base.org", --auto-impersonate]
     network_mode: service:stellar
     healthcheck:

@@ -168,7 +168,7 @@ A small desktop app (Tauri, in [`signer/`](signer)) that holds the owner key. **
 You need Rust, Node.js and, on a Mac, Xcode's command line tools. The first build takes about four minutes.
 
 ```bash
-cd signer && npx --yes @tauri-apps/cli@2 build --bundles app
+cd signer && npx --yes @tauri-apps/cli@2.13.1 build --bundles app
 ```
 
 ```bash
@@ -179,7 +179,7 @@ On Windows, use `--bundles nsis` to make an installer. The app is not signed by 
 
 1. **Create a key** and write down the recovery code. If you lose both, nobody can move the money any more.
 2. **Connect** to the server's address. If it has no treasury yet, enter the name and password you signed up with too. This creates a treasury that only your key controls. After that the key signs the app in by itself.
-3. Choose something on the page, then approve or refuse it in the app.
+3. Choose something on the page, then approve or refuse it in the app. When a request lets money go to an address, the app leaves out 8 characters of it. Fill them in from your own wallet, not from the web page: a hostile browser extension can change what the page shows and what it asks for.
 
 ### Settings
 

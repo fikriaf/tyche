@@ -30,7 +30,7 @@ const START = {
   cold: 0,
   /** The old kind of key: on screen, then broken. */
   oldKey: 0, broken: 0,
-  /** Money on its way to Base. */
+  /** Money on its way to a wallet. */
   base: 0, flow: 0,
   /** Limit rings, then the attacks they stop. */
   limits: 0, siege: 0,

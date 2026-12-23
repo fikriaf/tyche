@@ -1,6 +1,6 @@
 # Quantum-safe cross-chain treasury agent
 
-A USDC treasury on Stellar that obeys only post-quantum (ML-DSA-65) signatures, with an agent that keeps a wallet on Base topped up inside limits the contract enforces.
+A USDC treasury on Stellar that obeys only post-quantum (ML-DSA-65) signatures, with an agent that keeps your wallets on other chains topped up inside limits the contract enforces.
 
 Built for [Stellar Hacks: Full Orbit](https://dorahacks.io/hackathon/stellar-hacks-full-orbit/detail).
 
@@ -11,11 +11,11 @@ The treasury is a smart account: a contract that holds USDC and checks every sig
 - **Owner key:** controls everything: limits, approved wallets, freezing, withdrawals and key changes. It belongs in the [signer app](#the-signer-app), not in a web page.
 - **Agent key:** can only ask for a bridge transfer to a wallet the owner approved, within a limit per transfer, per day and in total outside Stellar. It cannot sign for the account, so whoever steals it cannot take the USDC directly, raise the limits or block the owner. It can also freeze the treasury, but not unfreeze it.
 
-When the Base wallet runs low, the agent sends USDC through Circle's CCTP bridge. The dashboard shows how much money is behind quantum-safe keys and how much is outside.
+When a wallet runs low, the agent sends USDC through Circle's CCTP bridge. There can be one on each of [several chains](#chains), and all of them share the same limits. The dashboard shows how much money is behind quantum-safe keys and how much is outside.
 
 ## Who it is for
 
-Teams that hold USDC on Stellar for the long term but pay for things on Base. They keep a small working balance there without giving a bot, or a future quantum computer, the keys to the rest.
+Teams that hold USDC on Stellar for the long term but pay for things on Base, Ethereum or another chain. They keep a small working balance there without giving a bot, or a future quantum computer, the keys to the rest.
 
 ## Status
 
@@ -26,18 +26,32 @@ Everything works on a local network that runs Circle's own contracts. On testnet
 | Treasury contract: ML-DSA signatures, limits, freeze, key changes | Working. The tests run Circle's own contract code from [`smart-contract/circle/`](smart-contract/circle) | `npm run check:contract` |
 | Signer app for the owner key | Working on macOS. The Windows build has not been tried | [The signer app](#the-signer-app) |
 | Owner withdrawals, also when a try seems to fail | Working on a local Stellar network | `npm run check` |
-| Agent tops up the wallet, stops at every limit | Working on the local network | [Run the whole product](#test) |
+| Agent tops up a wallet on each of two chains, shares the limits between them, stops at every limit | Working on the local network | [Run the whole product](#test) |
 | Automatic freeze: when a transfer lands that the agent did not make, the agent freezes the treasury | Working on the local network: about 2 to 6 seconds after a theft with the agent's real key. The freeze itself also ran on testnet | `npm run check` |
 | Dashboard with owner controls | Working on the local network, with the key in the browser or in the signer app | [How to run](#how-to-run) |
 | Signing in with a password or the owner key | Working on the local network. It opens the dashboard and moves no money | `npm run check` |
 | Money flow map, balance chart, other currencies, password for a key in the browser | Working on the local network. The code that reads the history was also run against testnet | `npm run check` |
 | Chat with the agent | Partial: it answers five kinds of questions from the numbers on screen, with fixed rules and no AI. It cannot sign or send | `npm run check` |
 | Email alerts, several users per treasury | Not built | |
-| Bridge on the local network | Working. Circle's own contracts burn the USDC on a local Stellar network and mint it on a private copy of Base Sepolia. One part is ours: Circle's attesters sign with keys only Circle has, so [our own keys](backend/src/local.ts) sign there. The USDC is test money | [Run the whole product](#test) |
+| Bridge on the local network | Working. Circle's own contracts burn the USDC on a local Stellar network and mint it on private copies of Base Sepolia and Ethereum Sepolia. One part is ours: Circle's attesters sign with keys only Circle has, so [our own keys](backend/src/local.ts) sign there. The USDC is test money | [Run the whole product](#test) |
 | Bridge through Circle on testnet | Working for the contract: 10 USDC burned on Stellar, 9.9 minted on Base Sepolia 5 seconds later. Circle kept 0.1 as its fee. Not run: the agent's own loop, see above | [Transactions](#on-stellar) |
 | AI model picks the amount | Working: on 2026-12-23 `deepseek/deepseek-v4.1-flash-1214` made 6 of 6 decisions through OpenRouter, in 3 to 14 seconds each. When the model fails, a fixed rule decides. The contract's limits hold either way | Needs an `OPENROUTER_API_KEY` |
-| Bringing money back from Base | Not built. The owner records returns by hand | |
+| Bringing money back from another chain | Not built. The owner records returns by hand | |
 | LayerZero, Axelar, mainnet | Not built | |
+
+### Chains
+
+One wallet per chain, each with its own floor and target. The table in [`chains.ts`](backend/src/chains.ts) holds the addresses, from Circle's public repositories.
+
+| Chain (testnet) | Circle's number | State |
+|---|---|---|
+| Base | 6 | Working on the local network. On testnet the contract has sent USDC there |
+| Ethereum | 0 | Working on the local network. Not run on testnet |
+| Avalanche, Optimism, Arbitrum, Polygon, Arc | 1, 2, 3, 7, 26 | Only configured: no transfer of ours has gone there. On each testnet we read that Circle's contracts accept USDC from Stellar, and found transfers by others that Circle's forwarding service delivered with the same instruction that our contract sends |
+| Solana | 5 | Working on a local validator that runs Circle's own programs and their state, copied from devnet. Not run on devnet itself. USDC goes to the wallet's USDC token account, and that has to exist first: Circle can create it only for a longer instruction than our contract sends. Until then the agent sends nothing there |
+| Unichain | 10 | Left out. The route is open, but in the blocks we searched nothing forwarded from Stellar had arrived |
+| Others in Circle's list, such as Linea, Sonic and World Chain | | Left out. We have not checked them |
+| Bitcoin, Zcash | | Not built. Circle's bridge carries only USDC and does not reach them. It would take a second bridge and a swap, and so trust in more companies than Circle |
 
 ## On Stellar
 
@@ -68,7 +82,7 @@ The treasury on testnet has no `withdraw_all` and no check for the owner's own a
 
 ### With Docker only
 
-Docker builds the contract and the dashboard, and runs the app next to its own private Stellar network and a private copy of Base Sepolia. The first start downloads several gigabytes. The copy reads from `sepolia.base.org` while it runs, so stay online.
+Docker builds the contract and the dashboard, and runs the app next to its own private Stellar network and private copies of Base Sepolia and Ethereum Sepolia. The first start downloads several gigabytes. The copies read from `sepolia.base.org` and `sepolia.drpc.org` while they run, so stay online.
 
 ```bash
 git clone https://github.com/rade-nugroho/tyche.git
@@ -88,7 +102,7 @@ If port 4000 is taken, put `PORT=4001` in front. To start over, run `docker comp
 
 You need macOS or Linux with:
 
-- Docker, running, for the local Stellar network and the copy of Base
+- Docker, running, for the local Stellar network and the copies of Base and Ethereum
 - Node.js 24.7 or newer
 - Rust 1.91 or newer
 - [Stellar CLI](https://developers.stellar.org/docs/tools/cli/install-cli) 30 (`brew install stellar-cli`)
@@ -107,8 +121,8 @@ The landing page explains the product. **Open dashboard** leads to the app.
 
 1. **Sign up** with the one-time code that the server printed when it started, a name and a password. With Docker, `docker compose logs app` shows the code.
 2. **Create the treasury** by connecting the [signer app](#the-signer-app) to `http://127.0.0.1:4000`, with the same name and password. For a quick demo, the page can make a key in the browser instead.
-3. **Approve the Base wallet** on the page, then in the signer app. The agent sends its first transfer within seconds.
-4. **Spend 40 USDC**, twice, to pull the wallet under its floor and watch the agent refill it.
+3. **Approve the wallets** on Base and Ethereum on the page, then in the signer app. The agent sends its first transfers within seconds.
+4. **Spend 40 USDC**, twice, to pull a wallet under its floor and watch the agent refill it.
 
 To see the contract refuse a stolen agent key, run the [test of the whole product](#test) against a fresh demo: it makes five real attempts.
 
@@ -160,9 +174,10 @@ All optional. To change one, copy `.env.example` to `.env.local`, which git igno
 | Variable | Purpose | Default |
 |---|---|---|
 | `STELLAR_NETWORK` | `local` or `testnet`. Docker and `npm run demo` always use `local` | `local` |
-| `BASE_WALLET` | Wallet on Base that the agent tops up | a burn address |
-| `AGENT_FLOOR` | The agent acts below this many USDC | `50` |
-| `AGENT_TARGET` | The agent fills up to this many USDC | `100` |
+| `BASE_WALLET`, `ETHEREUM_WALLET`, `AVALANCHE_WALLET`, `OPTIMISM_WALLET`, `ARBITRUM_WALLET`, `POLYGON_WALLET`, `ARC_WALLET`, `SOLANA_WALLET` | Wallets that the agent tops up. Testnet needs at least one | a burn address on Base and Ethereum, on the local network only |
+| `AGENT_FLOOR` | The agent acts below this many USDC. `BASE_FLOOR` and so on set it for one chain | `50` |
+| `AGENT_TARGET` | The agent fills up to this many USDC. `BASE_TARGET` and so on set it for one chain | `100` |
+| `BASE_RPC` and so on | Another server to read that chain from | a public one |
 | `AGENT_INTERVAL_MS` | How often the agent looks | `5000` |
 | `OPENROUTER_API_KEY` | **Secret.** Lets a deep agent pick the amount. `npm run demo` prefers a key your shell already exports | empty |
 | `OPENROUTER_MODEL` | Which model | `deepseek/deepseek-v4.1-flash-1214` |
@@ -194,6 +209,12 @@ The whole product on the local network. Start the demo without signing up, then 
 
 ```bash
 SETUP_CODE=<code> node scripts/e2e-local.ts
+```
+
+A top-up on Solana. It needs the local Stellar network from `npm run demo`, no treasury in `.local/`, and `solana-test-validator`. Circle's programs come from devnet. The script changes three things in their state, because only Circle has the keys for that: who signs messages, which Stellar contract may send, and which token there is USDC. It delivers the message itself, in Circle's place:
+
+```bash
+node scripts/e2e-solana.ts
 ```
 
 The product on Stellar testnet, with a new treasury. It needs the internet and about two minutes. Without USDC it tests everything but the bridge:
@@ -232,7 +253,7 @@ smart-contract/verify/run.sh
 
 Only the Stellar side: every order to move or manage the treasury's money needs an ML-DSA-65 signature, which the contract checks. These parts still use signatures that a large quantum computer could break:
 
-- **Base:** the wallet there and everything it holds. The contract caps how much that can be.
+- **The other chains:** the wallets there and everything they hold. The contract caps how much that can be, for all of them together.
 - **Circle's attesters,** which confirm each bridge transfer (secp256k1).
 - **The account that pays the fees** (Ed25519). It has no rights over the treasury. Losing it costs the XLM in it.
 - **Stellar's own validators** (Ed25519). If they fail, no contract on Stellar can help.
@@ -272,14 +293,14 @@ Each fix rated Medium or High has a test that failed before it.
 
 ### Known limits
 
-- **The contract cannot see Base.** The cap is only right if the owner records returns honestly, from their own books.
+- **The contract cannot see other chains.** The cap is only right if the owner records returns honestly, from their own books.
 - **The daily limit resets at midnight UTC,** so up to twice the limit can move around midnight.
 - **One key is the owner.** There is no multisig, no waiting time for large withdrawals or new limits, and no second recovery key.
-- **The agent believes one Base server and Circle's API,** and reads Base's newest block, not a final one. A wrong answer makes it send too much or nothing, inside the contract's limits.
+- **The agent believes one server per chain and Circle's API.** On most chains it reads the newest block, not a final one. A wrong answer makes it send too much or nothing, inside the contract's limits. While one chain can't be read, the others go on.
 - **There is no upgrade function.** If Circle replaces its bridge contract, the owner withdraws and creates a new treasury.
 - **An owner signature stays valid for about five minutes,** even if sending it failed. Anyone who has it can still send it in that time, but only once. An older unfreeze can undo a newer freeze that way: see [SECURITY.md](SECURITY.md#in-an-emergency).
 - **The server's memory of withdrawals is a file in `.local/`.** If it is lost, look up the address before you repeat a withdrawal.
-- **Circle may fail to deliver a transfer.** The dashboard says so. The money is not lost: anyone can finish it by passing Circle's message and attestation to `receiveMessage` on Circle's contract on Base. There is no button for that.
+- **Circle may fail to deliver a transfer.** The dashboard says so. The money is not lost: anyone can finish it by passing Circle's message and attestation to `receiveMessage` on Circle's contract on that chain. There is no button for that.
 - **The dashboard sends owner actions through the app's server,** which also pays the fees. A server that is down cannot pass on a freeze. One that is taken over can also change the page and steal an owner key that is in the browser. The signature works from any Stellar account, but the app offers no second route yet.
 - **A server has one account, for one person or a team that shares its password.** There are no roles, no second factor and no email to reset it. [SECURITY.md](SECURITY.md#signing-in) says what signing in protects and what it does not.
 - **There are two passwords.** One signs you in. The other, optional one can encrypt an owner key in the browser. It does not help against a page that was tampered with, because that page sees the password too.

@@ -8,15 +8,17 @@ import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Address, StrKey, buildAuthorizationEntryPreimage, hash, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { advise, decide, fate, whose, type View } from "../src/agent.ts";
+import { chainOf } from "../src/chains.ts";
 import { config } from "../src/config.ts";
 import { circleRemote, feeFromQuote } from "../src/remote.ts";
 import {
   USDC, calls, describe, evmToBytes32, keyFromSeed, keyHash, ownerSigned, readCall, signCall, signFreeze, signTransfer, terms,
 } from "../src/treasury.ts";
 
+const base = chainOf(6);
 const usdc = (n: number) => BigInt(Math.round(n * 1e6)) * 10n;
 const view = (over: Partial<View> = {}): View => ({
-  floor: usdc(50), target: usdc(100), remote: usdc(20), inFlight: 0n, treasury: usdc(1000), fee: usdc(0.02),
+  name: "Base", floor: usdc(50), target: usdc(100), remote: usdc(20), inFlight: 0n, treasury: usdc(1000), fee: usdc(0.02),
   policy: { per_transfer: usdc(100), per_day: usdc(250), max_exposure: usdc(400), max_fee: usdc(1) },
   usage: { sent_today: 0n, exposure: 0n }, frozen: false, approved: true, ...over,
 });
@@ -198,7 +200,7 @@ test("when the history is gone for good, the treasury's own count and sum decide
 test("ledgers the RPC no longer has are an answer, not an error", async () => {
   const treasury = StrKey.encodeContract(new Uint8Array(32).fill(9));
   const transfer = signTransfer(keyFromSeed(new Uint8Array(32).fill(7)), treasury, {
-    amount: 10n * USDC, recipient: new Uint8Array(32).fill(1), maxFee: 1n, reason: "low_balance", sequence: 4n, ledger: 6_390_000,
+    amount: 10n * USDC, domain: 6, recipient: new Uint8Array(32).fill(1), maxFee: 1n, reason: "low_balance", sequence: 4n, ledger: 6_390_000,
   }).args[0];
   const said = scValToNative(transfer);
   const val = (x: xdr.ScVal) => x.toXdr("base64");
@@ -235,20 +237,19 @@ test("ledgers the RPC no longer has are an answer, not an error", async () => {
 test("two transfers with any difference do not say the same", () => {
   const treasury = StrKey.encodeContract(new Uint8Array(32).fill(9));
   const key = keyFromSeed(new Uint8Array(32).fill(7));
-  const t = { amount: 10n * USDC, recipient: new Uint8Array(32).fill(1), maxFee: 1n, reason: "low_balance", sequence: 3n, ledger: 100 };
+  const t = { amount: 10n * USDC, domain: 6, recipient: new Uint8Array(32).fill(1), maxFee: 1n, reason: "low_balance", sequence: 3n, ledger: 100 };
   const says = (over: Partial<typeof t> = {}) => terms(scValToNative(signTransfer(key, treasury, { ...t, ...over }).args[0]));
   assert.equal(says({ ledger: 200 }), says(), "signed again later, it is still the same transfer");
-  const others = [{ amount: 11n * USDC }, { recipient: new Uint8Array(32).fill(2) }, { maxFee: 2n }, { reason: "other" }, { sequence: 4n }];
+  const others = [{ amount: 11n * USDC }, { recipient: new Uint8Array(32).fill(2) }, { maxFee: 2n }, { reason: "other" }, { sequence: 4n }, { domain: 0 }];
   for (const over of others) assert.notEqual(says(over), says(), Object.keys(over)[0]);
-  assert.notEqual(terms({ ...scValToNative(signTransfer(key, treasury, t).args[0]), domain: 0 }), says(), "domain");
 });
 
 test("money counts as arrived when Base itself says so", async () => {
   const nonce = "ab".repeat(32);
   const none = "00".repeat(32), other = "cd".repeat(32);
   const treasury = "7e".repeat(32), stranger = "66".repeat(32);
-  // The parts of Circle's message that matter here: its nonce, and who burned the money.
-  const from = (sender: string, id: string) => `0x${"1".repeat(24)}${id}${"0".repeat(408)}${sender}${"0".repeat(200)}`;
+  // The parts of Circle's message that matter here: its nonce, where it goes and who burned it.
+  const from = (sender: string, id: string) => `0x000000010000001b00000006${id}${"0".repeat(408)}${sender}${"0".repeat(200)}`;
   const sent = { message: from(treasury, none), forwardState: "PENDING", forwardTxHash: "0x01" as string | null };
   let minted = false, block = "0x10";
   const asked: any[] = [];
@@ -270,24 +271,26 @@ test("money counts as arrived when Base itself says so", async () => {
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   after(() => server.close());
   const id = StrKey.encodeContract(Buffer.from(treasury, "hex"));
-  config.circle.iris = config.circle.baseRpc = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  config.circle.iris = config.rpc[6] = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const wallet = { chain: base, address: `0x${"11".repeat(20)}`, account: `0x${"11".repeat(20)}`, floor: 0n, target: 0n };
+  const read = (...hashes: string[]) => circleRemote.read(base, wallet, hashes.map((hash) => ({ hash, recipient: none })), id);
 
   // Not attested yet, so the message has no nonce.
-  assert.deepEqual((await circleRemote.read(["a"], id)).minted, []);
+  assert.deepEqual((await read("a")).minted, []);
   sent.message = sent.message.replace(none, nonce);
   // Somebody else's burn in the same transaction says nothing about ours.
-  assert.deepEqual(await circleRemote.read(["mixed"], id), { balance: usdc(5), minted: [], undelivered: [] });
+  assert.deepEqual(await read("mixed"), { balance: usdc(5), minted: [], undelivered: [] });
   // Circle already names a transaction, but Base does not show the money yet.
-  assert.deepEqual(await circleRemote.read(["a", "new"], id), { balance: usdc(5), minted: [], undelivered: [] });
+  assert.deepEqual(await read("a", "new"), { balance: usdc(5), minted: [], undelivered: [] });
   sent.forwardState = "FAILED";
   sent.forwardTxHash = null;
-  assert.deepEqual(await circleRemote.read(["a"], id), { balance: usdc(5), minted: [], undelivered: ["a"] });
+  assert.deepEqual(await read("a"), { balance: usdc(5), minted: [], undelivered: ["a"] });
   // Someone finished the delivery by hand.
   minted = true;
-  assert.deepEqual(await circleRemote.read(["a"], id), { balance: usdc(5), minted: ["a"], undelivered: [] });
+  assert.deepEqual(await read("a"), { balance: usdc(5), minted: ["a"], undelivered: [] });
   // Another of Base's servers, which has not seen that delivery yet.
   block = "0xf";
-  await circleRemote.read(["a"], id);
+  await read("a");
   assert.ok(asked.filter((p) => p.length).every((p) => p[1] === "0x10"), "every answer is from one block, and never from an earlier one");
 });
 
@@ -300,8 +303,8 @@ test("says who did not answer, and why", async () => {
   config.circle.iris = `http://${host}`;
   after(() => { config.circle.iris = before; });
   const error = { message: `${host} did not answer: ECONNREFUSED` };
-  await assert.rejects(circleRemote.fee(usdc(10)), error);
-  await assert.rejects(circleRemote.read(["a"], StrKey.encodeContract(new Uint8Array(32))), error);
+  await assert.rejects(circleRemote.fee(base, usdc(10)), error);
+  await assert.rejects(circleRemote.read(base, undefined, [{ hash: "a", recipient: "" }], StrKey.encodeContract(new Uint8Array(32))), error);
 });
 
 test("says in plain words why Circle refused", async () => {
@@ -345,8 +348,8 @@ test("relays only what the owner signed", async () => {
 test("tells the owner exactly what a signature does", () => {
   const treasury = StrKey.encodeContract(new Uint8Array(32).fill(9));
   const wallet = "0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed";
-  assert.match(describe(calls.setDestination(treasury, evmToBytes32(wallet), true)), new RegExp(`Let .*${wallet}`));
-  assert.match(describe(calls.setDestination(treasury, evmToBytes32(wallet), false)), new RegExp(`Stop .*${wallet}`));
+  assert.match(describe(calls.setDestination(treasury, 6, evmToBytes32(wallet), true)), new RegExp(`Let .*${wallet}`));
+  assert.match(describe(calls.setDestination(treasury, 6, evmToBytes32(wallet), false)), new RegExp(`Stop .*${wallet}`));
   const limits = { per_transfer: usdc(100), per_day: usdc(250), max_exposure: usdc(400), max_fee: usdc(90) };
   assert.match(describe(calls.setPolicy(treasury, limits)), /100 USDC .*250 USDC .*400 USDC .*fee .*90 USDC/);
   assert.match(describe(calls.recordReturn(treasury, 1n)), /0\.0000001 USDC.*not lower/);
@@ -358,9 +361,9 @@ test("tells the owner exactly what a signature does", () => {
   assert.match(describe(calls.setAgent(treasury, new Uint8Array(32).fill(0xab))), /(ab){32}/);
   assert.match(describe(calls.setFrozen(treasury, false)), /^Unfreeze/);
   assert.throws(() => describe({ contract: treasury, fn: "upgrade", args: [] }));
-  // The same wallet on another chain is not the same wallet.
-  const elsewhere = calls.setDestination(treasury, evmToBytes32(wallet), true);
-  elsewhere.args[0] = xdr.ScVal.scvU32(0);
+  // On a chain that nobody here knows, nobody can say whose wallet it is.
+  const elsewhere = calls.setDestination(treasury, 6, evmToBytes32(wallet), true);
+  elsewhere.args[0] = xdr.ScVal.scvU32(27);
   assert.throws(() => describe(elsewhere));
   // The signer app has its own copy of these texts, tested against the same file.
   for (const [call, text] of JSON.parse(readFileSync(new URL("../../signer/src/calls.json", import.meta.url), "utf8")))
@@ -386,7 +389,7 @@ test("Node's own ML-DSA accepts the owner's and the agent's signatures", async (
   assert.equal(check(message, signature, "something else"), false);
 
   const { args } = signTransfer(key, treasury, {
-    amount: 10n * USDC, recipient: new Uint8Array(32), maxFee: 1n, reason: "low_balance", sequence: 3n, ledger: 100,
+    amount: 10n * USDC, domain: 6, recipient: new Uint8Array(32), maxFee: 1n, reason: "low_balance", sequence: 3n, ledger: 100,
   });
   const transfer = scValToNative(args[0]);
   assert.deepEqual([transfer.sequence, transfer.valid_until], [3n, 160]);

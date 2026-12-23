@@ -205,7 +205,7 @@ export interface Stop {
   icon: LucideIcon;
   name: string;
   text: ReactNode;
-  /** Red while the treasury protects the money, gold once it is on Base. */
+  /** Red while the treasury protects the money, gold once it is on another chain. */
   side: "safe" | "out";
 }
 /** The way money or a message takes, in order. */

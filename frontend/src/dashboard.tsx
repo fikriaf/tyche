@@ -38,7 +38,7 @@ import { CopyButton, explorer, Face, Home, networkName, RenewAgent, Treasury, us
 import { Unlock, useAutoLock } from "./password.tsx";
 import { useSettings } from "./settings.ts";
 import { tycheTheme } from "./theme/tyche.js";
-import { api, holdsKey, isLive, isLocked, LOCK, SEED, setFrozen, spent, units, type Live, type State } from "./treasury.ts";
+import { api, hasApproved, holdsKey, isLive, isLocked, LOCK, SEED, setFrozen, spent, units, type Live, type State } from "./treasury.ts";
 import { Access, Profile } from "./you.tsx";
 
 const Flow = lazy(() => import("./flow.tsx")); // its drawing library is only for this page
@@ -227,7 +227,7 @@ function Header({ title, offline }: { title: string; offline: ReactNode }) {
   const stolen = alarm(state), isRenewed = stolen?.startsWith("The agent has a new key");
   const [words, look] = offline ? (["Not connected", "error"] as const)
     : frozen ? (["Frozen", "info"] as const)
-    : !state.approved ? (["Needs approval", "warning"] as const)
+    : !hasApproved(state) ? (["Needs approval", "warning"] as const)
     : !units(state.balance) ? (["Needs USDC", "warning"] as const)
     : blockedBy(state) ? (["Refills stopped", "warning"] as const)
     : isRetrying(state) ? (["Trying again", "warning"] as const)
@@ -238,7 +238,7 @@ function Header({ title, offline }: { title: string; offline: ReactNode }) {
         <Heading level={1} id="title" tabIndex={-1}>{title}</Heading>
         <Badge variant={look} label={words} />
         {/* Before the first approval there is nothing to freeze. */}
-        {canAct && state.approved && !frozen && (
+        {canAct && hasApproved(state) && !frozen && (
           <Button
             className="freeze"
             label="Freeze transfers"

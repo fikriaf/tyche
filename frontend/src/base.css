@@ -6,7 +6,7 @@
   --text: #f6f1ee;
   --soft: #b9aeaa;
   --line: #ffffff24;
-  /* Red is money in the treasury, gold is money on Base. */
+  /* Red is money in the treasury, gold is money on other chains. */
   --ember: #ff5a36;
   --gold: #ffc14d;
   --gutter: clamp(1.25rem, 4vw, 4rem);

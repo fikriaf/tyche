@@ -16,11 +16,12 @@ import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { VStack } from "@astryxdesign/core/VStack";
 import { ArrowDownToLine, ArrowUpFromLine, ReceiptText } from "lucide-react";
+import { chainOf } from "../../backend/src/chains.ts";
 import { toUnits, usd } from "../../backend/src/treasury.ts";
-import { About, AddUsdc, Address, AmountInput, Local, Setting, useAct, useTreasury } from "./parts.tsx";
+import { About, AddUsdc, Address, AmountInput, Local, Setting, WalletAddress, useAct, useTreasury } from "./parts.tsx";
 import {
-  createTreasury, exact, needsPassword, plain, recordSpent, setApproved, setFrozen, setLimits, units,
-  withdrawal, type State,
+  createTreasury, exact, hasApproved, needsPassword, plain, recordSpent, setApproved, setFrozen, setLimits, units,
+  walletWords, withdrawal, type State,
 } from "./treasury.ts";
 import { Unlock } from "./password.tsx";
 import { Vault } from "./vault.tsx";
@@ -58,8 +59,8 @@ export function Setup({ state, refresh }: { state: State; refresh: () => Promise
         {needsPassword() && <Unlock refresh={refresh} />}
         <Heading level={1} type="display-3" id="title" tabIndex={-1}>Create your treasury</Heading>
         <Text as="p" display="block">
-          A vault on Stellar that holds your USDC. Only your owner key can withdraw. An agent keeps your wallet on Base
-          topped up, inside limits you set.
+          A vault on Stellar that holds your USDC. Only your owner key can withdraw. An agent keeps your wallets on
+          other chains topped up, inside limits you set.
         </Text>
         <Text as="p" display="block">
           The safest place for that key is the signer app. Open it, connect it to <strong>{location.origin}</strong> and
@@ -155,9 +156,9 @@ function Add() {
           <span aria-hidden="true"><StatusDot variant={arrived ? "success" : "warning"} label="" isPulsing={!arrived} /></span>
           <Text>{arrived ? `${exact(arrived)} arrived.` : "Waiting for your USDC. This updates by itself."}</Text>
         </HStack>
-        {state.approved
-          ? <About>Your agent uses it to keep your Base wallet topped up.</About>
-          : <About>The agent can't use it until you approve your Base wallet in <Link href="#overview" hasUnderline>Overview</Link>.</About>}
+        {hasApproved(state)
+          ? <About>Your agent uses it to keep your {walletWords(state)} topped up.</About>
+          : <About>The agent can't use it until you approve {state.wallets.length === 1 ? `your ${walletWords(state)}` : "a wallet"} in <Link href="#overview" hasUnderline>Overview</Link>.</About>}
       </Sums>
     </>
   );
@@ -303,9 +304,9 @@ function Spending() {
       <Card padding={6}>
         <Form onSubmit={save}>
           <VStack gap={2}>
-            <Heading level={2}>Record money you spent on Base</Heading>
+            <Heading level={2}>Record money you spent{state.wallets.length === 1 && ` on ${state.wallets[0].name}`}</Heading>
             <About>
-              Your treasury can't see what happens on Base. It counts money as outside until you record that you spent it
+              Your treasury can't see what happens on {state.wallets.length === 1 ? state.wallets[0].name : "other chains"}. It counts money as outside until you record that you spent it
               or sent it back. That makes room for more refills.
             </About>
           </VStack>
@@ -324,7 +325,7 @@ function Spending() {
             />
             {canAct && gone > 0n && (
               <HStack gap={3} align="center" wrap="wrap">
-                <Text>It looks like {exact(gone)} has left your Base wallet.</Text>
+                <Text>It looks like {exact(gone)} has left your {walletWords(state)}.</Text>
                 <Button label="Use this amount" size="sm" onClick={() => {
                   setAmount(plain(gone));
                   setWrong(undefined);
@@ -354,7 +355,7 @@ function Spending() {
 const FIELDS = [
   ["per_transfer", "Per transfer, in USDC", undefined],
   ["per_day", "Per day, in USDC", "Resets at midnight UTC, so up to twice this can move around midnight."],
-  ["max_exposure", "Outside at once, in USDC", "Money sent to Base that you have not recorded as spent or sent back."],
+  ["max_exposure", "Outside at once, in USDC", "Money sent to your wallets that you have not recorded as spent or sent back."],
 ] as const;
 type Limit = (typeof FIELDS)[number][0];
 
@@ -413,21 +414,33 @@ export function Rules() {
           {limits.trouble}
         </Form>
       </Setting>
-      <Setting title="Base wallet" about={<About>The agent can only send to a wallet you approved.</About>}>
-        <Address value={state.baseWallet} />
-        <Badge variant={state.approved ? "success" : "warning"} label={state.approved ? "Approved" : "Not approved"} />
-        <Button
-          label={state.approved ? "Remove this wallet" : "Approve this wallet"}
-          isDisabled={!canAct}
-          isLoading={wallet.busy}
-          onClick={() => wallet.act(() => setApproved(state, !state.approved), state.approved ? "Base wallet removed." : "Base wallet approved.")}
-        />
+      <Setting title={state.wallets.length === 1 ? `${state.wallets[0].name} wallet` : "Wallets"} about={
+        <>
+          <About>The agent can only send to a wallet you approved.</About>
+          {state.wallets.length > 1 && <About>The limits count all of them together. When they don't cover every wallet, the emptiest one goes first.</About>}
+        </>
+      }>
+        {state.wallets.map((w) => (
+          <VStack key={w.domain} gap={2} hAlign="start">
+            {state.wallets.length > 1 && <Heading level={3}>{w.name}</Heading>}
+            <WalletAddress wallet={w} />
+            <About>Below {usd(units(w.floor))}, the agent fills it up to {usd(units(w.target))}.</About>
+            <Badge variant={w.approved ? "success" : "warning"} label={w.approved ? "Approved" : "Not approved"} />
+            <Button
+              label={w.approved ? "Remove this wallet" : "Approve this wallet"}
+              isDisabled={!canAct}
+              isLoading={wallet.busy}
+              onClick={() => wallet.act(() => setApproved(state, !w.approved, w), `${w.name} wallet ${w.approved ? "removed" : "approved"}.`)}
+            />
+          </VStack>
+        ))}
         {state.oldWallets!.length > 0 && (
           <About>The agent no longer uses these wallets, but the treasury still lets it pay them:</About>
         )}
         {state.oldWallets!.map((old) => (
-          <VStack key={old} gap={2} hAlign="start">
-            <Address value={old} />
+          <VStack key={`${old.domain} ${old.account}`} gap={2} hAlign="start">
+            <Text weight="medium">On {chainOf(old.domain).name}</Text>
+            <Address value={old.account} />
             <Button label="Remove this old wallet" size="sm" isDisabled={!canAct} isLoading={wallet.busy} onClick={() => wallet.act(() => setApproved(state, false, old), "Old wallet removed.")} />
           </VStack>
         ))}

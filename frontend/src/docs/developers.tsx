@@ -5,6 +5,8 @@ import owner from "../../../examples/owner.ts?raw";
 import session from "../../../examples/session.ts?raw";
 import table from "../../../examples/export.ts?raw";
 import watch from "../../../examples/watch.ts?raw";
+import { CHAINS } from "../../../backend/src/chains.ts";
+import { both } from "../news.ts";
 import { A, C, Code, Facts, HERE, P, REPO, Request, SignIn, Way, type Page } from "./pieces.tsx";
 
 export const developers: Record<string, Page> = {
@@ -15,12 +17,12 @@ export const developers: Record<string, Page> = {
     parts: [
       { id: "pieces", title: "How the pieces fit", body: (
         <>
-          <Way label="From the owner key to the Base wallet" stops={[
+          <Way label="From the owner key to your wallet" stops={[
             { icon: KeyRound, name: "Owner key", text: "In the signer app or your script. Signs what the owner wants.", side: "safe" },
             { icon: Server, name: "Server", text: "Runs the agent and the API. Pays network fees.", side: "safe" },
             { icon: Landmark, name: "Treasury contract", text: "Holds the USDC and checks every signature and limit.", side: "safe" },
-            { icon: ArrowLeftRight, name: "Circle's bridge", text: "Burns USDC on Stellar, mints it on Base.", side: "out" },
-            { icon: Wallet, name: "Base wallet", text: "An ordinary wallet.", side: "out" },
+            { icon: ArrowLeftRight, name: "Circle's bridge", text: "Burns USDC on Stellar, mints it on the other chain.", side: "out" },
+            { icon: Wallet, name: "Your wallet", text: "An ordinary wallet on Base, Ethereum or another chain.", side: "out" },
           ]} />
           <P>
             The server holds the agent's key, and that key only works inside the contract's limits. The account that pays
@@ -51,6 +53,7 @@ export const developers: Record<string, Page> = {
           <Facts head={["Part", "State"]} rows={[
             ["Contract, agent and API", "Work on a local network that runs Circle's own contracts."],
             ["Circle's bridge on testnet", "The contract has sent 10 USDC to Base through the live bridge. The agent hasn't done that by itself there yet."],
+            ["Other chains", "Base and Ethereum work on the local network, Solana in a test with Circle's own programs. Avalanche, Optimism, Arbitrum, Polygon and Arc are set up, but we have sent nothing there yet."],
             ["Signer app", "Works on macOS. Nobody has tried the Windows build yet."],
             ["Automatic freeze", "Works on a local network, 2 to 6 seconds after a theft with the agent's key."],
             ["AI that picks the amount", "Optional. Without a model key, or when the model fails, a fixed rule picks it."],
@@ -68,7 +71,7 @@ export const developers: Record<string, Page> = {
           <li>Someone who takes over the server can change the dashboard's page and steal an owner key that is in the browser. The signer app and a script on your own computer don't have that problem.</li>
           <li>An owner signature is good for about five minutes, even if sending it failed. Anyone who has it can still send it, but only once.</li>
           <li>A refill can leave right before a withdrawal and make it fail if too little is left. To take everything out, use <C>withdrawAll</C>, which can't fail that way.</li>
-          <li>The contract can't see Base. The limit for money outside is only right if the owner records spending honestly.</li>
+          <li>The contract can't see other chains. The limit for money outside is only right if the owner records spending honestly.</li>
         </ul>
       ) },
     ],
@@ -77,7 +80,7 @@ export const developers: Record<string, Page> = {
   run: {
     group: "Developers",
     title: "Run it yourself",
-    about: "One command starts a local Stellar network, a private copy of Base, the agent and the app.",
+    about: "One command starts a local Stellar network, private copies of Base and Ethereum, the agent and the app.",
     parts: [
       { id: "docker", title: "With Docker only", body: (
         <>
@@ -93,7 +96,7 @@ export const developers: Record<string, Page> = {
       { id: "need", title: "What you need without that", body: (
         <Facts head={["Tool", "Version"]} rows={[
           ["Computer", "macOS or Linux"],
-          ["Docker", "Any, and running. It holds the local Stellar network and the copy of Base."],
+          ["Docker", "Any, and running. It holds the local Stellar network and the copies of Base and Ethereum."],
           ["Node.js", "24.7 or newer"],
           ["Rust", "1.91 or newer"],
           ["Stellar CLI", "30"],
@@ -151,9 +154,10 @@ export const developers: Record<string, Page> = {
           <P>They belong in <C>.env.local</C>, which git ignores. On a local network all of them are optional.</P>
           <Facts head={["Name", "What it does", "Default"]} rows={[
             [<C>STELLAR_NETWORK</C>, <><C>local</C> or <C>testnet</C>.</>, <C>local</C>],
-            [<C>BASE_WALLET</C>, "The wallet on Base that the agent tops up. Testnet needs one, and the owner still has to approve it.", "an address nobody owns"],
-            [<C>AGENT_FLOOR</C>, "The agent acts below this many USDC.", <C>50</C>],
-            [<C>AGENT_TARGET</C>, "The agent fills the wallet up to this many USDC.", <C>100</C>],
+            [<C>BASE_WALLET</C>, <>The wallet on Base that the agent tops up. The same works for {both(CHAINS.slice(1).map((c) => c.name))}, such as <C>ETHEREUM_WALLET</C>. Testnet needs at least one, and the owner still has to approve each.</>, "on the local network, addresses nobody owns on Base and Ethereum"],
+            [<C>AGENT_FLOOR</C>, <>The agent acts below this many USDC. One chain can have its own, such as <C>BASE_FLOOR</C>.</>, <C>50</C>],
+            [<C>AGENT_TARGET</C>, <>The agent fills a wallet up to this many USDC. One chain can have its own, such as <C>BASE_TARGET</C>.</>, <C>100</C>],
+            [<C>BASE_RPC</C>, "Another server to read that chain from. Works for every chain.", "a public one"],
             [<C>AGENT_INTERVAL_MS</C>, "How often the agent looks.", <C>5000</C>],
             [<C>OPENROUTER_API_KEY</C>, "Secret. Lets an AI model pick the amount, inside the range the rule allows.", "empty"],
             [<C>OPENROUTER_MODEL</C>, "Which model.", <C>deepseek/deepseek-v4.1-flash-1214</C>],
@@ -221,7 +225,7 @@ console.log(await answer.json());`}</Code>
           <P>Amounts are <C>bigint</C> in units of 0.0000001 USDC. The constant <C>USDC</C> in the same file is one whole USDC.</P>
           <Facts head={["Helper", "What it does"]} rows={[
             [<C>calls.setFrozen(treasury, true)</C>, <>Stops every refill. <C>false</C> allows them again.</>],
-            [<C>calls.setDestination(treasury, evmToBytes32("0x…"), true)</C>, <>Approves a wallet on Base. <C>false</C> removes it.</>],
+            [<C>calls.setDestination(treasury, 6, toBytes32(6, "0x…"), true)</C>, <>Approves a wallet on Base, which is <A href="#networks/domains">chain number</A> 6. <C>false</C> removes it.</>],
             [<C>calls.setPolicy(treasury, policy)</C>, "Replaces all four limits at once, so send the ones you want to keep too."],
             [<C>calls.recordReturn(treasury, total)</C>, <>Records spent money. <C>total</C> counts from the start, so signing the same total twice changes nothing.</>],
             [<C>calls.setAgent(treasury, hash)</C>, <>Gives the agent another key. The server makes one and tells you its hash: see <A href="#api/agent-key">Change the agent's key</A>.</>],

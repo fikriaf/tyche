@@ -15,10 +15,11 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { useToast } from "@astryxdesign/core/Toast";
 import { VStack } from "@astryxdesign/core/VStack";
 import { Bot, Check, Eye, Minus } from "lucide-react";
+import { both } from "./news.ts";
 import { About, Face, Group, RenewAgent, Row, Setting, useAct, useTreasury } from "./parts.tsx";
 import { pack } from "./photo.ts";
 import { change, SITES, useSettings, username, type Settings } from "./settings.ts";
-import { downloadBackup, removeKey, restoreBackup, setFrozen } from "./treasury.ts";
+import { downloadBackup, hasApproved, removeKey, restoreBackup, setFrozen, walletWords } from "./treasury.ts";
 
 // ---------- profile ----------
 
@@ -222,10 +223,10 @@ function RemoveKey() {
 
 const RIGHTS: [what: string, owner: ReactNode, agent: ReactNode, viewer: ReactNode][] = [
   ["See balances and transfers", true, true, true],
-  ["Send refills to your Base wallet", false, "Inside your limits", false],
+  ["Send refills to approved wallets", false, "Inside your limits", false],
   ["Withdraw USDC", true, false, false],
   ["Change limits", true, false, false],
-  ["Approve the Base wallet", true, false, false],
+  ["Approve a wallet", true, false, false],
   ["Freeze transfers", true, "When someone else uses its key", false],
   ["Unfreeze transfers", true, false, false],
   ["Change the agent's key", true, false, false],
@@ -259,7 +260,9 @@ export function Access() {
           <VStack gap={0.5}>
             <Text weight="semibold">Your agent</Text>
             <Text type="supporting" color="secondary">
-              {frozen ? "Turned off. It sends nothing." : state.approved ? "Sends refills to your Base wallet, inside your limits." : "Waits until you approve your Base wallet."} Key {print(agent)}
+              {frozen ? "Turned off. It sends nothing." : hasApproved(state)
+                ? `Sends refills to ${both(state.wallets.filter((w) => w.approved).map((w) => `your ${w.name} wallet`))}, inside your limits.`
+                : `Waits until you approve ${state.wallets.length === 1 ? `your ${walletWords(state)}` : "a wallet"}.`} Key {print(agent)}
             </Text>
           </VStack>
           <div className="end">

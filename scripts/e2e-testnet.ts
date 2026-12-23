@@ -52,6 +52,7 @@ Object.assign(process.env, { STELLAR_NETWORK: "testnet", BASE_WALLET: baseWallet
 delete process.env.OPENROUTER_API_KEY;
 const chain = await import("../backend/src/chain.ts");
 const { circleRemote } = await import("../backend/src/remote.ts");
+const { config } = await import("../backend/src/config.ts");
 
 const logFile = local("testnet-server.log");
 const log = openSync(logFile, "a", 0o600);
@@ -91,7 +92,7 @@ pass("signed in");
 let s = await api("state");
 assert.ok(s.ok, s.error);
 assert.equal(s.network, "testnet");
-assert.equal(s.baseWallet, baseWallet, `something else answers on ${url}`);
+assert.equal(s.wallets[0].address, baseWallet, `something else answers on ${url}`);
 const start: number = s.ledger;
 pass("server is up", `testnet ledger ${start}, Base wallet ${baseWallet}`);
 
@@ -128,8 +129,9 @@ const must = async (what: string, make: (t: string, s: any) => Call, holds: (s: 
   pass(what, `ledger ${(await chain.server.getTransaction(r.hash) as any).ledger}  ${r.hash}`);
 };
 
+const [target] = config.wallets;
 const wallet = evmToBytes32(baseWallet);
-await must("owner approves the Base wallet", (t) => calls.setDestination(t, wallet, true), (s) => s.approved);
+await must("owner approves the Base wallet", (t) => calls.setDestination(t, 6, wallet, true), (s) => s.wallets[0].approved);
 const policy = { per_transfer: 50n * USDC, per_day: 100n * USDC, max_exposure: 200n * USDC, max_fee: USDC };
 await must("owner sets the limits", (t) => calls.setPolicy(t, policy), (s) =>
   Object.entries(policy).every(([k, v]) => BigInt(s.status.policy[k]) === v));
@@ -157,7 +159,7 @@ await attack("over_limit", "Frozen");
 const payer = Keypair.fromSecret(saved().sponsor);
 /** What the agent signs when it sends money, with the key the server holds at that moment. */
 const transfer = async (seed: string) => signTransfer(keyFromSeed(fromHex(seed)), treasury, {
-  amount: AMOUNT, maxFee: MAX_FEE, recipient: wallet, reason: "e2e",
+  amount: AMOUNT, maxFee: MAX_FEE, domain: 6, recipient: wallet, reason: "e2e",
   sequence: BigInt(s.status.usage.transfers), ledger: (await chain.server.getLatestLedger()).sequence,
 });
 const oldSeed: string = saved().agentSeed;
@@ -177,8 +179,8 @@ await must("owner unfreezes again", (t) => calls.setFrozen(t, false), (s) => !s.
 
 // ---------- the money ----------
 
-const onBase = async () => (await circleRemote.read([])).balance;
-const quote = await circleRemote.fee(AMOUNT).catch((e) => e as Error);
+const onBase = async () => (await circleRemote.read(target.chain, target, [], treasury)).balance;
+const quote = await circleRemote.fee(target.chain, AMOUNT).catch((e) => e as Error);
 const circle = quote instanceof Error ? `gives no quote: ${quote.message}` : `quotes ${exact(quote)} USDC`;
 console.log(`    Circle's API ${circle}`);
 console.log(`    the server's agent says: ${s.thought}`);

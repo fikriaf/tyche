@@ -19,7 +19,7 @@ const CIRCLE: Record<number, string> = {
   6100: "Circle has banned this treasury from its bridge",
   6304: "Circle allows less than this per transfer",
   7105: "Circle now asks for a higher bridge fee",
-  7106: "Circle has cut off Base",
+  7106: "Circle does not deliver from Stellar to this chain",
 };
 
 /** The root cause of a failed simulation: its first error event. */

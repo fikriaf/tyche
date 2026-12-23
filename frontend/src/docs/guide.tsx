@@ -13,18 +13,18 @@ export const guide: Record<string, Page> = {
   start: {
     group: "Guide",
     title: "What Tyche does",
-    about: "Your USDC stays in a treasury on Stellar. A small wallet on Base gets topped up from it, inside limits you set.",
+    about: "Your USDC stays in a treasury on Stellar. Small wallets on other chains, such as Base, get topped up from it, inside limits you set.",
     parts: [
       { id: "how", title: "How a refill moves", body: (
         <>
           <Way label="The way of a refill" stops={[
             { icon: Landmark, name: "Your treasury", text: "Holds the savings. Only your owner key can withdraw.", side: "safe" },
             { icon: ShieldCheck, name: "The contract checks", text: "Limits, the approved wallet and the agent's signature.", side: "safe" },
-            { icon: ArrowLeftRight, name: "Circle moves it", text: "USDC is destroyed on Stellar and made again on Base.", side: "out" },
-            { icon: Wallet, name: "Your Base wallet", text: "Ready to spend. As safe as that wallet is.", side: "out" },
+            { icon: ArrowLeftRight, name: "Circle moves it", text: "USDC is destroyed on Stellar and made again on the chain of your wallet.", side: "out" },
+            { icon: Wallet, name: "Your wallet", text: "Ready to spend. As safe as that wallet is.", side: "out" },
           ]} />
           <P>
-            An agent watches the Base wallet and asks for a refill when it runs low. It can only ask. The contract on
+            An agent watches your wallet on Base, or several on different chains, and asks for a refill when one runs low. It can only ask. The contract on
             Stellar decides, and it says no to anything over your limits.
           </P>
         </>
@@ -53,7 +53,7 @@ export const guide: Record<string, Page> = {
           <li><strong>Sign up.</strong> Open the <A href="/dashboard">dashboard</A> and enter the setup code that the server printed in its terminal or log. Pick a name and a password. There is one account per server.</li>
           <li><strong>Make your owner key.</strong> Open the <A href="#run/signer">signer app</A> and press Create a key. Write down the recovery code it shows. Nobody can make a new one for you.</li>
           <li><strong>Create the treasury.</strong> Connect the signer app to <C>{HERE}</C>, with the name and password from the first step. That takes about half a minute.</li>
-          <li><strong>Approve your Base wallet.</strong> The <A href="/dashboard">dashboard</A> shows its address. Compare it with your own, press Approve this wallet, then sign it in the app.</li>
+          <li><strong>Approve your wallets.</strong> The <A href="/dashboard">dashboard</A> shows each address and its chain. Compare them with your own, press Approve this wallet, then sign it in the app.</li>
           <li><strong>Add USDC.</strong> Send it to the treasury address, or scan the code with your Stellar wallet. On testnet you get free test USDC from <A href="https://faucet.circle.com">Circle's faucet</A>.</li>
         </ol>
       ) },
@@ -65,7 +65,7 @@ export const guide: Record<string, Page> = {
       ) },
       { id: "after", title: "What happens next", body: (
         <P>
-          The agent looks at the Base wallet every few seconds. When it holds less than 50 USDC, the first refill
+          The agent looks at your wallets every few seconds. When one holds less than 50 USDC, the first refill
           leaves. You can follow it on the overview, and Money flow shows where every USDC came from and went.
         </P>
       ) },
@@ -85,8 +85,8 @@ export const guide: Record<string, Page> = {
     parts: [
       { id: "rule", title: "When a refill leaves", body: (
         <P>
-          The agent acts when the Base wallet drops below 50 USDC and fills it up to 100. Whoever runs the server can
-          change those two numbers. Money already on its way counts as arrived, so it never sends the same refill twice.
+          The agent acts when a wallet drops below 50 USDC and fills it up to 100. Whoever runs the server can
+          change those two numbers, for each chain. Money already on its way counts as arrived, so it never sends the same refill twice.
         </P>
       ) },
       { id: "three", title: "The limits you set in Rules", body: (
@@ -100,6 +100,10 @@ export const guide: Record<string, Page> = {
             A refill just before midnight UTC and one just after count for different days. Together they can move up to
             twice the daily limit. Your own withdrawals have no limit.
           </P>
+          <P>
+            All your wallets share these limits. When they don't cover every wallet that runs low, the agent divides what
+            is left and starts with the emptiest one.
+          </P>
         </>
       ) },
       { id: "try", title: "Try your own numbers", body: (
@@ -110,7 +114,7 @@ export const guide: Record<string, Page> = {
       ) },
       { id: "record", title: "Why you record spending", body: (
         <P>
-          Stellar can't see what happens on Base. When you spend there, the contract still counts that money as outside.
+          Stellar can't see what happens on other chains. When you spend there, the contract still counts that money as outside.
           The dashboard notices and asks if it was you. Press Yes, record it, and there is room for new refills. If it
           wasn't you, press Freeze transfers instead.
         </P>
@@ -119,8 +123,10 @@ export const guide: Record<string, Page> = {
         <Facts head={["Reason", "What to do"]} rows={[
           ["Transfers are frozen", "Press Unfreeze transfers when you are ready."],
           ["Someone else used the agent's key", <>The agent froze transfers by itself. See <A href="#safety/wrong">If something looks wrong</A>.</>],
-          ["Circle did not deliver a refill", <>The money is not lost, but someone has to finish the transfer on Base. The <A href={`${REPO}#known-limits`}>README</A> says how.</>],
-          ["The Base wallet is not approved", "Approve it in Rules."],
+          ["Circle did not deliver a refill", <>The money is not lost, but someone has to finish the transfer on the other chain. The <A href={`${REPO}#known-limits`}>README</A> says how.</>],
+          ["A wallet is not approved", "Approve it in Rules."],
+          ["A chain can't be read", "Wait. Wallets on other chains still get their refills."],
+          ["A Solana wallet has no USDC token account", "Open one with your Solana wallet, for example by receiving some USDC there. The agent sends nothing before that."],
           ["The treasury is almost empty", "Add USDC."],
           ["The daily limit is reached", "Wait until midnight UTC, or raise the limit in Rules."],
           ["Too much is outside", "Record what you spent, or raise the limit in Rules."],
@@ -172,7 +178,7 @@ export const guide: Record<string, Page> = {
       ) },
       { id: "wrong", title: "If something looks wrong", body: (
         <Facts head={["What happened", "What to do"]} rows={[
-          ["Money left your Base wallet and it wasn't you", "Press Freeze transfers. No more refills go there, and the treasury stays yours."],
+          ["Money left one of your wallets and it wasn't you", "Press Freeze transfers. No more refills go there, and the treasury stays yours."],
           ["The dashboard says someone else used the agent's key", "Transfers are frozen already. Find out how they got into the server and clean it. Then press Change the agent's key, and unfreeze after that."],
           ["Someone may have your owner key, backup file or recovery code", "Press Freeze transfers, then withdraw everything to a wallet with another key now. Freezing alone doesn't stop someone who holds the owner key."],
           ["You can't sign in and need to stop the agent", "Press Freeze transfers in the signer app. It needs no password."],
@@ -184,7 +190,7 @@ export const guide: Record<string, Page> = {
       { id: "quantum", title: "Why the key is quantum-safe", body: (
         <P>
           Most wallets sign in a way that a large quantum computer could break one day. The treasury only accepts
-          ML-DSA-65, a signature standard made to hold against them. That protection ends at Stellar: money on Base is
+          ML-DSA-65, a signature standard made to hold against them. That protection ends at Stellar: money on another chain is
           as safe as the wallet that holds it, which is why the limit for money outside exists.
         </P>
       ) },
@@ -252,7 +258,7 @@ export const guide: Record<string, Page> = {
           and freezes the rest.
         </P>
       ) },
-      { id: "back", title: "Can I bring money back from Base?", body: (
+      { id: "back", title: "Can I bring money back from another chain?", body: (
         <P>
           The app has no button for it yet. If you send USDC back to the treasury address yourself, record it under Move
           funds so it no longer counts as outside.

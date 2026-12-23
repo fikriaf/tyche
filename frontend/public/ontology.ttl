@@ -116,7 +116,9 @@
 
 :stellar a :Chain ; rdfs:label "Stellar" ; :signsWith :ed25519 ; schema:url <https://stellar.org> .
 :base a :Chain ; rdfs:label "Base" ; :signsWith :secp256k1 ; schema:url <https://base.org> .
+:ethereum a :Chain ; rdfs:label "Ethereum" ; :signsWith :secp256k1 ; schema:url <https://ethereum.org> .
+:solana a :Chain ; rdfs:label "Solana" ; :signsWith :ed25519 ; schema:url <https://solana.com> .
 :cctp a :Bridge ;
     rdfs:label "Circle's Cross-Chain Transfer Protocol"@en ;
-    :connects :stellar, :base ;
+    :connects :stellar, :base, :ethereum, :solana ;
     :signsWith :secp256k1 .

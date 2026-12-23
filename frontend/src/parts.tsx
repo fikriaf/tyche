@@ -7,16 +7,18 @@ import { Heading } from "@astryxdesign/core/Heading";
 import { HStack } from "@astryxdesign/core/HStack";
 import { Icon } from "@astryxdesign/core/Icon";
 import { IconButton } from "@astryxdesign/core/IconButton";
+import { Link } from "@astryxdesign/core/Link";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput, type TextInputProps } from "@astryxdesign/core/TextInput";
 import { useToast } from "@astryxdesign/core/Toast";
 import { VStack } from "@astryxdesign/core/VStack";
 import { Copy } from "lucide-react";
 import { encode } from "uqr";
+import { chainOf } from "../../backend/src/chains.ts";
 import { useCurrency } from "./money.ts";
 import { draw } from "./photo.ts";
 import { useSettings } from "./settings.ts";
-import { ASKED, isAddress, renewAgent, type Live } from "./treasury.ts";
+import { ASKED, isAddress, renewAgent, type Live, type Wallet } from "./treasury.ts";
 
 /** What every page of a running treasury can read. */
 export const Treasury = createContext<{
@@ -26,7 +28,7 @@ export const Treasury = createContext<{
   canAct: boolean;
   /** The owner key is here, but it needs its password first. */
   locked: boolean;
-  /** Money that left the Base wallet and is not recorded yet. */
+  /** Money that left the wallets and is not recorded yet. */
   gone: bigint;
   refresh: () => Promise<void>;
 }>(null!);
@@ -65,7 +67,7 @@ export function useWidth<T extends HTMLElement>() {
 
 /**
  * An amount once it has stayed the same for a while, and zero until then. The
- * bridge can report a refill as arrived seconds before Base shows it, and in
+ * bridge can report a refill as arrived seconds before the other chain shows it, and in
  * between that money looks spent. A record can't be undone, so wait it out.
  */
 export function useSettled(value: bigint, ms = 6_000) {
@@ -132,6 +134,24 @@ export const Address = ({ value }: { value: string }) => (
     {value.match(/.{1,4}/g)?.map((part, i) => <span key={i}>{part}</span>)}
   </Text>
 );
+
+/** A wallet's address, and on Solana also where its money goes, because the signer app shows that one. */
+export function WalletAddress({ wallet: { domain, name, address, account, trouble } }: { wallet: Wallet }) {
+  const { network } = useTreasury().state;
+  return (
+    <>
+      <Address value={address} />
+      {account !== address && (
+        <>
+          <About>USDC goes to this wallet's token account. Your signer app shows this address:</About>
+          <Address value={account} />
+        </>
+      )}
+      {network === "testnet" && <Link href={chainOf(domain).explorer(account)} isExternalLink hasUnderline>View on {name}</Link>}
+      {trouble && <About>{trouble}.</About>}
+    </>
+  );
+}
 
 export const networkName = ({ network }: Live) => (network === "local" ? "Local network, test money" : "Stellar testnet");
 export const explorer = ({ treasury }: Live) => `https://stellar.expert/explorer/testnet/contract/${treasury}`;

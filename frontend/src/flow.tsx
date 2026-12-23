@@ -14,12 +14,13 @@ import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
 import { Controls, Handle, Position, ReactFlow, type Edge, type Node, type NodeProps } from "@xyflow/react";
 import { ArrowDownLeft, ArrowUpRight, Landmark, ReceiptText, UsersRound, Wallet } from "lucide-react";
+import { chainOf } from "../../backend/src/chains.ts";
 import { perAddress, useMoney, type Movement, type Side } from "./money.ts";
 import { When, Tx } from "./overview.tsx";
 import { About, useTreasury, useWidth } from "./parts.tsx";
-import { amount, exact, onItsWay, units, type Live } from "./treasury.ts";
+import { amount, exact, units, type Live } from "./treasury.ts";
 
-type Place = "in" | "treasury" | "base" | "spent" | "out";
+type Place = "in" | "treasury" | "base" | "spent" | "out"; // base: a wallet on another chain
 type Spot = Node<{ place: Place; title: string; value: string; note?: string; isWide: boolean; onPick?: () => void; isPicked?: boolean }, "spot">;
 
 const short = (address: string) => `${address.slice(0, 5)}…${address.slice(-5)}`;
@@ -57,10 +58,7 @@ const keeps = (filter: Filter, m: Movement) =>
 function drawing(state: Live, list: Movement[], gone: bigint, width: number, filter: Filter, pick: (filter: Filter) => void) {
   const isWide = width >= 820;
   const incoming = perAddress(list.filter((m) => !m.out), 4);
-  const outgoing = perAddress(list.filter((m) => m.out && !m.refill), 3);
-  const refills = list.filter((m) => m.refill);
-  const sent = refills.reduce((sum, m) => sum + units(m.amount), 0n);
-  const coming = onItsWay(state);
+  const outgoing = perAddress(list.filter((m) => m.out && m.refill === undefined), 3);
   const spent = units(state.status.usage.returned) + gone;
 
   const W = isWide ? 196 : Math.min(158, (width - 12) / 2), H = 92;
@@ -92,22 +90,30 @@ function drawing(state: Live, list: Movement[], gone: bigint, width: number, fil
   if (!left.length) left.push({ id: "in0", title: "Deposits", value: amount(0n), note: "Nothing yet" });
 
   const treasury = { title: "Your treasury", value: amount(units(state.balance)), note: "On Stellar" };
-  const base = {
-    title: "Your Base wallet",
-    value: state.remote === null ? "Unknown" : amount(units(state.remote)),
-    note: coming ? `${amount(coming)} on its way` : sent ? `${amount(sent)} refilled` : "No refills yet",
+  const wallets = state.wallets.map((w) => {
+    const coming = units(w.onTheWay), sent = list.filter((m) => m.refill === w.domain).reduce((sum, m) => sum + units(m.amount), 0n);
+    return {
+      id: `base${w.domain}`,
+      title: `${w.name} wallet`,
+      value: w.balance === null ? "Unknown" : amount(units(w.balance)),
+      note: coming ? `${amount(coming)} on its way` : sent ? `${amount(sent)} refilled` : "No refills yet",
+      isMoving: coming > 0n,
+    };
+  });
+  const used = {
+    title: wallets.length === 1 ? `Spent on ${state.wallets[0].name}` : "Spent", value: amount(spent),
+    note: gone ? "Not all recorded yet" : "Recorded by you",
   };
-  const used = { title: "Spent on Base", value: amount(spent), note: gone ? "Not all recorded yet" : "Recorded by you" };
 
   let height: number;
   if (isWide) {
-    const rows = Math.max(left.length, right.length + 1);
+    const count = wallets.length + right.length, rows = Math.max(left.length, count);
     const y = (i: number, count: number) => ((rows - count) / 2 + i) * row;
     left.forEach((side, i) => add(side.id, "in", 0, y(i, left.length), side));
     add("treasury", "treasury", column, y(0, 1), treasury);
-    add("base", "base", column * 2, y(0, right.length + 1), base);
-    add("spent", "spent", column * 3, y(0, right.length + 1), used);
-    right.forEach((side, i) => add(side.id, "out", column * 2, y(i + 1, right.length + 1), side));
+    wallets.forEach((wallet, i) => add(wallet.id, "base", column * 2, y(i, count), wallet));
+    add("spent", "spent", column * 3, y((wallets.length - 1) / 2, count), used);
+    right.forEach((side, i) => add(side.id, "out", column * 2, y(wallets.length + i, count), side));
     height = rows * row - (row - H);
   } else {
     // Two columns, from top to bottom.
@@ -115,15 +121,20 @@ function drawing(state: Live, list: Movement[], gone: bigint, width: number, fil
     left.forEach((side, i) => add(side.id, "in", left.length === 1 ? middle : (i % 2) * second, Math.floor(i / 2) * (H + 12), side));
     const top = Math.ceil(left.length / 2) * (H + 12) + 40;
     add("treasury", "treasury", middle, top, treasury);
-    const below = top + row + 8;
-    add("base", "base", right.length ? 0 : middle, below, base);
-    add("spent", "spent", right.length ? 0 : middle, below + row, used);
-    right.forEach((side, i) => add(side.id, "out", second, below + i * (H + 12), side));
-    height = below + Math.max(row + H, right.length * (H + 12));
+    const below = top + row + 8, x = right.length ? 0 : middle, isOne = wallets.length === 1;
+    // Several wallets fill both columns, and the withdrawals follow. Below each other they would look like one path.
+    const cell = (i: number) => [(i % 2) * second, below + Math.floor(i / 2) * (H + 12)] as const;
+    wallets.forEach((wallet, i) => add(wallet.id, "base", ...(isOne ? [x, below] as const : cell(i)), wallet));
+    right.forEach((side, i) => add(side.id, "out", ...(isOne ? [second, below + i * (H + 12)] as const : cell(wallets.length + i)), side));
+    const last = isOne ? below + row : cell(wallets.length + right.length - 1)[1] + row;
+    add("spent", "spent", isOne ? x : middle, last, used);
+    height = Math.max(last + H, isOne ? below + right.length * (H + 12) : 0);
   }
   for (const side of left) join(side.id, "treasury", "to-treasury");
-  join("treasury", "base", "to-base", coming > 0n);
-  join("base", "spent", "to-spent");
+  for (const { id, isMoving } of wallets) {
+    join("treasury", id, "to-base", isMoving);
+    join(id, "spent", "to-spent");
+  }
   for (const side of right) join("treasury", side.id, "to-out");
   return { spots, edges, height, isWide };
 }
@@ -150,7 +161,7 @@ export default function Flow() {
             {list.some((m) => m.other) && "Choose an address to see only its payments."}
           </About>
         </VStack>
-        <div ref={box} className="flow" style={{ height: height * zoom + 8 }} role="group" aria-label="Map of your money: deposits, your treasury, your Base wallet, spending and withdrawals. The list below has every payment.">
+        <div ref={box} className="flow" style={{ height: height * zoom + 8 }} role="group" aria-label="Map of your money: deposits, your treasury, your wallets, spending and withdrawals. The list below has every payment.">
           {width > 0 && (
             <ReactFlow
               // A new shape starts again from its own size and place.
@@ -204,14 +215,14 @@ export default function Flow() {
   );
 }
 
-const kind = (m: Movement) => (m.refill ? "Refill to Base" : m.out ? "Withdrawal" : "Deposit");
+const kind = (m: Movement) => (m.refill !== undefined ? `Refill to ${chainOf(m.refill).name}` : m.out ? "Withdrawal" : "Deposit");
 const Kind = ({ of: m }: { of: Movement }) => (
   <HStack gap={2} align="center"><Icon icon={m.out ? ArrowUpRight : ArrowDownLeft} color="secondary" /><Text>{kind(m)}</Text></HStack>
 );
 const Sum = ({ of: m }: { of: Movement }) => <Text weight="semibold" hasTabularNumbers>{m.out ? "−" : "+"}{exact(units(m.amount))}</Text>;
 function Who({ of: m }: { of: Movement }): ReactNode {
   const { state } = useTreasury();
-  if (m.refill) return <Text>Your Base wallet</Text>;
+  if (m.refill !== undefined) return <Text>Your {chainOf(m.refill).name} wallet</Text>;
   if (!m.other) return <Text color="secondary">{m.out ? "Destroyed" : "Created"}</Text>;
   return state.network === "testnet"
     ? <Link href={`https://stellar.expert/explorer/testnet/${m.other.startsWith("C") ? "contract" : "account"}/${m.other}`} isExternalLink hasUnderline>{short(m.other)}</Link>

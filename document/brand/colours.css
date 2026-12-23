@@ -9,7 +9,7 @@
   --text: #f6f1ee;
   --soft: #b9aeaa;
   --line: #ffffff24;
-  /* Money: ember is money in the treasury, gold is money on Base. */
+  /* Money: ember is money in the treasury, gold is money on other chains. */
   --ember: #ff5a36;
   --gold: #ffc14d;
   --ember-text: #ff8a6b; /* ember for small text and links */

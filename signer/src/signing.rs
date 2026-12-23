@@ -14,7 +14,11 @@ use stellar_xdr::{
 pub const VALID_LEDGERS: u32 = 60;
 const AUTH_CONTEXT: &[u8] = b"quantum-safe-treasury-v1/auth";
 const SIGN_IN_CONTEXT: &[u8] = b"quantum-safe-treasury-v1/sign-in";
-const BASE_DOMAIN: u32 = 6;
+/// Circle's number for each chain, and its name here. Must match backend/src/chains.ts.
+const EVM_CHAINS: [(u32, &str); 7] = [
+    (0, "Ethereum"), (1, "Avalanche"), (2, "Optimism"), (3, "Arbitrum"), (6, "Base"), (7, "Polygon"), (26, "Arc"),
+];
+const SOLANA: u32 = 5;
 
 /// The owner's ML-DSA-65 key.
 pub struct Key {
@@ -166,18 +170,21 @@ pub fn describe(call: &InvokeContractArgs, treasury: &ScAddress, usdc: &ScAddres
                 usd(&transfer.val)?, usd(&day.val)?, usd(&outside.val)?, usd(&fee.val)?
             ))
         }
-        ("set_destination", [ScVal::U32(BASE_DOMAIN), ScVal::Bytes(wallet), ScVal::Bool(approved)]) => {
-            let Some((zeros, wallet)) = wallet.split_at_checked(12).filter(|(_, w)| w.len() == 20) else {
-                return Err(unknown());
+        ("set_destination", [ScVal::U32(domain), ScVal::Bytes(account), ScVal::Bool(approved)]) => {
+            let account: &[u8; 32] = account.as_slice().try_into().map_err(|_| unknown())?;
+            let (zeros, wallet) = account.split_at(12);
+            // An EVM address starts with 12 empty bytes here. No real Solana account does.
+            let is_evm = zeros == [0; 12];
+            let place = match EVM_CHAINS.iter().find(|(number, _)| number == domain) {
+                Some((_, name)) if is_evm => format!("{} on {name}", checksummed(wallet)),
+                None if *domain == SOLANA && !is_evm => format!("the USDC token account {} on Solana", base58(account)),
+                None if *domain != SOLANA => return Err(format!("This app does not know chain number {domain}.")),
+                _ => return Err("This address is not in the format of its chain.".into()),
             };
-            if zeros != [0; 12] {
-                return Err(unknown());
-            }
-            let wallet = checksummed(wallet);
             Ok(if *approved {
-                format!("Let the agent send money to {wallet} on Base.")
+                format!("Let the agent send money to {place}.")
             } else {
-                format!("Stop the agent from sending money to {wallet} on Base.")
+                format!("Stop the agent from sending money to {place}.")
             })
         }
         ("set_frozen", [ScVal::Bool(true)]) => Ok("Freeze transfers.".into()),
@@ -216,6 +223,26 @@ fn checksummed(wallet: &[u8]) -> String {
     let sum = hex::encode(Keccak256::digest(&address));
     let letters = address.chars().zip(sum.chars());
     format!("0x{}", letters.map(|(c, s)| if s > '7' { c.to_ascii_uppercase() } else { c }).collect::<String>())
+}
+
+/// How Solana writes an address. Every zero byte in front is a 1.
+fn base58(account: &[u8; 32]) -> String {
+    let mut digits: Vec<u8> = Vec::new();
+    for byte in account {
+        let mut carry = u32::from(*byte);
+        for digit in &mut digits {
+            carry += u32::from(*digit) << 8;
+            *digit = (carry % 58) as u8;
+            carry /= 58;
+        }
+        while carry > 0 {
+            digits.push((carry % 58) as u8);
+            carry /= 58;
+        }
+    }
+    digits.extend(account.iter().take_while(|byte| **byte == 0).map(|_| 0));
+    let letters = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+    digits.iter().rev().map(|digit| char::from(letters[usize::from(*digit)])).collect()
 }
 
 #[cfg(test)]
@@ -259,8 +286,15 @@ mod tests {
         refused(3, &|c| c.contract_address = other.clone());
         refused(7, &|c| c.contract_address = TREASURY.parse().unwrap());
         refused(3, &|c| c.args = vec![ScVal::Bool(true), ScVal::Bool(true)].try_into().unwrap());
-        // A wallet on another chain, or with bytes that would not be shown.
-        refused(1, &|c| arg(c, 0, ScVal::U32(0)));
+        // A chain without a name here, an address in another chain's format, or bytes that would not be shown.
+        for chain in [4, 27, u32::MAX, SOLANA] {
+            refused(1, &|c| arg(c, 0, ScVal::U32(chain)));
+        }
+        let solana = all.iter().position(|(_, text)| text.contains("on Solana")).unwrap();
+        for (chain, _) in EVM_CHAINS {
+            refused(solana, &|c| arg(c, 0, ScVal::U32(chain)));
+        }
+        refused(solana, &|c| arg(c, 1, ScVal::Bytes(ScBytes([7; 33].try_into().unwrap()))));
         refused(1, &|c| arg(c, 1, ScVal::Bytes(ScBytes([1; 32].try_into().unwrap()))));
         refused(1, &|c| arg(c, 1, ScVal::Bytes(ScBytes([0; 31].try_into().unwrap()))));
         refused(5, &|c| arg(c, 0, ScVal::Bytes(ScBytes([7; 31].try_into().unwrap()))));

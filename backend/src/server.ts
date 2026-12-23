@@ -5,17 +5,18 @@ import { extname, join, resolve } from "node:path";
 import { brotliCompressSync, constants } from "node:zlib";
 import { Address, Keypair, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { OPEN, accountRoutes, hasSession, setupCode } from "./account.ts";
-import { LAG, advise, decide, fate, whose, type View } from "./agent.ts";
+import { LAG, advise, fate, plan, whose, type View } from "./agent.ts";
 import * as chain from "./chain.ts";
-import { config } from "./config.ts";
+import { CHAINS, chainOf, type Chain } from "./chains.ts";
+import { config, type Wallet } from "./config.ts";
 import { BadRequest, knownHost, ownerMay } from "./guard.ts";
 import { readHistory, type History } from "./history.ts";
-import { connectBase, deployCircle, spend, startAttesters } from "./local.ts";
+import { connect, deployCircle, spend, startAttesters } from "./local.ts";
 import { readRates } from "./rates.ts";
 import { circleRemote as remote } from "./remote.ts";
 import {
-  BASE_DOMAIN, ERRORS, USDC, VALID_LEDGERS, bytes, calls, describe, evmToBytes32, expires, fromHex, invokeArgs, keyFromSeed,
-  keyHash, ownerSigned, policyVal, signCall, signFreeze, signTransfer, terms, toHex, usd, readCall, type Call, type Key,
+  ERRORS, USDC, VALID_LEDGERS, bytes, calls, describe, evmToBytes32, expires, fromHex, invokeArgs, keyFromSeed, keyHash,
+  ownerSigned, policyVal, signCall, signFreeze, signTransfer, terms, toBytes32, toHex, usd, readCall, type Call, type Key,
   type Status,
 } from "./treasury.ts";
 
@@ -35,9 +36,9 @@ interface Transfer {
   /** Its number in the treasury, and the last ledger it can land in. */
   sequence: number;
   validUntil: number;
-  /** Everything it says, to tell it from one that someone else signed with the agent's key. */
+  /** Everything it says, to tell it from one that someone else signed with the agent's key. See `whereTo`. */
   terms: string;
-  /** sending: outcome unknown. burned: left Stellar. undelivered: Circle gave up. arrived: on Base. */
+  /** sending: outcome unknown. burned: left Stellar. undelivered: Circle gave up. arrived: on the other chain. */
   status: "sending" | "burned" | "undelivered" | "arrived" | "failed";
 }
 /** The last try of one withdrawal. The network takes its signature at most once, until it expires. */
@@ -58,7 +59,10 @@ interface Saved {
   /** Waits here until the owner gives it the agent's place. */
   nextAgentSeed?: string;
   treasury?: string;
-  /** Every Base wallet this server was ever set to. The treasury may still approve old ones. */
+  /**
+   * Every account this server ever sent to. The treasury may still approve old ones. Those on Base have no chain number
+   * in front, because this list is older than the other chains.
+   */
   wallets: string[];
   transfers: Transfer[];
   /** By address and amount. A withdrawal is the one call that does harm when it is repeated: it pays again. */
@@ -82,10 +86,15 @@ function save() {
   writeFileSync(`${file}.tmp`, JSON.stringify(saved, null, 2), { mode: 0o600 });
   renameSync(`${file}.tmp`, file);
 }
-const wallet = evmToBytes32(config.baseWallet); // throws on a typing mistake, before that is saved
-saved.wallets = [...new Set([...(saved.wallets ?? []), config.baseWallet])].filter((w) => {
+const bytes32 = ({ chain, account }: Pick<Wallet, "chain" | "account">) => toBytes32(chain.domain, account);
+const note = ({ chain, account }: Pick<Wallet, "chain" | "account">) => (chain.name === "Base" ? account : `${chain.domain}:${account}`);
+function noted(entry: string): Pick<Wallet, "chain" | "account"> {
+  const [account, domain] = entry.split(":").reverse();
+  return { chain: domain ? chainOf(Number(domain)) : CHAINS[0], account };
+}
+saved.wallets = [...new Set([...(saved.wallets ?? []), ...config.wallets.map(note)])].filter((entry) => {
   try {
-    return Boolean(evmToBytes32(w)); // earlier versions did save them
+    return Boolean(bytes32(noted(entry))); // earlier versions saved typing mistakes too
   } catch {
     return false;
   }
@@ -96,14 +105,20 @@ if (saved.treasury) chain.errorNames.set(saved.treasury, ERRORS);
 
 const sponsor = Keypair.fromSecret(saved.sponsor);
 let agent: Key = keyFromSeed(fromHex(saved.agentSeed));
+/** The chain and the 32 bytes a transfer goes to. */
+function whereTo(t: Transfer) {
+  // Until 2026-12-23 there were no terms, and every transfer went to Base.
+  const [, domain, recipient] = (t.terms ?? `0 6 ${toHex(bytes32(noted(saved.wallets[0])))}`).split(" ");
+  return { domain: Number(domain), recipient };
+}
 const network = async () => ({
   passphrase: config.passphrase,
   ledger: (await chain.server.getLatestLedger()).sequence,
 });
 /** The agent asks for a transfer, with its own key unless an attack swaps it. */
-const ask = async (s: Status, amount: bigint, maxFee: bigint, over: { to?: Uint8Array; reason?: string; key?: Key } = {}) =>
+const ask = async (s: Status, wallet: Wallet, amount: bigint, maxFee: bigint, over: { to?: Uint8Array; reason?: string; key?: Key } = {}) =>
   signTransfer(over.key ?? agent, saved.treasury!, {
-    amount, maxFee, recipient: over.to ?? wallet, reason: over.reason ?? "low_balance",
+    amount, maxFee, domain: wallet.chain.domain, recipient: over.to ?? bytes32(wallet), reason: over.reason ?? "low_balance",
     sequence: s.usage.transfers, ledger: (await network()).ledger,
   });
 
@@ -121,11 +136,11 @@ async function status() {
 }
 const balance = (usdc: string) =>
   chain.view<bigint>(sponsor, { contract: usdc, fn: "balance", args: [new Address(saved.treasury!).toScVal()] });
-const approved = (address = config.baseWallet) =>
+const approved = (to: Pick<Wallet, "chain" | "account">) =>
   chain.view<boolean>(sponsor, {
     contract: saved.treasury!,
     fn: "is_approved",
-    args: [nativeToScVal(BASE_DOMAIN, { type: "u32" }), bytes(evmToBytes32(address))],
+    args: [nativeToScVal(to.chain.domain, { type: "u32" }), bytes(bytes32(to))],
   });
 
 // ---------- setup ----------
@@ -146,7 +161,7 @@ async function setup(ownerPublicKey: string) {
       await chain.fund(issuer.publicKey());
       usdc = await chain.issueTestUsdc(issuer);
       messenger = await deployCircle(sponsor, usdc);
-      await connectBase(sponsor, messenger, usdc);
+      for (const wallet of config.wallets) await connect(sponsor, wallet, messenger, usdc);
     }
     const treasury = await chain.deploy(sponsor, wasm("treasury"), [
       bytes(keyHash(owner)),
@@ -174,11 +189,22 @@ async function setup(ownerPublicKey: string) {
 // ---------- agent loop ----------
 
 let thought = "Waiting for a treasury";
+/** The same for each wallet, by chain number. */
+const thoughts = new Map<number, string>();
 
-/** Left Stellar or may still leave it, and is not on Base yet. */
+/** Left Stellar or may still leave it, and did not arrive yet. */
 const isOpen = (t: Transfer) => t.status !== "arrived" && t.status !== "failed";
-const onTheWay = () =>
-  saved.transfers.filter(isOpen).reduce((sum, t) => sum + BigInt(t.amount), 0n);
+/** What is still on its way to this wallet. */
+function onTheWay(wallet: Wallet) {
+  const own = toHex(bytes32(wallet));
+  return saved.transfers.filter((t) => {
+    const { domain, recipient } = whereTo(t);
+    return domain === wallet.chain.domain && recipient === own && isOpen(t);
+  }).reduce((sum, t) => sum + BigInt(t.amount), 0n);
+}
+/** What became of these transfers, all to the same chain. */
+const lookAt = (to: Chain, transfers: Transfer[], wallet?: Wallet) =>
+  remote.read(to, wallet, transfers.map((t) => ({ hash: t.hash, recipient: whereTo(t).recipient })), saved.treasury!);
 
 /** What landed under the number of `t`, which was still free when `t` was signed. */
 const landing = (t: Transfer) => chain.bridged(saved.treasury!, t.sequence, t.validUntil - VALID_LEDGERS - LAG);
@@ -243,8 +269,8 @@ async function guard(s: Status, ledger: number): Promise<boolean> {
   return false;
 }
 
-/** `ledger` must be from before `s`. */
-async function look(s: Status, ledger: number): Promise<View> {
+/** What `plan` needs to know about each wallet that can be read now. `ledger` must be from before `s`. */
+async function look(s: Status, ledger: number): Promise<{ wallet: Wallet; view: View }[]> {
   for (const t of saved.transfers.filter((t) => t.status === "sending")) {
     const confirmed = (await chain.server.getTransaction(t.hash)).status === "SUCCESS";
     let next: Transfer["status"] = fate(t, confirmed, s.usage.transfers, ledger);
@@ -253,7 +279,9 @@ async function look(s: Status, ledger: number): Promise<View> {
       const found = await landing(t);
       if (found.forgotten) {
         // It is long over. Unless Circle still holds the money, the wallet's balance already has all there is.
-        next = (await remote.read([t.hash], saved.treasury!)).undelivered.length ? "undelivered" : "arrived";
+        const there = await lookAt(chainOf(whereTo(t).domain), [t]).catch(() => undefined);
+        if (!there) continue;
+        next = there.undelivered.length ? "undelivered" : "arrived";
       } else if (!found.terms) continue;
       else if (found.terms === t.terms) t.hash = found.hash!;
       else next = "failed";
@@ -261,23 +289,31 @@ async function look(s: Status, ledger: number): Promise<View> {
     t.status = next;
   }
   const open = saved.transfers.filter((t) => t.status === "burned" || t.status === "undelivered");
-  const there = await remote.read(open.map((t) => t.hash), saved.treasury!);
-  for (const t of open)
-    t.status = there.minted.includes(t.hash) ? "arrived" : there.undelivered.includes(t.hash) ? "undelivered" : "burned";
+  // Also chains without a wallet: one may have been removed while money was on its way.
+  const chains = CHAINS.filter((c) => config.wallets.some((w) => w.chain === c) || open.some((t) => whereTo(t).domain === c.domain));
+  const here = await balance(s.usdc);
+  const seen = await Promise.all(chains.map(async (c) => {
+    const wallet = config.wallets.find((w) => w.chain === c);
+    const own = open.filter((t) => whereTo(t).domain === c.domain);
+    try {
+      const there = await lookAt(c, own, wallet);
+      for (const t of own)
+        t.status = there.minted.includes(t.hash) ? "arrived" : there.undelivered.includes(t.hash) ? "undelivered" : "burned";
+      if (!wallet) return [];
+      const view: View = {
+        name: c.name, floor: wallet.floor, target: wallet.target, remote: there.balance, inFlight: onTheWay(wallet),
+        trouble: there.trouble, treasury: here, fee: await remote.fee(c, wallet.target), policy: s.policy, usage: s.usage,
+        frozen: s.frozen, approved: await approved(wallet),
+      };
+      return [{ wallet, view }];
+    } catch (error) {
+      // The other chains go on.
+      thoughts.set(c.domain, `Can't check ${c.name}: ${(error as Error).message}`);
+      return [];
+    }
+  }));
   save();
-  const [here, ok] = await Promise.all([balance(s.usdc), approved()]);
-  return {
-    floor: config.floor,
-    target: config.target,
-    remote: there.balance,
-    inFlight: onTheWay(),
-    treasury: here,
-    fee: await remote.fee(config.target),
-    policy: s.policy,
-    usage: s.usage,
-    frozen: s.frozen,
-    approved: ok,
-  };
+  return seen.flat();
 }
 
 /** The last try did not get through. Models cost money, so the rule decides until one does. */
@@ -298,22 +334,31 @@ async function tick() {
     await look(s, ledger).catch(() => {});
     return;
   }
-  const view = await look(s, ledger);
-  const stuck = saved.transfers.find((t) => t.status === "undelivered");
-  if (saved.transfers.some((t) => t.status === "sending")) {
+  const seen = await look(s, ledger);
+  if (saved.transfers.some((t) => t.status === "sending" && BigInt(t.sequence) >= s.usage.transfers)) {
     // The next one would need the same number, so only one of them could land.
     thought = "Waiting to learn whether the last transfer went through";
     return;
   }
-  const rule = decide(view);
-  thought = rule.send || !stuck ? rule.why
-    : `Circle did not deliver ${usd(BigInt(stuck.amount))}. The money is not lost, but someone has to finish it on Base (see the README)`;
-  if (!rule.send) return;
+  const plans = plan(seen.map((x) => x.view));
+  for (const { view, rule } of plans) thoughts.set(seen.find((x) => x.view === view)!.wallet.chain.domain, rule.why);
+  if (!plans.length) throw new Error(config.wallets.map((w) => thoughts.get(w.chain.domain)).join(". "));
+  const next = plans.find((p) => p.rule.send);
+  if (!next?.rule.send) {
+    const stuck = saved.transfers.find((t) => t.status === "undelivered");
+    thought = !stuck ? plans[0].rule.why
+      : `Circle did not deliver ${usd(BigInt(stuck.amount))}. The money is not lost, but someone has to finish it on ${chainOf(whereTo(stuck).domain).name} (see the README)`;
+    return;
+  }
+  const { view, rule } = next;
+  const { wallet } = seen.find((x) => x.view === view)!;
+  thought = rule.why;
 
-  const past = saved.transfers.slice(-20).map((t) => ({ amount: BigInt(t.amount), at: t.at, status: t.status }));
+  const past = saved.transfers.filter((t) => whereTo(t).domain === wallet.chain.domain).slice(-20)
+    .map((t) => ({ amount: BigInt(t.amount), at: t.at, status: t.status }));
   const { amount, why, by } = await advise(view, rule, past, failed ? { ...config.ai, key: undefined } : config.ai);
   failed = true;
-  const call = await ask(s, amount, view.fee);
+  const call = await ask(s, wallet, amount, view.fee);
   const transfer: Transfer = {
     hash: "", amount: String(amount), why, by, at: Date.now(), status: "sending",
     sequence: Number(s.usage.transfers), validUntil: call.validUntil, terms: terms(scValToNative(call.args[0])),
@@ -348,11 +393,12 @@ async function loop() {
 /** The agent's key signing as the treasury account, which only the owner may do. */
 const asAccount = async (call: Call) => ({ call, auth: [await signCall(agent, saved.treasury!, call, await network())] });
 const FEE = 200_000n;
+const [first] = config.wallets;
 
 const attacks: Record<string, (s: Status) => Promise<{ call: Call; auth?: xdr.SorobanAuthorizationEntry[] }>> = {
-  over_limit: async (s) => ({ call: await ask(s, s.policy.per_transfer + 10n * USDC, FEE, { reason: "attack" }) }),
+  over_limit: async (s) => ({ call: await ask(s, first, s.policy.per_transfer + 10n * USDC, FEE, { reason: "attack" }) }),
   wrong_address: async (s) => ({
-    call: await ask(s, 10n * USDC, FEE, { reason: "attack", to: evmToBytes32("0x" + "66".repeat(20)) }),
+    call: await ask(s, first, 10n * USDC, FEE, { reason: "attack", to: evmToBytes32("0x" + "66".repeat(20)) }),
   }),
   steal_usdc: (s) => asAccount(calls.withdraw(saved.treasury!, s.usdc, sponsor.publicKey(), 10n * USDC)),
   raise_limits: (s) => asAccount(calls.setPolicy(saved.treasury!, { ...s.policy, per_transfer: 10n ** 15n })),
@@ -360,7 +406,7 @@ const attacks: Record<string, (s: Status) => Promise<{ call: Call; auth?: xdr.So
     // The real public key with a signature made by a different secret key.
     const other = keyFromSeed(crypto.getRandomValues(new Uint8Array(32)));
     const key = { publicKey: agent.publicKey, secretKey: other.secretKey };
-    return { call: await ask(s, 10n * USDC, FEE, { reason: "attack", key }) };
+    return { call: await ask(s, first, 10n * USDC, FEE, { reason: "attack", key }) };
   },
 };
 
@@ -409,29 +455,34 @@ export const routes: Record<string, (body: any, req: IncomingMessage, res: Serve
       passphrase: config.passphrase,
       ledger: (await network()).ledger,
       sponsor: sponsor.publicKey(),
-      baseWallet: config.baseWallet,
-      floor: config.floor,
-      target: config.target,
       ai: config.ai.key ? config.ai.model : null,
       thought,
       // The last ones, and older ones that are still open.
-      transfers: saved.transfers.filter((t, i, list) => i >= list.length - 20 || isOpen(t)).reverse(),
+      transfers: saved.transfers.filter((t, i, list) => i >= list.length - 20 || isOpen(t)).reverse()
+        .map((t) => ({ ...t, domain: whereTo(t).domain })),
+      wallets: config.wallets.map(({ chain: c, ...w }) => ({ domain: c.domain, name: c.name, ...w })),
     };
     if (!saved.treasury) return base;
     const s = await status();
-    // Circle or Base being down must not hide the Stellar side.
-    const there = await remote.read([], saved.treasury).then((r) => r.balance, () => null);
-    const old = saved.wallets.filter((w) => w.toLowerCase() !== config.baseWallet.toLowerCase());
+    const wallets = await Promise.all(config.wallets.map(async (w, i) => {
+      // Circle or one chain being down must not hide the rest.
+      const there = await remote.read(w.chain, w, [], saved.treasury!).catch(() => undefined);
+      return {
+        ...base.wallets[i], balance: there?.balance ?? null, trouble: there?.trouble, onTheWay: onTheWay(w), approved: await approved(w),
+        thought: thoughts.get(w.chain.domain),
+      };
+    }));
+    const place = (w: Pick<Wallet, "chain" | "account">) => `${w.chain.domain} ${toHex(bytes32(w))}`;
+    const now = config.wallets.map(place);
+    const old = saved.wallets.map(noted).filter((w) => !now.includes(place(w)));
     const still = await Promise.all(old.map(approved));
     return {
       ...base,
       treasury: saved.treasury,
       status: { ...s, owner: toHex(s.owner), agent: toHex(s.agent) },
       balance: await balance(s.usdc),
-      remote: there,
-      onTheWay: onTheWay(),
-      approved: await approved(),
-      oldWallets: old.filter((_, i) => still[i]),
+      wallets,
+      oldWallets: old.filter((_, i) => still[i]).map((w) => ({ domain: w.chain.domain, account: w.account })),
       request,
     };
   },
@@ -445,11 +496,12 @@ export const routes: Record<string, (body: any, req: IncomingMessage, res: Serve
       saved.money = money;
       save();
     }
-    const refills = new Set(saved.transfers.map((t) => t.hash));
+    const refills = new Map(saved.transfers.map((t) => [t.hash, whereTo(t).domain]));
     return {
       since: money.since,
       balance: await balance(usdc),
-      list: money.list.map((m) => ({ ...m, refill: refills.has(m.hash) })),
+      /** `refill` is the chain number of the agent's own transfers. */
+      list: money.list.map((m) => ({ ...m, refill: refills.get(m.hash) })),
     };
   },
   "GET /api/rates": () => readRates(),
@@ -569,13 +621,15 @@ export const routes: Record<string, (body: any, req: IncomingMessage, res: Serve
     const reason = await chain.refusal(sponsor, call, auth);
     return { blocked: reason !== null, reason };
   },
-  /** Localnet only: the wallet on Base spends money. */
+  /** Localnet only: a wallet spends money. */
   async "POST /api/demo/spend"(body) {
     needTreasury();
     if (!config.local) throw new BadRequest("only on localnet", 404);
     const amount = Math.round(Number(body.amount) * 1_000_000);
     if (!(amount > 0 && amount <= Number.MAX_SAFE_INTEGER)) throw new BadRequest("amount must be a number above zero");
-    return { hash: await spend(BigInt(amount) * 10n) };
+    const wallet = config.wallets.find((w) => w.chain.domain === (body.domain ?? first.chain.domain));
+    if (!wallet) throw new BadRequest("there is no wallet on this chain");
+    return { hash: await spend(wallet, BigInt(amount) * 10n) };
   },
 };
 
@@ -671,10 +725,11 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
 
 if (config.local) {
   config.circle.iris = await startAttesters(sponsor);
-  // The copy of Base is new each time it starts.
+  // The copies of the other chains are new each time they start.
   if (saved.treasury) {
     const { messenger, usdc } = await status();
-    await connectBase(sponsor, messenger, usdc);
+    for (const wallet of config.wallets)
+      await connect(sponsor, wallet, messenger, usdc).catch((e) => console.error(`${wallet.chain.name}:`, e.message));
   }
 }
 createServer(handle).listen(config.port, config.host, () => {

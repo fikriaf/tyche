@@ -1,4 +1,5 @@
 // The reference: every route, contract function, error and address.
+import { CHAINS } from "../../../backend/src/chains.ts";
 import { A, C, Code, Endpoint, Facts, Fields, HERE, P, Place, REPO, Request, SignIn, Try, type Page } from "./pieces.tsx";
 
 const amount = "string of digits";
@@ -58,8 +59,7 @@ export const reference: Record<string, Page> = {
             ["passphrase", "string", "The network's name for signing."],
             ["ledger", "number", "The newest ledger. Signatures expire a number of ledgers after it."],
             ["sponsor", "string", "The account that pays network fees. It has no rights in the treasury."],
-            ["baseWallet", "string", "The wallet on Base that the agent tops up."],
-            ["floor, target", amount, "The agent acts below the first and fills up to the second."],
+            ["wallets", "list", "The wallets that the agent tops up, one per chain. See below."],
             ["ai", "string or null", "The model that picks amounts, or null when the fixed rule does."],
             ["thought", "string", "Why the agent acted or waited last time, in one sentence."],
             ["transfers", "list", "The last 20 refills and older ones that are still open, newest first."],
@@ -67,10 +67,7 @@ export const reference: Record<string, Page> = {
           <Fields title="With a treasury" rows={[
             ["treasury", "string", "The treasury's address, starting with C."],
             ["balance", amount, "USDC in the treasury."],
-            ["remote", `${amount} or null`, "USDC in the Base wallet. Null when Base can't be read right now."],
-            ["onTheWay", amount, "USDC that left Stellar, or may have, and is not on Base yet."],
-            ["approved", "boolean", "Whether the owner approved the Base wallet."],
-            ["oldWallets", "list of strings", "Earlier Base wallets that the treasury would still pay."],
+            ["oldWallets", "list", <>Earlier wallets that the treasury would still pay: <C>domain</C> and <C>account</C>.</>],
             ["request", "object", <>What the signer app was last asked to sign: <C>call</C>, and <C>answer</C> once there is one. Missing until somebody asks.</>],
             ["status.owner, status.agent", "string", "SHA-256 hashes of the two public keys, in hex."],
             ["status.usdc, status.messenger", "string", "The USDC contract and Circle's bridge contract."],
@@ -78,7 +75,19 @@ export const reference: Record<string, Page> = {
             ["status.policy", "object", <>The limits: <C>per_transfer</C>, <C>per_day</C>, <C>max_exposure</C> (outside at once) and <C>max_fee</C>.</>],
             ["status.usage", "object", <><C>sent_today</C>, <C>exposure</C> (outside now), <C>returned</C> (recorded so far), <C>transfers</C> (how many) and <C>day</C> (days since 1970).</>],
           ]} />
+          <Fields title="Each wallet in wallets" rows={[
+            ["domain, name", "number, string", <>The chain. The number is <A href="#networks/domains">Circle's</A>.</>],
+            ["address", "string", "The wallet, in the format of its chain."],
+            ["account", "string", "What the owner approves: the wallet itself, or on Solana its USDC token account."],
+            ["floor, target", amount, "The agent acts below the first and fills up to the second."],
+            ["balance", `${amount} or null`, "USDC in the wallet. Null when its chain can't be read right now. This and the rest need a treasury."],
+            ["trouble", "string", "Why no refill can go there, such as a missing token account on Solana. Usually missing."],
+            ["onTheWay", amount, "USDC that left Stellar, or may have, and is not in the wallet yet."],
+            ["approved", "boolean", "Whether the owner approved it."],
+            ["thought", "string", "Why the agent acted or waited for this wallet."],
+          ]} />
           <Fields title="Each refill in transfers" rows={[
+            ["domain", "number", "The chain it went to."],
             ["hash", "string", "The Stellar transaction."],
             ["amount", amount, "What left the treasury, fee included."],
             ["status", "string", <><C>sending</C>, <C>burned</C> (it left Stellar), <C>undelivered</C> (Circle did not pass it on), <C>arrived</C> or <C>failed</C>.</>],
@@ -239,8 +248,8 @@ console.log(await answer.json());`}</Code>
 
 pub struct Transfer {
     pub amount: i128,
-    pub domain: u32,            // 6 is Base
-    pub recipient: BytesN<32>,  // an EVM address with zeros in front
+    pub domain: u32,            // Circle's number for the chain
+    pub recipient: BytesN<32>,  // an EVM address with zeros in front, or a Solana token account
     pub max_fee: i128,
     pub reason: Symbol,
     pub sequence: u64,          // must equal usage.transfers
@@ -368,12 +377,13 @@ pub struct Signature {
     parts: [
       { id: "contracts", title: "Contracts", body: (
         <>
-          <P>All four belong to Circle.</P>
+          <P>All of them belong to Circle. On the EVM chains, the bridge has the same address everywhere.</P>
           <Facts head={["Contract", "Address"]} rows={[
             ["USDC on Stellar testnet", <Place value="CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA" />],
             ["Bridge on Stellar testnet (CCTP)", <Place value="CDNG7HXAPBWICI2E3AUBP3YZWZELJLYSB6F5CC7WLDTLTHVM74SLRTHP" />],
-            ["USDC on Base Sepolia", <Place value="0x036CbD53842c5426634e7929541eC2318f3dCF7e" />],
-            ["Bridge on Base Sepolia (CCTP)", <Place value="0xE737e5cEBEEBa77EFE34D4aa090756590b1CE275" />],
+            ...CHAINS.map((c) => [`USDC on ${c.name}'s testnet`, <Place value={c.usdc} />]),
+            ["Bridge on the EVM testnets (CCTP)", <Place value={CHAINS[0].transmitter} />],
+            ["Bridge on Solana devnet (CCTP)", <Place value={CHAINS.find((c) => c.isSolana)!.transmitter} />],
           ]} />
         </>
       ) },
@@ -381,18 +391,18 @@ pub struct Signature {
         <Facts head={["Service", "Address"]} rows={[
           ["Stellar RPC, testnet", <Place value="https://soroban-testnet.stellar.org" />],
           ["Stellar RPC, local", <Place value="http://localhost:8000/rpc" />],
-          ["Base Sepolia RPC", <Place value="https://sepolia.base.org" />],
-          ["Base RPC, local copy", <Place value="http://localhost:8545" />],
+          ...CHAINS.map((c) => [`${c.name} RPC, testnet`, <Place value={c.rpc} />]),
+          ["Base and Ethereum RPC, local copies", <><Place value="http://localhost:8545" /> <Place value="http://localhost:8546" /></>],
           ["Circle's bridge API, sandbox", <Place value="https://iris-api-sandbox.circle.com" />],
           ["Exchange rates", <Place value="https://api.frankfurter.dev" />],
         ]} />
       ) },
       { id: "domains", title: "Circle's numbers for chains", body: (
-        <Facts head={["Chain", "Domain"]} rows={[["Stellar", <C>27</C>], ["Base", <C>6</C>]]} />
+        <Facts head={["Chain", "Domain"]} rows={[["Stellar", <C>27</C>], ...CHAINS.map((c) => [c.name, <C>{c.domain}</C>])]} />
       ) },
       { id: "links", title: "Useful links", body: (
         <ul className="points">
-          <li><A href="https://faucet.circle.com">Circle's faucet</A> gives free test USDC for Stellar and Base Sepolia.</li>
+          <li><A href="https://faucet.circle.com">Circle's faucet</A> gives free test USDC for Stellar and other test networks.</li>
           <li><A href="https://stellar.expert/explorer/testnet">Stellar Expert</A> shows every transaction on testnet. Look at <A href="https://stellar.expert/explorer/testnet/contract/CCDOIHQBL7NGXSWENTKVP53KU57MR4JOGGH5PUQJ5CUTN26ISUMSTBDN">a treasury there</A> and <A href="https://stellar.expert/explorer/testnet/tx/f0331e23deb25f9b8ec3449c24b9998526df598701f767dec6aa9149e92ee7ad">its first transfer to Base</A>.</li>
           <li><A href="https://developers.stellar.org/docs/tokens/cross-chain-transfers">Stellar's page on cross-chain transfers</A> lists Circle's contracts.</li>
         </ul>

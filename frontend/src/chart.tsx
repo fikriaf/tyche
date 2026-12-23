@@ -11,6 +11,7 @@ import { scaleLinear, scaleTime } from "d3-scale";
 import { area, curveStepAfter, line } from "d3-shape";
 import { balanceOverTime, from, useMoney, type Point } from "./money.ts";
 import { About, useTreasury, useWidth } from "./parts.tsx";
+import { chainOf } from "../../backend/src/chains.ts";
 import { exact, units } from "./treasury.ts";
 
 const DAY = 86_400_000;
@@ -122,7 +123,7 @@ function Line({ points }: { points: Point[] }) {
             </Text>
             {spot.move && (
               <Text type="supporting" display="block">
-                {spot.move.out ? "−" : "+"}{exact(units(spot.move.amount))} {spot.move.refill ? "sent to Base" : spot.move.out ? "withdrawn" : "came in"}{at !== spot.move.at && ", the last change"}
+                {spot.move.out ? "−" : "+"}{exact(units(spot.move.amount))} {spot.move.refill !== undefined ? `sent to ${chainOf(spot.move.refill).name}` : spot.move.out ? "withdrawn" : "came in"}{at !== spot.move.at && ", the last change"}
               </Text>
             )}
           </>

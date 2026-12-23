@@ -2,7 +2,7 @@
 // the owner key in this browser, and the calls that key signs.
 import { Address } from "@stellar/stellar-sdk";
 import {
-  calls, evmToBytes32, fromHex, invokeArgs, keyFromSeed, keyHash, signCall, toHex, usd, type Call, type Key, type Policy,
+  calls, fromHex, invokeArgs, keyFromSeed, keyHash, signCall, toBytes32, toHex, usd, type Call, type Key, type Policy,
 } from "../../backend/src/treasury.ts";
 
 /** Amounts arrive as strings because JSON has no big integers. */
@@ -10,9 +10,7 @@ export interface State {
   network: string;
   passphrase: string;
   ledger: number;
-  baseWallet: string;
-  floor: string;
-  target: string;
+  wallets: Wallet[];
   ai: string | null;
   thought: string;
   transfers: Transfer[];
@@ -26,16 +24,30 @@ export interface State {
     usage: { sent_today: string; exposure: string; returned: string };
   };
   balance?: string;
-  remote?: string | null;
-  /** Refills that left Stellar, or may have, and are not on Base yet. */
-  onTheWay?: string;
-  approved?: boolean;
-  /** Earlier Base wallets the treasury would still pay. */
-  oldWallets?: string[];
+  /** Earlier wallets the treasury would still pay. */
+  oldWallets?: Pick<Wallet, "domain" | "account">[];
   /** What the signer app was asked to sign, and how that ended. */
   request?: { call: string; answer?: string };
 }
-export type Transfer = { hash: string; amount: string; why: string; by: string; at: number; status: string };
+/** One that the agent keeps topped up. The optional parts are there once a treasury exists. */
+export interface Wallet {
+  /** Circle's number for the chain. */
+  domain: number;
+  name: string;
+  address: string;
+  /** Where its USDC is, and what the owner approves. On Solana this is another address. */
+  account: string;
+  floor: string;
+  target: string;
+  /** Null while the chain can't be read. */
+  balance?: string | null;
+  onTheWay?: string;
+  approved?: boolean;
+  /** Why nothing can arrive there now. */
+  trouble?: string;
+  thought?: string;
+}
+export type Transfer = { hash: string; amount: string; why: string; by: string; at: number; status: string; domain: number };
 /** The state once a treasury exists. */
 export type Live = State & Required<Pick<State, "treasury" | "status">>;
 export const isLive = (state: State): state is Live => Boolean(state.treasury && state.status);
@@ -234,8 +246,8 @@ async function send(state: Live, call: Call): Promise<typeof ASKED | void> {
     throw Object.assign(new Error(said), { isSettled: status < 500 });
   });
 }
-export const setApproved = (state: Live, approved: boolean, wallet = state.baseWallet) =>
-  send(state, calls.setDestination(state.treasury, evmToBytes32(wallet), approved));
+export const setApproved = (state: Live, approved: boolean, { domain, account }: Pick<Wallet, "domain" | "account">) =>
+  send(state, calls.setDestination(state.treasury, domain, toBytes32(domain, account), approved));
 /** The server makes the key. It works only once the owner has signed for it. */
 export const renewAgent = async (state: Live) =>
   send(state, calls.setAgent(state.treasury, fromHex((await api<{ agent: string }>("agent-key", {})).agent)));
@@ -243,11 +255,22 @@ export const setFrozen = (state: Live, frozen: boolean) => send(state, calls.set
 export const setLimits = (state: Live, limits: Omit<Policy, "max_fee">) =>
   send(state, calls.setPolicy(state.treasury, { ...limits, max_fee: BigInt(state.status.policy.max_fee) }));
 const recordReturn = (state: Live, total: bigint) => send(state, calls.recordReturn(state.treasury, total));
-export const onItsWay = ({ onTheWay }: Pick<State, "onTheWay">) => units(onTheWay);
-/** Money that counts as outside but is no longer in the Base wallet: spent, or paid in bridge fees. */
-export function spent({ status, remote, onTheWay }: Pick<Live, "status" | "remote" | "onTheWay">) {
-  if (remote == null) return 0n;
-  const gone = units(status.usage.exposure) - units(remote) - units(onTheWay);
+/** Refills that left Stellar, or may have, and have not arrived yet. */
+export const onItsWay = ({ transfers }: Pick<State, "transfers">) => transfers
+  .filter((t) => ["sending", "burned", "undelivered"].includes(t.status))
+  .reduce((sum, t) => sum + units(t.amount), 0n);
+type Wallets = Pick<State, "wallets">;
+/** What the wallets hold together. Null while one of them can't be read. */
+export const inWallets = ({ wallets }: Wallets) =>
+  wallets.some((w) => w.balance == null) ? null : wallets.reduce((sum, w) => sum + units(w.balance), 0n);
+export const hasApproved = ({ wallets }: Wallets) => wallets.some((w) => w.approved);
+/** To follow "your" or "the". */
+export const walletWords = ({ wallets }: Wallets) => (wallets.length === 1 ? `${wallets[0].name} wallet` : "wallets");
+/** Money that counts as outside but is no longer in the wallets: spent, or paid in bridge fees. */
+export function spent({ status, wallets, transfers }: Pick<Live, "status" | "wallets" | "transfers">) {
+  const held = inWallets({ wallets });
+  if (held === null) return 0n;
+  const gone = units(status.usage.exposure) - held - onItsWay({ transfers });
   return gone > 0n ? gone : 0n;
 }
 let unclear: { amount: bigint; total: bigint } | undefined;

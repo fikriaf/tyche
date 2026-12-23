@@ -557,7 +557,7 @@ paths:
     post:
       operationId: spendOnBase
       tags: [Test]
-      summary: Spend from the Base wallet
+      summary: Spend from a wallet
       description: Works only on a local network, where the money is not real. On testnet it answers 404.
       requestBody:
         required: true
@@ -572,6 +572,9 @@ paths:
                   exclusiveMinimum: 0
                   description: In whole USDC, unlike every other amount here.
                   example: 40
+                domain:
+                  description: The chain of the wallet that pays. Without it, the first wallet does.
+                  $ref: "#/components/schemas/Domain"
       responses:
         "200":
           description: The wallet paid.
@@ -583,7 +586,7 @@ paths:
                 properties:
                   hash:
                     type: string
-                    description: The transaction on the local copy of Base.
+                    description: The transaction on the local copy of that chain.
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/SignInFirst" }
         "403": { $ref: "#/components/responses/OtherSite" }
@@ -684,9 +687,13 @@ components:
       type: string
       pattern: "^C[A-Z2-7]{55}$"
       description: The address of a contract on Stellar.
-    EvmAddress:
+    Domain:
+      type: integer
+      description: "Circle's number for a chain: 0 Ethereum, 1 Avalanche, 2 Optimism, 3 Arbitrum, 5 Solana, 6 Base, 7 Polygon, 26 Arc."
+    ChainAddress:
       type: string
-      pattern: "^0x[0-9a-fA-F]{40}$"
+      description: An address in the format of its chain.
+      examples: ["0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed"]
     Time:
       type: integer
       description: Milliseconds since 1970, in UTC.
@@ -697,9 +704,9 @@ components:
 
     State:
       type: object
-      required: [network, passphrase, ledger, sponsor, baseWallet, floor, target, ai, thought, transfers]
+      required: [network, passphrase, ledger, sponsor, wallets, ai, thought, transfers]
       dependentRequired:
-        treasury: [status, balance, remote, onTheWay, approved, oldWallets]
+        treasury: [status, balance, oldWallets]
       properties:
         network: { type: string, enum: [local, testnet] }
         passphrase: { type: string, description: The network's name for signing. }
@@ -708,15 +715,10 @@ components:
           type: string
           pattern: "^G[A-Z2-7]{55}$"
           description: The account that pays network fees. It has no rights in the treasury.
-        baseWallet:
-          description: The wallet on Base that the agent tops up.
-          $ref: "#/components/schemas/EvmAddress"
-        floor:
-          description: The agent acts when the Base wallet holds less than this.
-          $ref: "#/components/schemas/Amount"
-        target:
-          description: The agent fills the Base wallet up to this.
-          $ref: "#/components/schemas/Amount"
+        wallets:
+          type: array
+          description: The wallets that the agent tops up, one per chain at most.
+          items: { $ref: "#/components/schemas/Wallet" }
         ai: { type: [string, "null"], description: "The model that picks amounts, or null when the fixed rule does." }
         thought: { type: string, description: "Why the agent acted or waited last time." }
         transfers:
@@ -728,19 +730,15 @@ components:
         balance:
           description: USDC in the treasury.
           $ref: "#/components/schemas/Amount"
-        remote:
-          description: USDC in the Base wallet, or null when Base can't be read right now.
-          oneOf:
-            - $ref: "#/components/schemas/Amount"
-            - type: "null"
-        onTheWay:
-          description: USDC that left Stellar, or may have, and is not on Base yet.
-          $ref: "#/components/schemas/Amount"
-        approved: { type: boolean, description: Whether the owner approved the Base wallet. }
         oldWallets:
           type: array
-          description: Earlier Base wallets that the treasury would still pay.
-          items: { $ref: "#/components/schemas/EvmAddress" }
+          description: Earlier wallets that the treasury would still pay.
+          items:
+            type: object
+            required: [domain, account]
+            properties:
+              domain: { $ref: "#/components/schemas/Domain" }
+              account: { $ref: "#/components/schemas/ChainAddress" }
         request:
           type: object
           description: What the signer app was last asked to sign. Missing until somebody asks.
@@ -748,6 +746,35 @@ components:
           properties:
             call: { $ref: "#/components/schemas/Call" }
             answer: { type: string, description: How it ended. Missing while it waits. }
+
+    Wallet:
+      type: object
+      description: From `balance` on, the fields are there only once there is a treasury.
+      required: [domain, name, address, account, floor, target]
+      properties:
+        domain: { $ref: "#/components/schemas/Domain" }
+        name: { type: string, description: The chain. }
+        address: { $ref: "#/components/schemas/ChainAddress" }
+        account:
+          description: Where its USDC is. The same as `address`, and on Solana the wallet's USDC token account.
+          $ref: "#/components/schemas/ChainAddress"
+        floor:
+          description: The agent acts when the wallet holds less than this.
+          $ref: "#/components/schemas/Amount"
+        target:
+          description: The agent fills the wallet up to this.
+          $ref: "#/components/schemas/Amount"
+        balance:
+          description: USDC in the wallet, or null when its chain can't be read right now.
+          oneOf:
+            - $ref: "#/components/schemas/Amount"
+            - type: "null"
+        trouble: { type: string, description: Why nothing can arrive in the wallet. Missing when all is well. }
+        onTheWay:
+          description: USDC that left Stellar for this wallet, or may have, and has not arrived yet.
+          $ref: "#/components/schemas/Amount"
+        approved: { type: boolean, description: Whether the owner approved this wallet. }
+        thought: { type: string, description: What the agent last decided about this wallet. Missing until it did. }
 
     Status:
       type: object
@@ -766,7 +793,7 @@ components:
         messenger:
           description: Circle's bridge contract.
           $ref: "#/components/schemas/Contract"
-        frozen: { type: boolean, description: Whether transfers to Base are frozen. }
+        frozen: { type: boolean, description: Whether the agent's transfers are frozen. }
         policy:
           type: object
           description: The limits that the owner set.
@@ -798,12 +825,13 @@ components:
 
     Transfer:
       type: object
-      required: [hash, amount, why, by, at, sequence, validUntil, terms, status]
+      required: [hash, amount, domain, why, by, at, sequence, validUntil, status]
       properties:
         hash: { $ref: "#/components/schemas/Hash" }
         amount:
           description: What left the treasury, fee included.
           $ref: "#/components/schemas/Amount"
+        domain: { $ref: "#/components/schemas/Domain" }
         why: { type: string, description: "The reason. A model writes its own, so don't take that text for a fact." }
         by: { type: string, enum: [rule, ai] }
         at: { $ref: "#/components/schemas/Time" }
@@ -815,7 +843,7 @@ components:
           enum: [sending, burned, undelivered, arrived, failed]
           description: >-
             sending: the outcome is not known yet. burned: it left Stellar. undelivered: Circle did not pass it on.
-            arrived: it is on Base. failed: it never left.
+            arrived: it is on the other chain. failed: it never left.
 
     Money:
       type: object
@@ -830,7 +858,7 @@ components:
           maxItems: 1000
           items:
             type: object
-            required: [hash, id, at, amount, out, other, refill]
+            required: [hash, id, at, amount, out, other]
             properties:
               hash: { $ref: "#/components/schemas/Hash" }
               id: { type: string, description: The event. One transaction can hold several. }
@@ -838,7 +866,9 @@ components:
               amount: { $ref: "#/components/schemas/Amount" }
               out: { type: boolean, description: True when it left the treasury. }
               other: { type: [string, "null"], description: "The address on the other side, or null when USDC was made or destroyed." }
-              refill: { type: boolean, description: True when the agent sent it. }
+              refill:
+                description: The chain that the agent sent it to. Missing on all other payments.
+                $ref: "#/components/schemas/Domain"
 
     Rates:
       type: object

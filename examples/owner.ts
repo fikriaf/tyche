@@ -1,8 +1,9 @@
 // Signs one owner action with your key backup and lets the server send it.
 //   node examples/owner.ts treasury-owner-key.json freeze
+//   node examples/owner.ts treasury-owner-key.json approve Ethereum
 // The backup file controls all the money, so keep it off shared computers.
 import { readFileSync } from "node:fs";
-import { calls, evmToBytes32, fromHex, invokeArgs, keyFromSeed, signCall, toUnits, type Call } from "../backend/src/treasury.ts";
+import { calls, fromHex, invokeArgs, keyFromSeed, signCall, toBytes32, toUnits, type Call } from "../backend/src/treasury.ts";
 import { withKey } from "./session.ts";
 
 const url = process.env.TYCHE_URL ?? "http://127.0.0.1:4000";
@@ -17,13 +18,18 @@ if (!file) stop("Use: owner.ts <backup file> <action>");
 const key = keyFromSeed(fromHex(JSON.parse(readFileSync(file, "utf8")).ownerSeed));
 const session = await withKey(url, key);
 const state = await (await fetch(`${url}/api/state`, { headers: session })).json();
-const { treasury, baseWallet, status } = state;
+const { treasury, wallets, status } = state;
 if (!treasury) stop(state.error ?? "This server has no treasury yet.");
 
 const actions: Record<string, () => Call> = {
   freeze: () => calls.setFrozen(treasury, true),
   unfreeze: () => calls.setFrozen(treasury, false),
-  approve: () => calls.setDestination(treasury, evmToBytes32(baseWallet), true),
+  // approve <chain>
+  approve: () => {
+    const wallet = wallets.find((w: any) => w.name.toLowerCase() === rest[0]?.toLowerCase())
+      ?? stop(`Name one of the wallets: ${wallets.map((w: any) => `${w.name} ${w.address}`).join(", ")}`);
+    return calls.setDestination(treasury, wallet.domain, toBytes32(wallet.domain, wallet.account), true);
+  },
   // limits <per transfer> <per day> <outside at once>
   limits: () => calls.setPolicy(treasury, {
     per_transfer: toUnits(rest[0]), per_day: toUnits(rest[1]), max_exposure: toUnits(rest[2]),

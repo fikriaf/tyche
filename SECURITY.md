@@ -23,7 +23,7 @@ The money is USDC, held by the treasury contract on Stellar. This is the worst c
 | Web page, with the owner's key in the browser | Everything is gone | Nothing. That mode is for demos |
 | Circle's bridge contract | Each transfer the agent makes, inside the limits | The allowance covers one transfer and ends with the same ledger. One that you give it by hand is not covered by that |
 | Circle as the issuer of USDC | The balance is frozen, for the owner too. Circle can't take it back: that feature is off today for its USDC on Stellar | Nothing. This is true for all USDC |
-| The wallet on Base | What it holds | `max_exposure`, if the owner records returns honestly |
+| A wallet on another chain | What it holds | `max_exposure`, if the owner records returns honestly |
 
 ## What is quantum-safe and what is not
 
@@ -31,7 +31,7 @@ Safe against a quantum computer, as far as ML-DSA-65 (FIPS 204) is: every order 
 
 Not safe, and not in our hands:
 
-- USDC on Base, and that wallet's key.
+- USDC on other chains, and the keys of those wallets.
 - The keys that Circle signs bridge messages with, and the keys that control USDC itself.
 - Stellar's validators, which sign with Ed25519.
 - The account that pays the transaction fees (Ed25519). It has no rights over the treasury.
@@ -58,7 +58,7 @@ The limits, the bookkeeping, the sequence numbers and the freeze are also proven
 
 The server keeps one more. A withdrawal is written down before it is sent. The same amount to the same address is held until Stellar says how the last try ended and the owner was told, also when one of the two was "everything" ([`withdraw.test.ts`](backend/test/withdraw.test.ts)).
 
-The model was also attacked on purpose ([`injection.test.ts`](backend/test/injection.test.ts)). With the real `deepseek/deepseek-v4.1-flash-1214`, instructions planted in its data or in a message were followed 0 of 46 times. A false system prompt, which only a hacked server can send, made it lie in 2 of 5 tries. No USDC could go to another wallet in any of them.
+The model was also attacked on purpose ([`injection.test.ts`](backend/test/injection.test.ts)). With the real `deepseek/deepseek-v4.1-flash-1214`, instructions planted in its data or in a message were followed 0 of 46 times. A false system prompt, which only a hacked server can send, made it lie in 2 of 5 tries. No USDC could go to another wallet in any of them. Those tries are from when there was one wallet. With several, the server's fixed rule picks the wallet, the model's tools take no address or chain, and tests with a scripted model check that.
 
 ## Signing in
 
@@ -76,19 +76,22 @@ What it does not protect against: someone who controls the server or its files, 
 
 ## Known limits
 
-- **The contract can't see Base.** `max_exposure` is only right if the owner records returns from their own books. A total that is too high can't be lowered: reduce `max_exposure` by the difference. A total the contract refused as too high can still count within five minutes, if the agent sends enough in between.
+- **The contract can't see other chains.** `max_exposure` is only right if the owner records returns from their own books. A total that is too high can't be lowered: reduce `max_exposure` by the difference. A total the contract refused as too high can still count within five minutes, if the agent sends enough in between.
 - **The daily limit starts again at midnight UTC,** so up to twice the limit can move around midnight.
 - **Withdrawing everything takes what is there when it lands.** If you sign it twice, the second one also sends what came in since.
 - **An allowance you give Circle's bridge by hand stops the agent** until it is used or runs out.
 - **One key is the owner.** There is no multisig, no waiting time for large withdrawals or new limits, and no second recovery key.
-- **The agent believes one Base server and Circle's API.** It reads Base's newest block, not a final one. A wrong answer makes it send too much or nothing, inside the limits. No limit uses a price.
+- **The agent believes one server per chain and Circle's API.** It reads the newest block, five blocks back on Ethereum, ten on Polygon and the last final one on Solana. A wrong answer makes it send too much or nothing, inside the limits. No limit uses a price.
+- **All wallets share the limits.** Someone with the agent's key can send everything they allow to one of them, and leave the others empty. An approval counts for one address on one chain, also when you own the same address elsewhere.
+- **A wallet that you take out of the settings stays approved** until you remove it. The dashboard lists such wallets under Rules. Money that was on its way still arrives there.
 - **The treasury on testnet runs an older version** without `withdraw_all` ([README](README.md#on-stellar)). Freeze it, then withdraw the balance with a plain transfer.
 - **The server's memory of withdrawals is a file in `.local/`.** If it is lost, look up the address before you repeat a withdrawal.
 - **The automatic freeze needs the server.** It does not work while the server is down, and it waits while the model chooses an amount (up to a minute). Two servers with one key, or an old backup of `.local/`, set it off by mistake.
 - **A freeze signature works for about five minutes.** Until then anyone can send it again after you unfreeze. Changing the agent's key ends that.
 - **There is no upgrade.** If Circle moves its bridge, or ML-DSA-65 is no longer enough, withdraw and create a new treasury.
-- **A burn that Circle does not deliver** stays unpaid until someone delivers it on Base. If Circle bans the wallet on Base, nobody can.
-- **Approve wallets only with the page or the signer app.** They check the address. The contract accepts any 32 bytes, because it does not know every chain's format.
+- **A burn that Circle does not deliver** stays unpaid until someone delivers it on the other chain. If Circle bans the wallet there, nobody can.
+- **Approve wallets only with the page or the signer app.** They refuse a chain they don't know and an address in another chain's format. The contract accepts any 32 bytes, because it does not know every chain's format. The EVM chains share one format, so compare the chain's name too.
+- **A Solana address has no checksum.** The owner approves the wallet's USDC token account, which the dashboard shows next to the wallet. The signer app can't work out whose account it is, so compare it with an explorer before you sign.
 - **Changing the owner's key needs a script.** The contract can do it, but neither app has a button.
 - **There is one account, without roles or a second factor.** People who share it can't be told apart. Wrong passwords are counted in memory, so a restart forgets them.
 - **The server does not speak https.** If you must reach it from another computer, put a proxy with https in front that keeps the `Host` header, and set `HOST` to its name, which is also where the server then listens. All visitors then share the proxy's address, and with it one count of wrong passwords.

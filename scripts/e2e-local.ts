@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { get } from "node:http";
 import { xdr } from "@stellar/stellar-sdk";
 import {
-  USDC, calls, evmToBytes32, fromHex, invokeArgs, keyFromSeed, signCall, toHex, type Call, type Key,
+  USDC, calls, fromHex, invokeArgs, keyFromSeed, signCall, toBytes32, toHex, type Call, type Key,
 } from "../backend/src/treasury.ts";
 import { withKey } from "../examples/session.ts";
 
@@ -20,7 +20,7 @@ const api = async (path: string, body?: unknown, headers = session) => {
   return { ok: res.ok, code: res.status, ...(await res.json()) };
 };
 const until = async (what: string, check: (s: any) => boolean) => {
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 180; i++) {
     const s = await api("state");
     if (check(s)) return s;
     await new Promise((r) => setTimeout(r, 1_000));
@@ -50,9 +50,9 @@ assert.ok(signedUp.ok, `${signedUp.error} Give the code from the server's log as
 assert.equal((await api("account/sign-up", { ...me, code: process.env.SETUP_CODE })).code, 409);
 pass("the first sign up claims the server, and there is no second");
 assert.equal((await api("account/sign-in", { ...me, password: "not the password" })).code, 403);
-const before = session;
+const old = session;
 assert.ok((await api("account/sign-out", {})).ok);
-assert.equal((await api("state", undefined, before)).code, 401);
+assert.equal((await api("state", undefined, old)).code, 401);
 assert.ok((await api("account/sign-in", me)).ok);
 pass("signing out ends the session, and the password opens a new one");
 
@@ -85,13 +85,27 @@ const must = async (what: string, make: (t: string, s: any) => Call) => {
 s = await until("agent to be blocked", (s) => /not approved/.test(s.thought));
 assert.equal(s.transfers.length, 0);
 pass("agent waits for the owner's approval");
-const wallet = evmToBytes32(s.baseWallet);
-await must("owner approves the Base wallet", (t) => calls.setDestination(t, wallet, true));
+const [BASE, ETHEREUM] = [6, 0];
+const on = (s: any, domain: number) => s.wallets.find((w: any) => w.domain === domain);
+const approve = (what: string, { domain, account }: any) =>
+  must(what, (t) => calls.setDestination(t, domain, toBytes32(domain, account), true));
+const arrived = (s: any, count: number) => s.transfers.length === count && s.transfers.every((t: any) => t.status === "arrived");
+const spend = async (domain: number, amount: number) => assert.ok((await api("demo/spend", { domain, amount })).ok);
 
-s = await until("first top-up", (s) => s.transfers[0]?.status === "arrived");
-assert.equal(BigInt(s.remote) >= BigInt(s.floor), true);
+await approve("owner approves the Base wallet", on(s, BASE));
+s = await until("first top-up", (s) => arrived(s, 1));
+assert.ok(BigInt(on(s, BASE).balance) >= BigInt(on(s, BASE).floor));
 assert.equal(BigInt(s.balance) + BigInt(s.transfers[0].amount), 1_000n * USDC);
 pass("agent tops up the Base wallet", `${s.transfers[0].amount} by ${s.transfers[0].by} ${s.transfers[0].hash}`);
+assert.equal(on(s, ETHEREUM).address, on(s, BASE).address, "the same address, so only the chain can tell them apart");
+assert.deepEqual([on(s, ETHEREUM).approved, on(s, ETHEREUM).balance], [false, "0"]);
+pass("the same address on Ethereum is not approved with it", on(s, ETHEREUM).thought);
+
+await approve("owner approves the Ethereum wallet", on(s, ETHEREUM));
+s = await until("top-up on Ethereum", (s) => arrived(s, 2));
+assert.equal(s.transfers[0].domain, ETHEREUM);
+assert.ok(BigInt(on(s, ETHEREUM).balance) >= BigInt(on(s, ETHEREUM).floor));
+pass("agent tops up the Ethereum wallet", `${s.transfers[0].amount} by ${s.transfers[0].by} ${s.transfers[0].hash}`);
 
 for (const [kind, want] of Object.entries({
   over_limit: "OverTransferLimit", wrong_address: "DestinationNotApproved", steal_usdc: "UnknownSigner",
@@ -122,7 +136,8 @@ assert.ok(frozen.ok, frozen.error);
 pass("owner freezes without a session", frozen.hash);
 assert.equal((await api("owner", signedFreeze, { cookie: "" })).code, 401);
 pass("the same freeze can't be sent again");
-assert.ok((await api("demo/spend", { amount: 60 })).ok);
+await spend(BASE, 60);
+await spend(ETHEREUM, 60);
 await until("frozen", (s) => /froze/.test(s.thought));
 pass("agent stops while frozen");
 s = await api("state");
@@ -146,23 +161,28 @@ const { agent } = await api("agent-key", {});
 await must("owner gives the agent a new key", (t) => calls.setAgent(t, fromHex(agent)));
 assert.equal((await api("state")).status.agent, agent);
 await must("owner unfreezes", (t) => calls.setFrozen(t, false));
-s = await until("second top-up", (s) => s.transfers.length === 2 && s.transfers[0].status === "arrived");
-pass("agent tops up again", `${s.transfers[0].amount} by ${s.transfers[0].by} ${s.transfers[0].hash}`);
+s = await until("two more top-ups", (s) => arrived(s, 4));
+assert.notEqual(s.transfers[0].domain, s.transfers[1].domain);
+// Two transfers of the first round used most of the day's 250 USDC. The model may leave some of its share.
+const [last, before] = s.transfers.map((t: any) => BigInt(t.amount));
+assert.ok(last + before <= 50n * USDC && last <= 26n * USDC && before <= 26n * USDC, `${last} and ${before}`);
+for (const d of [BASE, ETHEREUM]) assert.ok(BigInt(on(s, d).balance) >= BigInt(on(s, d).floor));
+pass("the two wallets share what is left of the daily limit", `${before} and ${last}`);
 
 const exposure = BigInt(s.status.usage.exposure);
-await must("owner lowers the outside limit", (t, st) =>
+await must("owner lowers the outside limit and raises the daily one", (t, st) =>
   calls.setPolicy(t, {
-    per_transfer: BigInt(st.policy.per_transfer), per_day: BigInt(st.policy.per_day),
+    per_transfer: BigInt(st.policy.per_transfer), per_day: 1_000n * USDC,
     max_exposure: exposure, max_fee: BigInt(st.policy.max_fee),
   }));
-assert.ok((await api("demo/spend", { amount: 60 })).ok);
+await spend(BASE, 60);
 await until("exposure limit", (s) => /exposure limit/.test(s.thought));
 pass("agent stops at the outside limit");
 const clear = (t: string) => calls.recordReturn(t, 60n * USDC);
 await must("owner clears 60 USDC that was spent", clear);
 assert.equal((await as(owner, clear)).error, "InvalidAmount");
 pass("signing the same return again does not count twice");
-s = await until("third top-up", (s) => s.transfers.length === 3 && s.transfers[0].status === "arrived");
+s = await until("fifth top-up", (s) => arrived(s, 5));
 assert.ok(BigInt(s.status.usage.exposure) <= exposure);
 pass("agent continues inside the limit", `${s.transfers[0].amount} by ${s.transfers[0].by} ${s.transfers[0].hash}`);
 const own = s.status.messenger;

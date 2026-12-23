@@ -34,7 +34,7 @@ export const tycheTheme = defineTheme({
     "--color-border-emphasized": "#ffffff3d",
     "--color-border-control": "#8f8581",
     "--color-track": "#ffffff24",
-    // Red is money in the treasury, gold is money on Base.
+    // Red is money in the treasury, gold is money on other chains.
     "--color-accent": "#ff5a36",
     "--color-accent-muted": "#ff5a3633",
     "--color-on-accent": "#160503",

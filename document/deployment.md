@@ -10,7 +10,7 @@ The server deploys the treasury itself, because the constructor needs the owner'
 (cd smart-contract && stellar contract build)
 ```
 
-2. In `.env.local`, set `STELLAR_NETWORK=testnet` and `BASE_WALLET` to your own wallet on Base Sepolia.
+2. In `.env.local`, set `STELLAR_NETWORK=testnet` and `BASE_WALLET` to your own wallet on Base Sepolia, or a wallet on [another chain](../README.md#chains).
 
 3. Install the packages and start the server:
 
@@ -26,7 +26,7 @@ npm ci && npm start
 scripts/testnet-usdc.sh <treasury address>
 ```
 
-6. Approve the Base wallet. The agent then needs to reach Circle's fee API.
+6. Approve the wallet. The agent then needs to reach Circle's fee API.
 
 `node scripts/e2e-testnet.ts --new` does all of this without the page, on port 4100 and with keys of its own.
 

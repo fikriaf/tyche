@@ -12,11 +12,11 @@ Object.assign(globalThis, {
 });
 const { balanceOverTime, currencyAt, from, perAddress, number } = await import("../src/money.ts");
 const { username } = await import("../src/settings.ts");
-const { answer, LOST, TOPICS } = await import("../src/news.ts");
+const { agentNews, answer, LOST, TOPICS } = await import("../src/news.ts");
 
 const USDC = 10_000_000n;
 const move = (at: number, whole: number, out = false, other = "GA") =>
-  ({ id: String(at), hash: "", at, amount: String(BigInt(whole) * USDC), out, other, refill: false });
+  ({ id: String(at), hash: "", at, amount: String(BigInt(whole) * USDC), out, other });
 
 test("the balance line is counted back from what the treasury holds now", () => {
   const points = balanceOverTime({ since: 0, balance: String(250n * USDC), list: [move(10, 300), move(20, 50, true)] }, 30);
@@ -49,9 +49,12 @@ test("a username can be typed or pasted, but never a different link", () => {
     assert.throws(() => username("github", bad), bad);
 });
 
+const thought = "Base has 60.00 USDC, above the 50.00 USDC floor";
+const base = {
+  domain: 6, name: "Base", floor: String(50n * USDC), target: String(100n * USDC), balance: String(60n * USDC), onTheWay: "0", approved: true, thought,
+};
 const state = {
-  floor: String(50n * USDC), target: String(100n * USDC), balance: String(400n * USDC), remote: String(60n * USDC), approved: true,
-  thought: "Base holds 60.00 USDC, above the 50.00 USDC floor", transfers: [],
+  balance: String(400n * USDC), wallets: [base], thought, transfers: [],
   status: {
     frozen: false,
     policy: { per_transfer: String(100n * USDC), per_day: String(250n * USDC), max_exposure: String(400n * USDC), max_fee: "0" },
@@ -64,6 +67,19 @@ test("the chat answers from the state, in English and Indonesian", () => {
   assert.match(answer("is it hacked? stop!", state, 0n)!, /Freeze transfers/);
   assert.equal(answer("what is the meaning of life", state, 0n), undefined);
   for (const { ask } of TOPICS) assert.notEqual(answer(ask, state, 0n) ?? LOST, LOST);
+});
+
+test("with several wallets, the news is about the one that matters", () => {
+  const about = (over: object, ...transfers: object[]) => {
+    const { says, next } = agentNews({ ...state, transfers, wallets: [base, { ...base, domain: 0, name: "Ethereum", ...over }] } as typeof state);
+    return [says, next];
+  };
+  assert.deepEqual(about({ balance: String(55n * USDC) }), ["Your wallets have enough for now.", "After another 5.00 USDC is spent on Ethereum"]);
+  assert.deepEqual(about({ approved: false, balance: "0" }), ["Your Base wallet has enough for now.", "After another 10.00 USDC is spent"]);
+  assert.equal(about({ balance: null, thought: "Can't check Ethereum: it did not answer" })[0], "Can't check Ethereum right now. Trying again.");
+  const refill = { domain: 0, status: "burned", amount: String(100n * USDC) };
+  assert.equal(about({ onTheWay: refill.amount }, refill)[0], "Sending 100.00 USDC to Ethereum.");
+  assert.match(about({ trouble: "No token account" })[0], /^No token account/);
 });
 
 test("a decimal comma is never read as thousands", () => {

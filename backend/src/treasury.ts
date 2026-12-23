@@ -5,6 +5,7 @@ import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
 import {
   Address, authorizeInvocation, buildAuthorizationEntryPreimage, hash, nativeToScVal, scValToNative, xdr,
 } from "@stellar/stellar-sdk";
+import { chainOf } from "./chains.ts";
 
 const AUTH_CONTEXT = new TextEncoder().encode("quantum-safe-treasury-v1/auth");
 const TRANSFER_CONTEXT = new TextEncoder().encode("quantum-safe-treasury-v1/transfer");
@@ -15,7 +16,6 @@ export const VALID_LEDGERS = 60;
 
 /** One USDC in Stellar's 7-decimal units. */
 export const USDC = 10_000_000n;
-export const BASE_DOMAIN = 6;
 
 /** Rounded down to cents, for reading. */
 export const usd = (x: bigint) => {
@@ -104,11 +104,11 @@ export const calls = {
     fn: "set_policy",
     args: [policyVal(policy)],
   }),
-  setDestination: (treasury: string, recipient: Uint8Array, approved: boolean): Call => ({
-    contract: treasury,
-    fn: "set_destination",
-    args: [u32(BASE_DOMAIN), bytes(recipient), bool(approved)],
-  }),
+  /** Throws when `recipient` is no address on that chain. */
+  setDestination: (treasury: string, domain: number, recipient: Uint8Array, approved: boolean): Call => {
+    showAddress(domain, recipient);
+    return { contract: treasury, fn: "set_destination", args: [u32(domain), bytes(recipient), bool(approved)] };
+  },
   setFrozen: (treasury: string, frozen: boolean): Call => ({ contract: treasury, fn: "set_frozen", args: [bool(frozen)] }),
   /** `agent` is the hash of the new agent's public key. */
   setAgent: (treasury: string, agent: Uint8Array): Call => ({ contract: treasury, fn: "set_agent", args: [bytes(agent)] }),
@@ -138,9 +138,9 @@ export function describe({ contract, fn, args }: Call): string {
       return `Set the limits to ${exact(a.per_transfer)} USDC per transfer, ${exact(a.per_day)} USDC per day and ${
         exact(a.max_exposure)} USDC outside at once, with a bridge fee of up to ${exact(a.max_fee)} USDC.`;
     case "set_destination": {
-      if (a !== BASE_DOMAIN) throw new Error("This wallet is not on Base.");
-      const wallet = checksummed(toHex(b.slice(12)));
-      return c ? `Let the agent send money to ${wallet} on Base.` : `Stop the agent from sending money to ${wallet} on Base.`;
+      const { name, isSolana } = chainOf(a);
+      const wallet = `${isSolana ? "the USDC token account " : ""}${showAddress(a, b)} on ${name}`;
+      return c ? `Let the agent send money to ${wallet}.` : `Stop the agent from sending money to ${wallet}.`;
     }
     case "set_frozen":
       return a ? "Freeze transfers." : "Unfreeze transfers. If someone may have the agent's key, change that key first.";
@@ -177,18 +177,18 @@ const signatureVal = (key: Key, message: Uint8Array, context: Uint8Array) =>
   );
 
 /**
- * What the agent is for: a signed transfer to Base. `sequence` must be the
+ * What the agent is for: a signed transfer to another chain. `sequence` must be the
  * treasury's usage.transfers. The call needs no other authorization.
  */
 export function signTransfer(
   key: Key,
   treasury: string,
-  t: { amount: bigint; recipient: Uint8Array; maxFee: bigint; reason: string; sequence: bigint; ledger: number },
+  t: { amount: bigint; domain: number; recipient: Uint8Array; maxFee: bigint; reason: string; sequence: bigint; ledger: number },
 ): Call & { validUntil: number } {
   const validUntil = t.ledger + VALID_LEDGERS;
   const transfer = nativeToScVal(
     {
-      amount: t.amount, domain: BASE_DOMAIN, recipient: t.recipient, max_fee: t.maxFee, reason: t.reason,
+      amount: t.amount, domain: t.domain, recipient: t.recipient, max_fee: t.maxFee, reason: t.reason,
       sequence: t.sequence, valid_until: validUntil,
     },
     {
@@ -303,3 +303,32 @@ export const evmToBytes32 = (address: string) => {
   if (mixed && address !== checksummed(hex)) throw new Error(`mistyped EVM address: ${address}`);
   return fromHex(hex.padStart(64, "0"));
 };
+
+const BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+export function toBase58(value: Uint8Array) {
+  let text = "", zeros = 0;
+  for (let n = BigInt(`0x${toHex(value)}`); n; n /= 58n) text = BASE58[Number(n % 58n)] + text;
+  while (value[zeros] === 0) zeros++;
+  return "1".repeat(zeros) + text;
+}
+/** A Solana address has no checksum. A mistyped wallet shows up later: it has no USDC token account. */
+export function fromBase58(address: string) {
+  const wrong = new Error(`invalid Solana address: ${address}`);
+  if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(address)) throw wrong;
+  const n = [...address].reduce((sum, c) => sum * 58n + BigInt(BASE58.indexOf(c)), 0n);
+  if (n >> 256n) throw wrong;
+  const value = fromHex(n.toString(16).padStart(64, "0"));
+  if (toBase58(value) !== address) throw wrong;
+  return value;
+}
+
+/** An address in the chain's own format as the 32 bytes CCTP expects. On Solana it is the token account. */
+export const toBytes32 = (domain: number, address: string) => (chainOf(domain).isSolana ? fromBase58 : evmToBytes32)(address);
+/** The other way round. Throws when the bytes are no address on that chain. */
+export function showAddress(domain: number, value: Uint8Array) {
+  const { name, isSolana } = chainOf(domain);
+  // An EVM address starts with 12 empty bytes here. No real Solana account does.
+  const isEvm = value.slice(0, 12).every((x) => !x);
+  if (value.length !== 32 || isEvm === Boolean(isSolana)) throw new Error(`This is not an address on ${name}.`);
+  return isSolana ? toBase58(value) : checksummed(toHex(value.slice(12)));
+}

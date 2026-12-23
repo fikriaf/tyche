@@ -19,7 +19,7 @@ export default function Refill() {
   const units = (name: Name) => BigInt(Math.round(Number(typed[name]) * 1e6)) * 10n;
   const isWhole = ASK.every(([name]) => isAmount(name));
   const answer = isWhole && decide({
-    floor: 50n * USDC, target: 100n * USDC, remote: units("remote"), inFlight: 0n, treasury: units("treasury"), fee: USDC / 5n,
+    name: "Base", floor: 50n * USDC, target: 100n * USDC, remote: units("remote"), inFlight: 0n, treasury: units("treasury"), fee: USDC / 5n,
     policy: { per_transfer: 100n * USDC, per_day: 250n * USDC, max_exposure: 400n * USDC, max_fee: USDC },
     usage: { sent_today: units("today"), exposure: units("outside") }, frozen: false, approved: true,
   });

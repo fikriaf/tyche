@@ -42,7 +42,7 @@ A single slanted bar with a cut end works as a shape. Never put exactly three to
 
 ## Colours
 
-Most of a page is dark and quiet. Ember is money in the treasury, gold is money on Base. If neither is there, use neither, except for the logo and the main button. [`colours.css`](colours.css) has them as CSS variables.
+Most of a page is dark and quiet. Ember is money in the treasury, gold is money on other chains. If neither is there, use neither, except for the logo and the main button. [`colours.css`](colours.css) has them as CSS variables.
 
 | Colour | Hex | What it is for | On ground | On raised |
 |---|---|---|---|---|
@@ -53,7 +53,7 @@ Most of a page is dark and quiet. Ember is money in the treasury, gold is money 
 | Soft | `#b9aeaa` | Text that comes second | 8.6 | 8.0 |
 | Ember | `#ff5a36` | The logo, the main button, money in the treasury | 6.0 | 5.6 |
 | Ember text | `#ff8a6b` | Links and small icons | 8.1 | 7.5 |
-| Gold | `#ffc14d` | Money on Base, warnings, the focus ring | 11.5 | 10.7 |
+| Gold | `#ffc14d` | Money on other chains, warnings, the focus ring | 11.5 | 10.7 |
 | Ink | `#160503` | Text on ember (6.4) and on gold (12.3) | | |
 | Success | `#7fd6a3` | Something worked | 10.7 | 9.9 |
 | Frozen | `#a8cbe3` | Transfers are frozen, and notes | 10.9 | 10.1 |
@@ -78,7 +78,7 @@ In 3D, Tyche is a vault built like a castle: dark metal, worn edges, a crown of 
 
 - **The logo is cooled lava:** dark broken rock, thin fire in the cracks and a cold light on the outline. The fire stays in the cracks: no drips and no sparks.
 - **The glow stays restrained.** The outline must stay readable. If you half close your eyes and lose the three bars, turn the glow down.
-- **Light tells the story.** Orange light is money in the treasury and gold is money on Base. When transfers freeze, the vault goes dark and cold blue.
+- **Light tells the story.** Orange light is money in the treasury and gold is money on other chains. When transfers freeze, the vault goes dark and cold blue.
 - **Metal needs something to reflect:** one large warm light above, a tall cool strip on one side, a thin warm one on the other, and ember from behind.
 - **Leave a quiet side.** The object takes one side, the text the other. Text never runs over the bright part.
 - **Buttons are liquid glass:** a see-through surface that slightly bends what is behind it, with a bright edge. The label must stay readable on anything that scrolls past.
@@ -91,12 +91,12 @@ Short words, one thought per sentence. Talk to "you". Say what happened, then wh
 | Before | After |
 |---|---|
 | A post-quantum smart account for stablecoin custody | Keep your digital dollars safe. |
-| Automated cross-chain liquidity rebalancing | Running low on Base? It tops you up. |
+| Automated cross-chain liquidity rebalancing | Running low? It tops you up. |
 | Compromised agent credentials are mitigated by on-chain policy enforcement | What if someone steals the agent's key? They can only send to wallets you approved, up to the limits you set. |
 | Error: insufficient balance, operation aborted | Your treasury is empty. Add USDC and the agent can start. |
 | Warning! Suspicious activity detected! Act now! | If it wasn't you, freeze transfers. |
 
-- **One name for each thing:** treasury, owner key, agent, Base wallet, refill, limits, freeze. Say "digital dollars" to someone new and "USDC" where money moves.
+- **One name for each thing:** treasury, owner key, agent, wallet, refill, limits, freeze. Say "digital dollars" to someone new and "USDC" where money moves.
 - **How we write it:** Tyche, with one capital. Sentence case for titles and buttons. A button says what it does: "Freeze transfers", not "Submit". No long dashes, no exclamation marks, no words in all capitals.
 
 ## What we never claim
@@ -107,7 +107,7 @@ Tyche is a hackathon project on test money. Wherever the tagline stands on a pag
 |---|---|---|
 | Audited, certified, proven secure | There was no professional audit. The proofs cover the contract's rules and are no replacement for one | This has had no professional audit. Do not put real money in it. |
 | Unhackable, nobody can steal it | Whoever takes the owner's key can take everything | Someone who steals the agent's key can only send to wallets you approved, up to your limits. |
-| Fully quantum-safe, quantum-proof | Only the orders to the treasury on Stellar are. The Base wallet, Circle's bridge signatures, Stellar's validators and the account that pays the fees are not | The treasury only opens for keys made to resist quantum computers. |
+| Fully quantum-safe, quantum-proof | Only the orders to the treasury on Stellar are. The wallets on other chains, Circle's bridge signatures, Stellar's validators and the account that pays the fees are not | The treasury only opens for keys made to resist quantum computers. |
 | Nobody can freeze your money | Circle can freeze any USDC balance, this one too | Only your owner key can withdraw. Circle, which issues USDC, can still freeze a balance. |
 | Live, ready for your savings | It runs on a local network and on testnet. On testnet the agent has not yet run by itself | Early preview. It runs on test money for now. |
 | Trusted by, in partnership with | There are no customers or partners. Stellar, Circle and Base are what we build on | Built on Stellar. Uses Circle's bridge to reach Base. |

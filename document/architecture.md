@@ -1,6 +1,6 @@
 # Architecture
 
-A treasury on Stellar holds USDC. An agent keeps one wallet on Base filled from it, inside limits that the contract enforces. The owner's post-quantum key decides everything else.
+A treasury on Stellar holds USDC. An agent keeps wallets on other chains filled from it, one per chain, inside limits that the contract enforces. The owner's post-quantum key decides everything else.
 
 | To learn | Read |
 |---|---|
@@ -28,9 +28,9 @@ flowchart LR
         usdc["USDC contract"]
         circle["Circle's bridge contract"]
     end
-    subgraph base["Base"]
+    subgraph base["Each other chain, such as Base"]
         mint["Circle's contracts"]
-        wallet["Base wallet"]
+        wallet["Wallet"]
     end
     iris["Circle's API"]
     model["AI model<br/>(OpenRouter, optional)"]
@@ -75,7 +75,7 @@ sequenceDiagram
     participant Server as Backend with the agent
     participant Treasury as Treasury (Stellar)
     participant Circle as Circle CCTP
-    participant Base as Wallet on Base
+    participant Base as Wallets on other chains
     Owner->>Server: Approve this wallet (dashboard)
     App->>Server: Reads the request
     App->>Owner: Shows it in plain words
@@ -83,10 +83,10 @@ sequenceDiagram
     App->>Server: ML-DSA signature
     Server->>Treasury: set_destination
     loop Every 5 seconds
-        Server->>Base: Read the balance
+        Server->>Base: Read each balance
         Server->>Treasury: Read limits and usage
     end
-    Note over Server: Below the floor: choose an amount
+    Note over Server: One below its floor: choose an amount
     Server->>Treasury: bridge, signed with the agent's ML-DSA key
     Note over Treasury: Checks signature, number, freeze, wallet and limits
     Treasury->>Circle: Burn USDC
@@ -113,7 +113,7 @@ flowchart TD
         server --> agent["agent.ts<br/>AI model, theft check"]
         agent --> rule["rule.ts<br/>fixed rule"]
         server --> chain["chain.ts<br/>Stellar RPC"]
-        server --> remote["remote.ts<br/>Base and Circle's API"]
+        server --> remote["remote.ts<br/>other chains and Circle's API"]
         server --> history["history.ts<br/>money in and out"]
         server --> guard["guard.ts<br/>what to refuse"]
         server --> account["account.ts<br/>account, sessions, guessing"]
@@ -198,7 +198,7 @@ flowchart TD
 
 ### How money outside is counted
 
-The contract can't see Base. It counts what left, and relies on the owner to say what is no longer there.
+The contract can't see other chains. It adds up what left for all of them, and relies on the owner to say what is no longer there.
 
 | Counter | `bridge` | `record_return` | New UTC day |
 |---|---|---|---|
@@ -240,7 +240,7 @@ sequenceDiagram
     participant Client as Signer app or dashboard
     participant Server
     participant Stellar
-    participant Base as Local copy of Base
+    participant Base as Local copies of Base and Ethereum
     Client->>Client: Create the owner's key
     Client->>Server: Sign in with name and password
     Client->>Server: POST /api/setup with the public key
@@ -310,10 +310,10 @@ flowchart TD
     mine -->|no| stop
     mine -->|yes| theft{"guard: did someone else<br/>use the key?"}
     theft -->|"yes, or not clear yet"| stop
-    theft -->|no| look["look: settle open transfers,<br/>read balances and the bridge fee"]
+    theft -->|no| look["look: settle open transfers,<br/>read each chain and its bridge fee"]
     look --> open{"A transfer with<br/>unknown outcome?"}
     open -->|yes| stop
-    open -->|no| decide{"decide: below the floor,<br/>and room to send?"}
+    open -->|no| decide{"plan: a wallet below its floor,<br/>and room to send?"}
     decide -->|no| stop
     decide -->|"yes: a range"| advise["advise: the model picks a number<br/>in the range, or the rule does"]
     advise --> sign["Sign the transfer<br/>with the next number"]
@@ -328,12 +328,14 @@ A transfer is saved before it is sent. After a crash the server finds it in the 
 
 `decide` in `rule.ts` is a pure function and sets the range:
 
-- **Trigger:** the Base wallet plus what is on its way is below the floor (50 USDC by default).
+- **Trigger:** the wallet plus what is on its way to it is below the floor (50 USDC by default).
 - **Most:** what fills it up to the target (100 USDC by default) plus the fee, but never more than the limits per transfer, per day and outside, or the balance.
 - **Least:** what brings it back to the floor plus the fee.
 - **Too small to send:** under 1 USDC or ten times the fee, whichever is higher.
 
-The model in `agent.ts` gets three tools: read the treasury, read past transfers and propose an amount. A proposal outside the range is refused. The rule's highest amount is used instead when there is no API key, when the range has only one amount, when the model fails or takes over a minute, and after a transfer that failed, until one goes through.
+`plan` runs it for every wallet. All of them share the limits per day and outside, and the treasury's balance. When that doesn't cover every wallet that runs low, `plan` divides it so that they end up equally full, compared with their targets. The emptiest wallet comes first, and one transfer leaves per tick. A chain that can't be read is left out until it answers, so its wallet has no share meanwhile.
+
+The model in `agent.ts` gets three tools: read the treasury, read past transfers and propose an amount for the wallet that `plan` chose. A proposal outside the range is refused. The rule's highest amount is used instead when there is no API key, when the range has only one amount, when the model fails or takes over a minute, and after a transfer that failed, until one goes through.
 
 ### What becomes of a transfer
 
@@ -342,14 +344,24 @@ stateDiagram-v2
     [*] --> sending: saved, then sent
     sending --> burned: landed on Stellar
     sending --> failed: expired, or its number went to another transfer
-    burned --> arrived: Circle minted it on Base
+    burned --> arrived: Circle minted it on the other chain
     burned --> undelivered: Circle gave up delivering
-    undelivered --> arrived: someone delivered it on Base
+    undelivered --> arrived: someone delivered it there
     arrived --> [*]
     failed --> [*]
 ```
 
 `sending`, `burned` and `undelivered` all count as on the way, so the agent does not send the same money again. When the RPC no longer knows a transfer that landed, it goes straight from `sending` to `arrived` or `undelivered`.
+
+Anyone can put a burn of their own into the same Stellar transaction. So a message from Circle counts only if it comes from Stellar, goes to the transfer's chain and token account or wallet, and says that this treasury's money was burned.
+
+What is on the way counts for its own chain and wallet. If a wallet leaves the settings meanwhile, the server still follows the transfer until it arrives.
+
+### Other chains
+
+`chains.ts` lists them: Circle's number, the addresses, the RPC and how many blocks to stay behind the newest one. Adding an EVM chain is one more entry there, plus its name in `signer/src/signing.rs`. The signer app has its own list on purpose, so a server can't invent a chain.
+
+On Solana, USDC goes to a token account and not to the wallet. `solana.ts` works out its address from the wallet. The contract always sends the same instruction to Circle's forwarding service, which has no room for Circle's "create the token account" option. So the agent sends nothing there until the account exists.
 
 ### When someone else uses the agent's key
 
@@ -401,9 +413,9 @@ The code is the same on both. Only the addresses and the bridge's delivery diffe
 | Stellar | Private network in Docker | Stellar testnet |
 | USDC | Test USDC, issued by the server | Circle's testnet USDC |
 | Circle's Stellar contracts | Circle's own wasm, deployed by the server | Deployed by Circle |
-| Base | Private copy (fork) of Base Sepolia, run by Anvil | Base Sepolia |
+| Other chains | Private copies (forks) of Base Sepolia and Ethereum Sepolia, run by Anvil. Solana runs only in `scripts/e2e-solana.ts` | The testnets in `chains.ts` |
 | Who signs and delivers bridge messages | `local.ts`, with keys of its own | Circle |
-| `BASE_WALLET` | Optional | Required |
+| Wallets | Optional | At least one |
 
 Mainnet is refused in `config.ts`.
 
@@ -443,7 +455,7 @@ The dashboard reads `/api/state` every 2 seconds and keeps no treasury state of 
 | Stellar RPC | Everything on Stellar | The agent waits and tries again. The dashboard can't load the treasury |
 | Circle's API | Bridge fee, and whether a transfer arrived | The agent sends nothing and says why. Withdrawals still work |
 | Circle's contracts | The bridge | The transfer is refused and nothing changes. Withdrawals still work |
-| Base RPC | The wallet's balance | The agent sends nothing. The dashboard shows the Stellar side without it |
+| RPC of another chain | A wallet's balance, and what arrived there | The agent sends nothing to that chain and says so. The others go on |
 | OpenRouter | The AI model that picks the amount | After an error, or a minute, the fixed rule picks it |
 | Frankfurter | Exchange rates on the dashboard | The last rates stay, with their date. No limit or transfer uses them |
 
@@ -456,7 +468,7 @@ All from December 2026.
 | The treasury is its own account (`__check_auth`) | The owner can use any token function, such as a plain `transfer`, with an ML-DSA signature | A vault with its own withdraw function: more code to get wrong |
 | The agent never signs for the account. `bridge` and `freeze` check its signature themselves | Stellar keeps one list of used nonces per account. An agent that signs for the account could cancel the owner's pending transactions. Our own audit found that | Two signers in `__check_auth`, which was the first version |
 | The contract enforces the limits | The server and the AI model can be hacked or wrong | Checks in the backend only |
-| `max_exposure` limits the money outside Stellar | Money on Base is not quantum-safe, and the contract can't see it | Daily limits alone, which let the total outside grow without end |
+| `max_exposure` limits the money outside Stellar | Money on other chains is not quantum-safe, and the contract can't see it | Daily limits alone, which let the total outside grow without end |
 | The owner records returns as a lifetime total | Signing the same return twice then counts once | Recording each amount, which counted a retry twice |
 | The fixed rule sets a range, and the model only picks a number in it | The model can't choose an address or go over the range, whatever it reads | Letting the model build transactions |
 | One account per server, in a file of its own | One server holds one treasury. Deleting the file resets the password and touches nothing else | Many accounts with roles: nothing in the app differs per person yet |

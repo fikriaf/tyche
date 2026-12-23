@@ -12,8 +12,8 @@ export type Movement = {
   out: boolean;
   /** Null when USDC was created or destroyed instead of sent. */
   other: string | null;
-  /** Sent by the agent to the Base wallet. */
-  refill: boolean;
+  /** The number of the chain, when the agent sent it. Ethereum's is 0. */
+  refill?: number;
 };
 export interface Money {
   /** Nothing is known about the time before this. */

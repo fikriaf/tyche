@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
 import { Address, Keypair, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
-import { LAG, advise, decide, fate, whose, type View } from "./agent.ts";
+import { LAG, advise, decide, fate, whose, type FallbackReason, type View } from "./agent.ts";
 import * as chain from "./chain.ts";
 import { config } from "./config.ts";
 import { knownHost, ownerMay } from "./guard.ts";
@@ -272,6 +272,17 @@ async function look(s: Status, ledger: number): Promise<View> {
 
 /** The last try did not get through. Models cost money, so the rule decides until one does. */
 let failed = false;
+/** Last advice outcome, safe to expose on the local API. Never holds model prompts or keys. */
+let lastAdvice: {
+  at: number;
+  by: "ai" | "rule";
+  amount: string;
+  model: string;
+  latencyMs: number;
+  modelCalls: number;
+  toolCalls: number;
+  fallbackReason?: FallbackReason;
+} | null = null;
 
 async function tick() {
   if (!saved.treasury) return;
@@ -301,7 +312,16 @@ async function tick() {
   if (!rule.send) return;
 
   const past = saved.transfers.slice(-20).map((t) => ({ amount: BigInt(t.amount), at: t.at, status: t.status }));
-  const { amount, why, by } = await advise(view, rule, past, failed ? { ...config.ai, key: undefined } : config.ai);
+  const advice = await advise(
+    view, rule, past,
+    failed ? { ...config.ai, key: undefined, skipReason: "cooldown" } : config.ai,
+  );
+  const { amount, why, by, fallbackReason, meta } = advice;
+  lastAdvice = {
+    at: Date.now(), by, amount: String(amount), model: meta.model,
+    latencyMs: meta.latencyMs, modelCalls: meta.modelCalls, toolCalls: meta.toolCalls,
+    ...(fallbackReason ? { fallbackReason } : {}),
+  };
   failed = true;
   const call = await ask(s, amount, view.fee);
   const transfer: Transfer = {
@@ -405,6 +425,14 @@ const routes: Record<string, (body: any) => Promise<unknown>> = {
       floor: config.floor,
       target: config.target,
       ai: config.ai.key ? config.ai.model : null,
+      aiStatus: {
+        configured: Boolean(config.ai.key),
+        model: config.ai.model,
+        state: !config.ai.key ? "disabled"
+          : lastAdvice && lastAdvice.fallbackReason && !["no_key", "degenerate_range"].includes(lastAdvice.fallbackReason)
+            ? "degraded" : "ok",
+        last: lastAdvice,
+      },
       thought,
       transfers: saved.transfers.slice(-20).reverse(),
     };

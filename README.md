@@ -30,7 +30,7 @@ Everything works on a local network that runs Circle's own contracts. On testnet
 | Automatic freeze: when a transfer lands that the agent did not make, the agent freezes the treasury | Working on the local network: about 2 to 6 seconds after a theft with the agent's real key. The freeze itself also ran on testnet | `npm run check` |
 | Dashboard with owner controls | Working on the local network, with the key in the browser or in the signer app | [How to run](#how-to-run) |
 | Money flow map, balance chart, other currencies, password for a key in the browser | Working on the local network. The code that reads the history was also run against testnet | `npm run check` |
-| Chat with the agent | Partial: it answers five kinds of questions from the numbers on screen, with fixed rules and no AI. It cannot sign or send | `npm run check` |
+| Rules-based chat helper | Partial: it answers five fixed topics from the numbers on screen with fixed rules, and says so. No AI model. It cannot sign or send | `npm run check` |
 | Email alerts, several users per treasury | Not built | |
 | Bridge on the local network | Working. Circle's own contracts burn the USDC on a local Stellar network and mint it on a private copy of Base Sepolia. One part is ours: Circle's attesters sign with keys only Circle has, so [our own keys](backend/src/local.ts) sign there. The USDC is test money | [Run the whole product](#test) |
 | Bridge through Circle on testnet | Working for the contract: 10 USDC burned on Stellar, 9.9 minted on Base Sepolia 5 seconds later. Circle kept 0.1 as its fee. Not run: the agent's own loop, see above | [Transactions](#on-stellar) |
@@ -138,6 +138,8 @@ All optional. To change one, copy `.env.example` to `.env.local`, which git igno
 | `AGENT_INTERVAL_MS` | How often the agent looks | `5000` |
 | `OPENROUTER_API_KEY` | **Secret.** Lets a deep agent pick the amount. `npm run demo` prefers a key your shell already exports | empty |
 | `OPENROUTER_MODEL` | Which model | `deepseek/deepseek-v4.1-flash-1214` |
+| `AI_TIMEOUT_MS`, `AI_MAX_RETRIES` | Time limit and retry count for one model attempt | `60000`, `1` |
+| `AI_MAX_CALLS`, `AI_MAX_TOKENS` | Model calls per attempt and output token cap | `8`, `4000` |
 | `HOST`, `PORT` | Where the app listens. Keep `127.0.0.1`: there is no login | `127.0.0.1`, `4000` |
 
 ## Test

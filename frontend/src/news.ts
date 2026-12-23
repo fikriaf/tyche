@@ -112,6 +112,8 @@ export const TOPICS: Topic[] = [
     },
   },
 ];
-export const LOST = "I can't answer that yet. I know about refills, limits and balances, so try one of these questions:";
-export const answer = (question: string, state: Live, gone: bigint) =>
-  (TOPICS.find(({ ask }) => ask === question) ?? TOPICS.find(({ about }) => about.test(question)))?.answer(state, gone);
+const UNKNOWN = "I'm a rules-based helper, so I can't answer that. I know about refills, limits and balances. Try one of these questions:";
+export function answer(question: string, state: Live, gone: bigint) {
+  return (TOPICS.find(({ ask }) => ask === question) ?? TOPICS.find(({ about }) => about.test(question)))?.answer(state, gone);
+}
+export const LOST = UNKNOWN;

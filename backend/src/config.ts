@@ -7,12 +7,28 @@ const usdc = (name: string, fallback: number) => {
   if (!Number.isFinite(value) || value < 0) throw new Error(`${name} must be a positive number`);
   return BigInt(Math.round(value * 1_000_000)) * 10n;
 };
+const numberAtLeast = (name: string, fallback: number, min: number) => {
+  const value = Number(env[name] ?? fallback);
+  if (!Number.isFinite(value) || value < min) throw new Error(`${name} must be a number of at least ${min}`);
+  return value;
+};
+const integerAtLeast = (name: string, fallback: number, min: number) => {
+  const value = numberAtLeast(name, fallback, min);
+  if (!Number.isSafeInteger(value)) throw new Error(`${name} must be a whole number`);
+  return value;
+};
 
 export const network = env.STELLAR_NETWORK ?? "local";
 if (network !== "local" && network !== "testnet") throw new Error("STELLAR_NETWORK must be local or testnet");
 const local = network === "local";
 // The default below is everyone's burn address, so real money must not go there.
 if (!local && !env.BASE_WALLET) throw new Error("Set BASE_WALLET to your wallet on Base Sepolia");
+
+const floor = usdc("AGENT_FLOOR", 50);
+const target = usdc("AGENT_TARGET", 100);
+if (target <= floor) throw new Error("AGENT_TARGET must be greater than AGENT_FLOOR");
+const model = env.OPENROUTER_MODEL?.trim();
+if (env.OPENROUTER_MODEL !== undefined && !model) throw new Error("OPENROUTER_MODEL must not be empty");
 
 export const config = {
   local,
@@ -24,10 +40,17 @@ export const config = {
   port: Number(env.PORT ?? 4000),
   /** The wallet on Base that the agent keeps topped up. */
   baseWallet: env.BASE_WALLET || "0x000000000000000000000000000000000000dEaD",
-  floor: usdc("AGENT_FLOOR", 50),
-  target: usdc("AGENT_TARGET", 100),
-  everyMs: Number(env.AGENT_INTERVAL_MS ?? 5_000),
-  ai: { key: env.OPENROUTER_API_KEY, model: env.OPENROUTER_MODEL || "deepseek/deepseek-v4.1-flash-1214" },
+  floor,
+  target,
+  everyMs: numberAtLeast("AGENT_INTERVAL_MS", 5_000, 100),
+  ai: {
+    key: env.OPENROUTER_API_KEY || undefined,
+    model: model || "deepseek/deepseek-v4.1-flash-1214",
+    timeoutMs: numberAtLeast("AI_TIMEOUT_MS", 60_000, 1_000),
+    maxRetries: integerAtLeast("AI_MAX_RETRIES", 1, 0),
+    runLimit: integerAtLeast("AI_MAX_CALLS", 8, 1),
+    maxTokens: integerAtLeast("AI_MAX_TOKENS", 4_000, 100),
+  },
   // Circle's testnet contracts, from developers.stellar.org/docs/tokens/cross-chain-transfers
   circle: {
     usdc: "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",

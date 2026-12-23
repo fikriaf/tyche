@@ -139,7 +139,7 @@ async function start() {
     await import("${src}chain.ts"); // the last to need config.local, for plain http
     config.local = false;
     await import("${src}server.ts");
-  `], { env: { ...process.env, STELLAR_NETWORK: "local" }, stdio: ["ignore", "pipe", "inherit"] });
+  `], { env: { ...process.env, STELLAR_NETWORK: "local", OPENROUTER_API_KEY: "" }, stdio: ["ignore", "pipe", "inherit"] });
   await new Promise<void>((ready, fail) => {
     app.stdout!.once("data", () => ready());
     app.once("exit", (code) => fail(new Error(`the server stopped: ${code}`)));
@@ -254,6 +254,15 @@ test("the answer to the retry got lost too, and the request is repeated", async 
   // Another tab, whose owner clicked before the answer came.
   held(await withdraw(to), /went through/);
   assert.equal(stellar.paid(to), 1);
+});
+
+test("state reports AI as disabled without a key", async () => {
+  const state = await api("state");
+  assert.equal(state.ai, null);
+  assert.equal(state.aiStatus.configured, false);
+  assert.equal(state.aiStatus.state, "disabled");
+  assert.equal(state.aiStatus.last, null);
+  assert.match(state.aiStatus.model, /deepseek/);
 });
 
 test("the signer app is not asked again for what went through", async () => {

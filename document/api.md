@@ -15,7 +15,7 @@ The full reference, with every field, examples and a button to try each read, is
 
 | Method | Path | Purpose | Needs |
 |---|---|---|---|
-| GET | `/api/state` | Balances, limits, usage, the agent's last thought and last 20 transfers | |
+| GET | `/api/state` | Balances, limits, usage, the agent's last thought, AI status and last 20 transfers | |
 | GET | `/api/money` | USDC that went in or out, the last 1,000 | |
 | GET | `/api/rates` | What one US dollar is worth in other currencies | |
 | POST | `/api/setup` | Creates the treasury. Body: `owner`, a public key in hex | That there is no treasury yet |

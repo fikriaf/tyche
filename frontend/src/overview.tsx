@@ -165,7 +165,14 @@ function Agent() {
   const { state, gone, refresh } = useTreasury();
   const { busy, act, trouble } = useAct(refresh);
   const { says, next, last, blocked } = agentNews(state);
-  const floor = units(state.floor), { ai, approved } = state;
+  const floor = units(state.floor), { ai, approved, aiStatus } = state;
+  const aiLine = !aiStatus ? "Unknown"
+    : !aiStatus.configured ? "Off; fixed rule"
+    : aiStatus.state === "degraded"
+      ? `Degraded: ${aiStatus.last?.fallbackReason?.replaceAll("_", " ") ?? "provider error"}`
+      : aiStatus.last
+        ? `${aiStatus.last.by === "ai" ? "AI" : "Rule"}, ${aiStatus.last.latencyMs} ms`
+        : "Ready";
   const canSpend = units(state.remote) >= 400_000_000n;
   return (
     <Card padding={5}>
@@ -184,6 +191,9 @@ function Agent() {
           </MetadataListItem>
           <MetadataListItem label="Amount set by">
             <Text>{ai ?? "A fixed rule"}, inside your limits</Text>
+          </MetadataListItem>
+          <MetadataListItem label="AI status">
+            <Text>{aiLine}</Text>
           </MetadataListItem>
         </MetadataList>
         {blocked?.startsWith("a key") && <Button label="Change the agent's key" href="#access" />}

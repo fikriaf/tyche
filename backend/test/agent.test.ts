@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Address, StrKey, buildAuthorizationEntryPreimage, hash, scValToNative, xdr } from "@stellar/stellar-sdk";
-import { advise, decide, fate, whose, type View } from "../src/agent.ts";
+import { advise, decide, fate, whose, type Decision, type View } from "../src/agent.ts";
 import { config } from "../src/config.ts";
 import { circleRemote, feeFromQuote } from "../src/remote.ts";
 import {
@@ -78,13 +78,18 @@ async function model(...steps: { name: string; args: unknown }[]) {
 }
 const propose = (amount: unknown, why: unknown = "enough for today") => ({ name: "propose_transfer", args: { amount, why } });
 const history = [{ amount: usdc(80), at: Date.UTC(2026, 11, 22), status: "arrived" }];
+const outcome = ({ amount, why, by }: { amount: bigint; why: string; by: string }) => ({ amount, why, by });
 
 test("the deep agent reads the figures, then picks an amount inside the range", async () => {
   const v = view();
   const rule = decide(v);
   assert.ok(rule.send);
   const { seen, ai } = await model({ name: "read_treasury", args: {} }, { name: "read_past_transfers", args: {} }, propose(45));
-  assert.deepEqual(await advise(v, rule, history, ai), { amount: usdc(45), why: "enough for today", by: "ai" });
+  const got = await advise(v, rule, history, ai);
+  assert.deepEqual(outcome(got), { amount: usdc(45), why: "enough for today", by: "ai" });
+  assert.equal(got.fallbackReason, undefined);
+  assert.equal(got.meta?.model, "test");
+  assert.ok(got.meta && got.meta.latencyMs >= 0 && got.meta.modelCalls > 0);
   const told = JSON.stringify(seen.at(-1).messages);
   assert.match(told, /most_you_may_send/);
   assert.match(told, /2026-12-22/);
@@ -99,7 +104,9 @@ test("the deep agent may correct an amount outside the range, but never sends on
   assert.match(JSON.stringify(corrected.seen[1].messages), /Refused/);
   for (const bad of [propose(5000), propose(-5), propose(1), propose("lots"), propose(null), { name: "write_todos", args: { todos: [] } }]) {
     const { seen, ai } = await model(bad);
-    assert.deepEqual(await advise(v, rule, history, ai), { amount: rule.amount, why: rule.why, by: "rule" }, JSON.stringify(bad));
+    const got = await advise(v, rule, history, ai);
+    assert.deepEqual(outcome(got), { amount: rule.amount, why: rule.why, by: "rule" }, JSON.stringify(bad));
+    assert.ok(got.fallbackReason, JSON.stringify(bad));
     assert.ok(seen.length <= 12, `${seen.length} model calls`);
   }
 });
@@ -109,8 +116,31 @@ test("without a working model the rule decides", async () => {
   const rule = decide(v);
   assert.ok(rule.send);
   const down = await model();
-  assert.equal((await advise(v, rule, history, down.ai)).by, "rule");
-  assert.equal((await advise(v, rule, history, { model: "test" })).by, "rule");
+  const noKey = await advise(v, rule, history, { model: "test" });
+  assert.deepEqual(outcome(noKey), { amount: rule.amount, why: rule.why, by: "rule" });
+  assert.equal(noKey.fallbackReason, "no_key");
+  const unavailable = await advise(v, rule, history, down.ai);
+  assert.equal(unavailable.by, "rule");
+  assert.equal(unavailable.fallbackReason, "provider_error");
+});
+
+test("a single allowed amount skips the model", async () => {
+  const v = view();
+  const rule = { ...(decide(v) as Extract<Decision, { send: true }>), min: usdc(80.02), amount: usdc(80.02) };
+  const { seen, ai } = await model(propose(45));
+  const got = await advise(v, rule, history, ai);
+  assert.equal(got.by, "rule");
+  assert.equal(got.fallbackReason, "degenerate_range");
+  assert.equal(seen.length, 0);
+});
+
+test("a construction error falls back to the rule", async () => {
+  const v = view();
+  const rule = decide(v);
+  assert.ok(rule.send);
+  const got = await advise(v, rule, history, { key: "test", model: "test", url: "not a valid url" });
+  assert.equal(got.by, "rule");
+  assert.equal(got.fallbackReason, "internal");
 });
 
 test("the smallest amount the model is told is one it may send", async () => {
@@ -151,6 +181,25 @@ test("testnet needs a real Base wallet", () => {
   });
   assert.match(start("").stderr, /BASE_WALLET/);
   assert.equal(start("0x" + "ab".repeat(20)).status, 0);
+});
+
+test("config refuses unsafe agent settings", () => {
+  const start = (extra: Record<string, string>) => spawnSync(process.execPath, [fileURLToPath(new URL("../src/config.ts", import.meta.url))], {
+    env: { ...process.env, STELLAR_NETWORK: "local", BASE_WALLET: "0x" + "ab".repeat(20), ...extra }, encoding: "utf8",
+  });
+  for (const bad of ["0", "-1", "NaN", "abc", "99"]) {
+    const got = start({ AGENT_INTERVAL_MS: bad });
+    assert.notEqual(got.status, 0, bad);
+    assert.match(got.stderr, /AGENT_INTERVAL_MS/);
+  }
+  assert.match(start({ AGENT_FLOOR: "100", AGENT_TARGET: "100" }).stderr, /AGENT_TARGET/);
+  assert.match(start({ OPENROUTER_MODEL: "   " }).stderr, /OPENROUTER_MODEL/);
+  for (const [name, value] of [["AI_TIMEOUT_MS", "0"], ["AI_MAX_CALLS", "0"], ["AI_MAX_TOKENS", "50"], ["AI_MAX_RETRIES", "-1"]]) {
+    const got = start({ [name]: value });
+    assert.notEqual(got.status, 0, name);
+    assert.match(got.stderr, new RegExp(name));
+  }
+  assert.equal(start({ AGENT_INTERVAL_MS: "100", AI_MAX_RETRIES: "0" }).status, 0);
 });
 
 test("a transfer is only lost when it can never land", () => {

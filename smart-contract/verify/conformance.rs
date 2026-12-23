@@ -257,6 +257,7 @@ fn contract_and_model_agree_on_every_step() {
                         5 => amount.saturating_sub(1),
                         _ => FEE,
                     };
+                    let max_fee = if r.one_in(10) { max_fee } else { max_fee / 10 * 10 };
                     let d = r.one_in(8) as usize;
                     let (domain, recipient) = destination(&w, d);
                     let sequence = if r.one_in(15) {

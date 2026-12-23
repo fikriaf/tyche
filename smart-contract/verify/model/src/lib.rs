@@ -240,7 +240,7 @@ fn bridge(
     if s.frozen {
         return Err(Error::Frozen);
     }
-    if amount <= 0 || amount % CCTP_UNIT != 0 {
+    if amount <= 0 || amount % CCTP_UNIT != 0 || max_fee % CCTP_UNIT != 0 {
         return Err(Error::InvalidAmount);
     }
     if max_fee < 0 || max_fee > policy.max_fee || max_fee > amount / 10 {

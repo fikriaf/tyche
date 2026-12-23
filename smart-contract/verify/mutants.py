@@ -26,6 +26,11 @@ M = {
         "model": ("if amount <= 0 ||", "if amount < 0 ||"),
         "source": ("if amount <= 0 ||", "if amount < 0 ||"),
     },
+    "fee may have a decimal that Circle drops": {
+        "lean": (" ∨ t.maxFee % 10 ≠ 0 then", " then"),
+        "model": (" || max_fee % CCTP_UNIT != 0 {", " {"),
+        "source": (" || max_fee % CCTP_UNIT != 0 {", " {"),
+    },
     "sequence number not increased": {
         "lean": ("{ u with sentToday := sent, exposure, transfers }", "{ u with sentToday := sent, exposure }"),
         "model": ("usage.transfers.checked_add(1)", "usage.transfers.checked_add(0)"),

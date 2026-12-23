@@ -493,7 +493,7 @@ fn rejects_bad_amounts_fees_and_destinations() {
     for amount in [0, -10, i128::MIN, 15 * USDC + 1] {
         assert_eq!(w.send(amount), Err(Error::InvalidAmount), "{amount}");
     }
-    for fee in [-1, USDC + 1, i128::MAX] {
+    for fee in [-10, USDC + 10, i128::MAX - 7] {
         assert_eq!(w.send_to(&w.agent, 10 * USDC, &w.base_wallet, fee), Err(Error::FeeTooHigh));
     }
     // The highest fee the owner allows is fine.
@@ -506,6 +506,18 @@ fn rejects_bad_amounts_fees_and_destinations() {
     assert_eq!(w.events(), [removed.to_xdr(&w.env, &w.id)]);
     assert_eq!(w.send(USDC), Err(Error::DestinationNotApproved));
     assert_eq!(w.balance(), 990 * USDC);
+}
+
+/// Circle drops the seventh decimal of the fee too, and would then offer less than the agent signed.
+#[test]
+fn the_fee_circle_offers_is_the_signed_one() {
+    let w = World::new();
+    for fee in [FEE + 5, 1, -1] {
+        let sent = w.send_to(&w.agent, 25 * USDC, &w.base_wallet, fee);
+        assert_eq!(sent, Err(Error::InvalidAmount), "{fee}");
+    }
+    assert_eq!(w.send(25 * USDC), Ok(()));
+    assert_eq!(w.circle_message()[304..312], (FEE as u64 / 10).to_be_bytes());
 }
 
 /// Whoever steals the agent key could otherwise burn the treasury as bridge fees.

@@ -144,6 +144,7 @@ fn an_accepted_bridge_is_within_every_limit() {
         kani::cover!(s.usage.exposure == p.max_exposure, "the exposure limit is reachable");
         assert!(0 < t.amount && t.amount <= p.per_transfer && t.amount % 10 == 0);
         assert!(0 <= t.max_fee && t.max_fee <= p.max_fee && t.max_fee <= t.amount / 10);
+        assert!(t.max_fee % 10 == 0);
         assert!(s.usage.sent_today <= p.per_day && s.usage.sent_today >= t.amount);
         assert!(s.usage.exposure <= p.max_exposure && s.usage.exposure >= t.amount);
         assert!(!before.frozen && approved && !in_use && signed && key == before.agent);

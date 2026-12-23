@@ -56,7 +56,7 @@ The owner's key also signs in to a server, with the context `quantum-safe-treasu
 | `Frozen` | `bool` | instance | See below |
 | `Destination(domain, recipient)` | `bool` | persistent | Extended when it is approved and by each `bridge` to it |
 
-Below 30 days, an extension sets the time to live back to 90 days (at 5 seconds per ledger). `bridge`, `freeze` and every owner function, also `withdraw_all`, extend the instance. A plain USDC transfer and a read do not. Stellar archives persistent and instance entries that expire, and they can be restored.
+Below 30 days, an extension sets the time to live back to 90 days (at 5 seconds per ledger). `bridge`, `freeze` and every owner function, also `withdraw_all`, extend the instance. A plain USDC transfer and a read do not. Stellar archives persistent and instance entries that expire. An approval is not lost then: since Protocol 23, [the next transaction that needs an archived entry restores it](https://github.com/stellar/stellar-protocol/blob/master/core/cap-0066.md), and the simulation that the server runs before it sends says which ones. We have not waited 90 days to try it.
 
 ## Events and errors
 
@@ -67,7 +67,7 @@ Below 30 days, an extension sets the time to live back to 90 days (at 5 seconds 
 | 101 `UnknownSigner` | error | The key is not the one this call needs |
 | 102 `StaleTransfer` | error | Wrong sequence number, expired, or valid for more than 720 ledgers (about an hour) |
 | 103 `Frozen` | error | Transfers are frozen, or were already when `freeze` was called |
-| 104 `InvalidAmount` | error | Zero, negative, not a multiple of 10, a return that does not fit the books, or nothing to withdraw |
+| 104 `InvalidAmount` | error | Zero, negative, an amount or a fee that is not a multiple of 10, a return that does not fit the books, or nothing to withdraw |
 | 105 `DestinationNotApproved` | error | The owner did not approve this address |
 | 106 `FeeTooHigh` | error | Negative, over `max_fee`, or over a tenth of the amount |
 | 107 `OverTransferLimit` | error | Over `per_transfer` |

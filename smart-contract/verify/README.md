@@ -11,8 +11,8 @@ For every possible input and any sequence of calls:
 1. `exposure + returned` is always the sum of all accepted transfers. `exposure`
    is never negative and `returned` never falls.
 2. Every accepted transfer was within every limit at that moment: above zero, a
-   multiple of 10, at most `per_transfer`, a fee of at most `max_fee` and at most
-   a tenth of the amount, within `per_day` and `max_exposure`, to an approved
+   multiple of 10, at most `per_transfer`, a fee that is a multiple of 10, of at
+   most `max_fee` and a tenth of the amount, within `per_day` and `max_exposure`, to an approved
    address, with no allowance by the owner in the way, on a treasury that was not frozen, with
    `now <= valid_until <= now + 720`.
 3. Sequence numbers are 0, 1, 2, … with no gap and no repeat, also across policy

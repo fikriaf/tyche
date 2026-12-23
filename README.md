@@ -78,10 +78,10 @@ On testnet since 2026-12-23. Every action is signed with ML-DSA-65, and the cont
 The code has changed since. SHA-256 of the wasm:
 
 - On testnet: `7b9031b04061364159cc3fcc3924c9dd83e4f1178cf6a0599dc98a3c5583b6b8`
-- In this repository: `9bd9e5d10078637d5265f9a837cedb75591478508e93eea26bbad25bd3f91938`
+- In this repository: `de2deaa4afbccec385408725870b2ccfa1c0760aa7bd2e46ac5cb53acbfa0eb7`
 - The purse in this repository, which is not on testnet: `785ec2e93ad081bd8a30daeb7a697b7b137d1590d6a57ac8b16dd7368aa9a0b5`
 
-The treasury on testnet has no `withdraw_all` and no check for the owner's own allowance (see [Findings](#findings)). The dashboard uses `withdraw_all` to withdraw everything, so there it can only withdraw less than the full balance. A contract without an upgrade function can't get the new code: it takes a new treasury.
+The treasury on testnet has no `withdraw_all` no check for the owner's own allowance, and none for a seventh decimal in the fee (see [Findings](#findings)). The dashboard uses `withdraw_all` to withdraw everything, so there it can only withdraw less than the full balance. A contract without an upgrade function can't get the new code: it takes a new treasury.
 
 ## How to run
 
@@ -292,6 +292,7 @@ Circle issues USDC, and no key of ours can overrule it.
 | Each agent transfer replaces an allowance the owner gave Circle's contract by hand | Low | Fixed: `bridge` refuses until that allowance is used or runs out |
 | Anyone could submit the agent's signed transfer together with a burn of their own. The server then followed the wrong one, and could count money as arrived that was still on its way | Low | Fixed: it picks the message that says the treasury's money was burned. The contract's limits held either way |
 | The fee offered to Circle was a tiny part too low: worked out for what arrives instead of what leaves, and with a seventh decimal that Circle drops | Low | Fixed: it is worked out for the whole amount and rounded up to the sixth decimal |
+| The contract accepted a fee with a seventh decimal, which Circle drops. Circle was then offered less than the agent had signed, though never more | Low | Fixed: such a fee is refused, like such an amount. The agent never signed one |
 | A wrong public key or demo amount made the server answer 500 | Low | Fixed: it answers 400 |
 | A typing mistake in `BASE_WALLET` was saved before it was refused. The dashboard then stayed broken after it was corrected | Low | Fixed: it is checked first |
 | A Base server that was one block behind made the agent refill a second time | Low | Fixed: the server never asks about an earlier block than before |

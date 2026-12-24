@@ -467,7 +467,7 @@ async function tick() {
 
 async function refill(s: Status, wallet: Wallet, view: View, rule: Decision & { send: true }) {
   thought = rule.why;
-  const past = saved.transfers.filter((t) => whereTo(t).domain === wallet.chain.domain).slice(-20)
+  const past = saved.transfers.filter((t) => whereTo(t).domain === wallet.chain.domain)
     .map((t) => ({ amount: BigInt(t.amount), at: t.at, status: t.status }));
   const advice = await advise(view, rule, past, config.ai, failed);
   const { amount, why, by, ...how } = advice;

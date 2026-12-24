@@ -1,6 +1,7 @@
 // The developer portal: running a server, signing calls and ready-made scripts.
 import { Banner } from "@astryxdesign/core/Banner";
 import { ArrowLeftRight, KeyRound, Landmark, Server, Wallet } from "lucide-react";
+import alone from "../../../examples/alone.ts?raw";
 import owner from "../../../examples/owner.ts?raw";
 import session from "../../../examples/session.ts?raw";
 import table from "../../../examples/export.ts?raw";
@@ -324,6 +325,9 @@ console.log(await answer.json());`}</Code>
 node examples/owner.ts treasury-owner-key.json limits 100 250 400
 node examples/owner.ts treasury-owner-key.json withdraw 25.5 G…`}</Code>
           <Code label="examples/owner.ts" lang="ts">{owner.trimEnd()}</Code>
+          <P>When the server is gone, this one freezes the treasury or takes all the money out. It needs the owner key and the treasury's address, and asks Stellar directly.</P>
+          <Code label="Terminal">node examples/alone.ts treasury-owner-key.json C… withdraw-all G…</Code>
+          <Code label="examples/alone.ts" lang="ts">{alone.trimEnd()}</Code>
         </>
       ) },
     ],

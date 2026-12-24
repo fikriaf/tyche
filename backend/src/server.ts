@@ -5,6 +5,7 @@ import { extname, join, resolve } from "node:path";
 import { brotliCompressSync, constants } from "node:zlib";
 import { Address, Keypair, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { getEstimatedLedgerCloseTimeSeconds } from "@x402/stellar";
+import { record } from "./activity.ts";
 import { OPEN, accountRoutes, announce, keepSessionsOf, mayAsk, whoIs } from "./account.ts";
 import { PERIODS, books, facts, isQuiet, plainly, report, type Period } from "./accountant.ts";
 import { LAG, advise, fate, plan, whose, type Advice, type Decision, type View } from "./agent.ts";
@@ -872,6 +873,15 @@ const GUARDS = {
   "referrer-policy": "no-referrer",
   "x-content-type-options": "nosniff",
 };
+/** What an order was about, for the activity file. Only what is listed here: never a password, a token or a signature. */
+function about({ id, role, call }: any) {
+  const short = (value: unknown) => (typeof value === "string" ? value.slice(0, 64) : undefined);
+  let words: string | undefined;
+  try {
+    words = call && describe(readCall(call));
+  } catch {} // not a call at all
+  return { id: short(id), role: short(role), call: words };
+}
 async function handle(req: IncomingMessage, res: ServerResponse) {
   for (const [name, value] of Object.entries(GUARDS)) res.setHeader(name, value);
   if (config.domain) res.setHeader("strict-transport-security", "max-age=31536000");
@@ -887,12 +897,22 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       // Other sites, and other servers on this computer, whose pages the browser counts as the same site.
       if (["cross-site", "same-site"].includes(String(req.headers["sec-fetch-site"]))) throw new BadRequest("not from another site", 403);
       const body = req.method === "POST" ? await readJson(req) : {};
+      let name = "owner's signature";
       if (!OPEN.includes(route) && !(await isFreeze(route, body))) {
         const who = await whoIs(req);
         if (!who) throw new BadRequest("Sign in first.", 401);
         if (!mayAsk(who.role, route)) throw new BadRequest("You can look at this treasury, but not change it. Ask an admin.", 403);
+        name = who.name;
       }
-      return reply(200, await routes[route](body, req, res));
+      if (req.method === "GET" || OPEN.includes(route)) return reply(200, await routes[route](body, req, res));
+      try {
+        const answer = await routes[route](body, req, res);
+        record(name, path, about(body));
+        return reply(200, answer);
+      } catch (error) {
+        record(name, path, { ...about(body), failed: true });
+        throw error;
+      }
     }
     if (req.method !== "GET" || path.startsWith("/api/")) return reply(404, { error: "not found" });
     if (Object.hasOwn(listed, path)) {

@@ -59,6 +59,9 @@ It needs Docker and a proxy that speaks https, such as Traefik, Caddy or [Coolif
 - **Keep `/app/.local` in a volume.** It has the agent's key, the key that pays the fees and the account. Without it, each new version starts with nothing.
 - **Never let two versions run at once.** Each would take the other's transfers for a theft and freeze the treasury. In Coolify, set **Advanced > Container naming** to **Consistent name**: it stops the old version before it starts the new one.
 - **Coolify can start the old code again.** It names the image `HEAD` when no commit is set, and **Redeploy** uses that image if it exists. After a push, choose **Redeploy (without cache)**.
+- **Take away what the container doesn't need.** It runs with `--cap-drop ALL --security-opt no-new-privileges:true`, and also with `--read-only --tmpfs /tmp --memory 1g`. In Coolify, the first two go into **Custom Docker options**.
+- **Look after the computer below it.** Whoever gets into it has the agent's key. Sign in with a key and never with a password, let updates install themselves, and open only the ports you need.
+- **Limit Docker's logs** (`max-size` in Docker's settings). Without that they grow until the disk is full.
 - **Don't publish the port.** Only the proxy may reach it, because the server believes the proxy about who asks.
 - The code for the first sign up is in the server's log. Use it soon: whoever has it owns the account.
 - Connect the signer app to the https address.
@@ -67,7 +70,7 @@ It needs Docker and a proxy that speaks https, such as Traefik, Caddy or [Coolif
 
 [Supabase Auth](../README.md#a-team) can keep several people for one server. It needs a Supabase of its own. Of a complete Supabase, this server uses only the auth container and the database.
 
-1. In Supabase, turn off sign-ups (`DISABLE_SIGNUP=true`). Until then the server refuses to invite anyone.
+1. In Supabase, turn off sign-ups (`DISABLE_SIGNUP=true`). Until then the server refuses to invite anyone. Give the auth container `GOTRUE_AUDIT_LOG_DISABLE_POSTGRES=true` too, or its audit table keeps the email address of everyone who was ever removed. In Coolify, add that line under `environment` of `supabase-auth` in the compose file.
 2. Put both in one Docker network and give Supabase no public address. In Coolify, set **Predefined network** of the Supabase service to **Connect to the predefined Coolify network**, and delete its domain.
 3. Set `SUPABASE_AUTH_URL` to the address of the auth container in that network, such as `http://supabase-auth-<id>:9999`, and `SUPABASE_SERVICE_KEY` to Supabase's service key.
 4. Start the server again. Its log shows a code for the first admin, also when it had an account before. That account no longer signs in. The treasury and the keys stay as they are.

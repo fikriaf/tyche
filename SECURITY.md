@@ -105,6 +105,8 @@ With [a team](README.md#a-team), Supabase Auth keeps the people and their passwo
 - **Guessing** is counted per address, and a browser's own count is good for one person. Someone with an account gets no more guesses at the others than a stranger. A refusal takes half a second, whether the address has an account or not. Made-up links are counted the same way.
 - **`SUPABASE_SERVICE_KEY` opens the dashboard for whoever has it,** and so does Supabase's database. That person sees everything and can ask for changes, but can't move money.
 
+The server writes down who signed in and who changed what, in a [file of its own](document/risks.md#the-activity-file). [Risks and controls](document/risks.md) lists what is open. [Privacy](document/privacy.md) says what is kept about people, and what stays after someone is removed.
+
 What it does not protect against: someone who controls the server or its files, someone who reads your traffic because the server is reached over plain http, and a page that was tampered with.
 
 ## Known limits
@@ -146,6 +148,14 @@ What it does not protect against: someone who controls the server or its files, 
 An owner signature that was never used works for about five minutes, even if sending it failed. So if you signed an unfreeze or new limits just before you froze, whoever has that signature can undo the freeze. Changing the agent's key makes that harmless. Look at the page again after five minutes.
 
 If the page can't freeze because the account that pays the fees is empty, send XLM to that account. Its address is `sponsor` in `/api/state`, which opens in a browser that is signed in.
+
+**The server is gone, or you can't trust it:** you don't need it. With the owner key and nothing else, [`examples/alone.ts`](examples/alone.ts) asks Stellar directly:
+
+```bash
+node examples/alone.ts <key file> <treasury> withdraw-all <Stellar address>
+```
+
+`look` and `freeze` work the same way. The key file is the backup from the page, or a text file with the recovery code of the signer app. The treasury's address is in the signer app. Write it down somewhere else too. The receiving account has to be able to take USDC. Money in the purse stays there: this script does not take it back.
 
 **You may have lost control of the owner's key:** freeze, then withdraw everything to an account with a new key, before someone else does. The treasury can't be saved by waiting.
 

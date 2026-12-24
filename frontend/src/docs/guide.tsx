@@ -295,9 +295,12 @@ export const guide: Record<string, Page> = {
       ) },
       { id: "data", title: "What does Tyche know about me?", body: (
         <P>
-          The name you sign in with and a scrambled form of your password are on the server, or in Supabase for a team. Your profile's name, line about you,
-          photo, links and settings stay in your browser. The treasury's address, payments and limits are on a public
-          network, where everyone can read them.
+          Your name or email address, your role and a scrambled form of your password are on the server, or in Supabase
+          for a team. An admin can delete you there. Supabase's own log may keep the email address. The server writes down who
+          changed what, and the IP address of someone who guesses passwords. Your profile's name, line about you, photo, links and
+          settings stay in your browser. The treasury's address, payments and limits are on a public network, where
+          everyone can read them and nobody can delete them. There are no analytics. If an AI model is set up, it only
+          gets amounts. <A href={`${REPO}/blob/main/document/privacy.md`}>The full list</A> says who else gets what.
         </P>
       ) },
       { id: "email", title: "Can I get an email when something happens?", body: (

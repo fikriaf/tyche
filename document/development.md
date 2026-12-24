@@ -65,6 +65,7 @@ One process serves all of them. There is no hot reload: stop it and run `npm run
 | Signer app | `cd signer && cargo test` |
 | Whole product on the local network | `SETUP_CODE=<code> node scripts/e2e-local.ts`, next to a fresh demo without an account |
 | A top-up on Solana, with Circle's programs on a local validator | `node scripts/e2e-solana.ts`, with a local Stellar network and `solana-test-validator` |
+| The way out when the server is lost | `scripts/e2e-lost.sh` |
 | Whole product on testnet | `node scripts/e2e-testnet.ts --new` |
 | Proofs | `smart-contract/verify/run.sh`, see [its README](../smart-contract/verify/README.md) |
 

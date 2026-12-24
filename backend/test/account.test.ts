@@ -17,10 +17,7 @@ before(async () => {
 });
 after(() => {
   rpc.close();
-  for (const app of [empty, old, served]) {
-    app.process.kill("SIGKILL");
-    for (const end of ["", "-account"]) rmSync(app.file(end), { force: true });
-  }
+  for (const app of [empty, old, served]) app.clean();
 });
 
 // ---------- without a session ----------
@@ -265,4 +262,26 @@ test("behind a proxy: its name opens the server, and one guesser does not lock o
     assert.equal((await signInTo(served, { password: `guess number ${i}` }, from(`10.0.0.${i}, 2001:db8:1:2::${i}`))).code, 403);
   assert.equal((await signInTo(served, {}, from("2001:db8:1:2:9:9:9:9"))).code, 429);
   assert.equal((await signInTo(served, {}, from("2001:db8:1:3::1"))).code, 200);
+});
+
+test("the server writes down who did what, without anything secret", async () => {
+  await old.wait(2 * HOUR);
+  const password = "my new long password"; // from the test before
+  const session = cookies(await signInTo(old, { password })), byKey = cookies(await withKey(old, owner)), call = invokeArgs(calls.setFrozen(treasury, false)).toXdr("base64");
+  await old.ask("POST /api/request", { call }, session);
+  await old.ask("POST /api/request", { call: "junk", password: "said by mistake" }, byKey);
+  await old.ask("GET /api/state", {}, session);
+  await old.ask("POST /api/request", { call }); // a stranger
+  const lines = old.activity().slice(-4);
+  assert.deepEqual(lines.map(({ who, did, failed }) => [who, did, failed]), [
+    ["account", "signed in", undefined], ["owner key", "signed in", undefined],
+    ["account", "/api/request", undefined], ["owner key", "/api/request", true],
+  ]);
+  assert.match(lines[2].call, /unfreeze/i);
+  assert.ok(Math.abs(Date.parse(lines[0].at) - Date.now()) < 365 * DAY);
+  for (let i = 0; i < 6; i++) await signInTo(old, { password: `guess number ${i}` });
+  assert.deepEqual([old.activity().at(-1).who, old.activity().at(-1).did], ["127.0.0.1", "used up the free tries at a password or a link"]);
+  const all = JSON.stringify(old.activity());
+  for (const secret of [password, "guess number", "said by mistake", session.cookie.split("=")[1].slice(0, 20)]) assert.ok(!all.includes(secret), secret);
+  assert.equal(statSync(old.file("-activity") + "l").mode & 0o777, 0o600);
 });

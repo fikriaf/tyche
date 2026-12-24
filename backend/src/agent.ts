@@ -51,11 +51,57 @@ export interface Past {
 
 const job = (chain: string) => `You keep a wallet on ${chain} supplied with USDC from a treasury on Stellar.
 Money there is not quantum-safe, so send enough to keep working but no more than needed.
-Read the treasury, and the past transfers to judge how fast the money is spent.
+Call read_treasury first, before proposing. It includes the current time and spend over the last 7 and 30 days.
+Use that context and the past transfers to judge how fast the money is spent.
 Send enough for about a week. With too little history to tell, fill up to the target.
 Then call propose_transfer once and stop. You need no files, plans or helpers for this.`;
 
+/** Bump when the wording of the job or tool descriptions changes, so stored decisions can be reproduced. */
+export const PROMPT_VERSION = "v2-weekly-context";
+
 const TOOLS = new Set(["read_treasury", "read_past_transfers", "propose_transfer"]);
+
+const PAST_STATUSES = new Set(["sending", "burned", "undelivered", "arrived", "failed"]);
+const DAY_MS = 86_400_000;
+
+/** Aggregates for the model, computed from server-owned history and one clock reading. */
+export function historySummary(past: Past[], now = Date.now()) {
+  const valid = past.flatMap((t) => {
+    if (typeof t?.amount !== "bigint" || typeof t.at !== "number" || !Number.isFinite(t.at)) return [];
+    if (typeof t.status !== "string" || !PAST_STATUSES.has(t.status)) return [];
+    const at = new Date(t.at);
+    if (Number.isNaN(at.getTime())) return [];
+    const amount = Number(t.amount) / Number(USDC);
+    if (!Number.isFinite(amount)) return [];
+    return [{ amount, at: t.at, status: t.status }];
+  }).filter((t) => t.at <= now);
+  const inWindow = (days: number) => valid
+    .filter((t) => t.status === "arrived" && t.at >= now - days * DAY_MS)
+    .reduce((sum, t) => sum + t.amount, 0);
+  const oldest = valid.length ? Math.min(...valid.map((t) => t.at)) : null;
+  const latest = valid.length ? Math.max(...valid.map((t) => t.at)) : null;
+  return {
+    now: new Date(now).toISOString(),
+    history_days: oldest === null ? 0 : Number(((now - oldest) / DAY_MS).toFixed(2)),
+    spent_last_7d: Number(inWindow(7).toFixed(6)),
+    spent_last_30d: Number(inWindow(30).toFixed(6)),
+    last_transfer_at: latest === null ? null : new Date(latest).toISOString(),
+    transfer_count: valid.length,
+  };
+}
+
+const pastView = (past: Past[]) => {
+  if (!Array.isArray(past)) return [];
+  return past.flatMap((t) => {
+    if (typeof t?.amount !== "bigint" || typeof t.at !== "number" || !Number.isFinite(t.at)) return [];
+    if (typeof t.status !== "string" || !PAST_STATUSES.has(t.status)) return [];
+    const at = new Date(t.at);
+    if (Number.isNaN(at.getTime())) return [];
+    const amount = Number(t.amount) / Number(USDC);
+    if (!Number.isFinite(amount)) return [];
+    return [{ amount, at: at.toISOString(), status: t.status }];
+  }).slice(-20);
+};
 
 /** A model, and what it may cost in time and money. */
 export interface Ai {
@@ -101,6 +147,8 @@ export async function advise(
   ai: Ai,
   /** The last transfer did not get through. Models cost money, so the rule decides until one does. */
   isResting = false,
+  /** Clock used for the weekly summary. Tests pin it; production takes one reading per decision. */
+  now = Date.now(),
 ): Promise<Advice> {
   const start = Date.now();
   let modelCalls = 0, toolCalls = 0, isRefused = false, isGreedy = false;
@@ -150,11 +198,12 @@ export async function advise(
             outside_stellar: number(v.usage.exposure), outside_limit: number(v.policy.max_exposure),
             sent_today: number(v.usage.sent_today), daily_limit: number(v.policy.per_day),
             least_you_may_send: number(rule.min), most_you_may_send: number(rule.amount),
+            ...historySummary(past, now),
           }),
-          { name: "read_treasury", description: "Balances, limits and the range you may send, in USDC.", schema: z.object({}) },
+          { name: "read_treasury", description: "Balances, limits, spend history and the range you may send, in USDC.", schema: z.object({}) },
         ),
         tool(
-          () => JSON.stringify(past.map((t) => ({ amount: number(t.amount), at: new Date(t.at).toISOString(), status: t.status }))),
+          () => JSON.stringify(pastView(past)),
           { name: "read_past_transfers", description: "Earlier transfers to this wallet, oldest first.", schema: z.object({}) },
         ),
         tool(

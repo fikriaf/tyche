@@ -344,7 +344,7 @@ A transfer is saved before it is sent. After a crash the server finds it in the 
 
 `plan` runs it for every wallet. All of them share the limits per day and outside, and the treasury's balance. When that doesn't cover every wallet that runs low, `plan` divides it so that they end up equally full, compared with their targets. The emptiest wallet comes first, and one transfer leaves per tick. A chain that can't be read is left out until it answers, so its wallet has no share meanwhile.
 
-The model in `agent.ts` gets three tools: read the treasury, read past transfers and propose an amount for the wallet that `plan` chose. A proposal outside the range is refused. The rule's highest amount is used instead when there is no API key, when the range has only one amount, when the model fails or takes over a minute, and after a transfer that failed, until one goes through.
+The model in `agent.ts` gets three tools: read the treasury, read past transfers and propose an amount for the wallet that `plan` chose. `read_treasury` includes the current time plus spend over the last 7 and 30 days, calculated by the server from its own history. The prompt requires reading the treasury before proposing. A proposal outside the range is refused. The rule's highest amount is used instead when there is no API key, when the range has only one amount, when the model fails or takes over a minute, and after a transfer that failed, until one goes through.
 
 ### What becomes of a transfer
 

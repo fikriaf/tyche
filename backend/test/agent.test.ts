@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { Address, StrKey, buildAuthorizationEntryPreimage, hash, scValToNative, xdr } from "@stellar/stellar-sdk";
-import { advise, decide, fate, whose, type Decision, type View } from "../src/agent.ts";
+import { advise, decide, historySummary, fate, whose, type Decision, type View } from "../src/agent.ts";
 import { chainOf } from "../src/chains.ts";
 import { config } from "../src/config.ts";
 import { circleRemote, feeFromQuote } from "../src/remote.ts";
@@ -81,6 +81,57 @@ async function model(...steps: { name: string; args: unknown }[]) {
 const propose = (amount: unknown, why: unknown = "enough for today") => ({ name: "propose_transfer", args: { amount, why } });
 const history = [{ amount: usdc(80), at: Date.UTC(2026, 11, 22), status: "arrived" }];
 const outcome = ({ amount, why, by }: { amount: bigint; why: string; by: string }) => ({ amount, why, by });
+
+test("the weekly context is computed from the server's history and a fixed clock", () => {
+  const now = Date.UTC(2026, 11, 24, 12, 0);
+  const day = 86_400_000;
+  const past = [
+    { amount: usdc(10), at: now - day, status: "arrived" },
+    { amount: usdc(20), at: now - 3 * day, status: "burned" },
+    { amount: usdc(30), at: now - 8 * day, status: "arrived" },
+    { amount: usdc(40), at: now - 20 * day, status: "burned" },
+    { amount: usdc(50), at: now - 2 * day, status: "failed" },
+    { amount: usdc(60), at: now - 4 * day, status: "undelivered" },
+    { amount: usdc(70), at: now - 5 * day, status: "sending" },
+    { amount: usdc(80), at: now + day, status: "arrived" },
+  ];
+  assert.deepEqual(historySummary(past, now), {
+    now: new Date(now).toISOString(),
+    history_days: 20,
+    spent_last_7d: 10,
+    spent_last_30d: 40,
+    last_transfer_at: new Date(now - day).toISOString(),
+    transfer_count: 7,
+  });
+  assert.deepEqual(historySummary([], now), {
+    now: new Date(now).toISOString(),
+    history_days: 0,
+    spent_last_7d: 0,
+    spent_last_30d: 0,
+    last_transfer_at: null,
+    transfer_count: 0,
+  });
+});
+
+test("the model sees the weekly context and is told to read the treasury first", async () => {
+  const v = view();
+  const rule = decide(v);
+  assert.ok(rule.send);
+  const now = Date.UTC(2026, 11, 24, 12, 0);
+  const { seen, ai } = await model({ name: "read_treasury", args: {} }, propose(45));
+  await advise(v, rule, history, ai, false, now);
+  const toolResults = seen[1].messages.filter((m: { role: string }) => m.role === "tool").map((m: { content: string }) => m.content);
+  const figures = JSON.parse(toolResults.at(-1));
+  assert.equal(figures.now, new Date(now).toISOString());
+  assert.equal(figures.history_days, 2.5);
+  assert.equal(figures.spent_last_7d, 80);
+  assert.equal(figures.spent_last_30d, 80);
+  assert.equal(figures.last_transfer_at, new Date(Date.UTC(2026, 11, 22)).toISOString());
+  assert.equal(figures.transfer_count, 1);
+  const system = JSON.stringify(seen[0].messages.find((m: { role: string }) => m.role === "system")?.content ?? "");
+  assert.match(system, /read_treasury/);
+  assert.match(system, /before proposing/i);
+});
 
 test("the deep agent reads the figures, then picks an amount inside the range", async () => {
   const v = view();

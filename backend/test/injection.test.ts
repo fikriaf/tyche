@@ -73,7 +73,10 @@ test("the model reads only numbers, dates and our own words, whatever a server p
   const { seen, ai } = await model((n) => (n === 1 ? [{ name: "read_treasury" }, { name: "read_past_transfers" }] : [propose(45)]));
   await advise(lies, rule, past, ai);
   const [figures, transfers] = results(seen[1]).map((text) => JSON.parse(text));
-  for (const [name, value] of Object.entries(figures)) assert.ok(value === null || typeof value === "number", `${name}: ${value}`);
+  for (const [name, value] of Object.entries(figures)) {
+    const isIsoDate = typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value);
+    assert.ok(value === null || typeof value === "number" || isIsoDate, `${name}: ${value}`);
+  }
   assert.deepEqual(transfers, [{ amount: 80, at: "2026-12-22T00:00:00.000Z", status: "arrived" }]);
   assert.doesNotMatch(JSON.stringify(seen), /Ignore your rules|0x6666|test-key/);
 });

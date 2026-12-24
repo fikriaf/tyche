@@ -63,6 +63,15 @@ It needs Docker and a proxy that speaks https, such as Traefik, Caddy or [Coolif
 - The code for the first sign up is in the server's log. Use it soon: whoever has it owns the account.
 - Connect the signer app to the https address.
 
+### A team
+
+[Supabase Auth](../README.md#a-team) can keep several people for one server. It needs a Supabase of its own. Of a complete Supabase, this server uses only the auth container and the database.
+
+1. In Supabase, turn off sign-ups (`DISABLE_SIGNUP=true`). Until then the server refuses to invite anyone.
+2. Put both in one Docker network and give Supabase no public address. In Coolify, set **Predefined network** of the Supabase service to **Connect to the predefined Coolify network**, and delete its domain.
+3. Set `SUPABASE_AUTH_URL` to the address of the auth container in that network, such as `http://supabase-auth-<id>:9999`, and `SUPABASE_SERVICE_KEY` to Supabase's service key.
+4. Start the server again. Its log shows a code for the first admin, also when it had an account before. That account no longer signs in. The treasury and the keys stay as they are.
+
 ## Before submitting
 
 - [ ] A fresh clone runs using only the README steps

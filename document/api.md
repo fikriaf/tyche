@@ -17,19 +17,32 @@ The full reference, with every field, examples and a button to try each read, is
 
 | Method | Path | Session | Purpose |
 |---|---|---|---|
-| GET | `/api/account` | No | `exists`: whether there is an account. With a session also its `name` |
-| POST | `/api/account/sign-up` | No | Creates the one account and signs in. Body: `code` from the server's log, `name`, `password` |
+| GET | `/api/account` | No | `exists`: whether someone signed up. `team`: whether Supabase Auth keeps the people. With a session also its `role`, `admin` or `viewer`, and the `name` unless the owner's key opened it |
+| POST | `/api/account/sign-up` | No | Creates the one account, or the first admin of a team, and signs in. Body: `code` from the server's log, `name`, `password`. In a team the name is an email address |
 | POST | `/api/account/sign-in` | No | Body: `name`, `password` |
+| POST | `/api/account/join` | No | Sets the password of someone with a link from an admin, and signs in. Body: `token`, `password`. Only with a team |
 | GET | `/api/account/challenge` | No | `challenge`, good for one minute and one use |
 | POST | `/api/account/key` | No | Signs in with the owner's key. Body: `challenge`, `key` (public) and `signature`, both in hex |
-| POST | `/api/account/password` | Yes | Changes the password and ends every other session. Body: `password`, `next` |
+| POST | `/api/account/password` | Yes | Changes the password and ends every other session of this person. Body: `password`, `next` |
 | POST | `/api/account/sign-out` | Yes | Ends this session |
 
 The key signs the `Host` header, a line break and the challenge, with ML-DSA-65 and the context `quantum-safe-treasury-v1/sign-in`. [`examples/session.ts`](../examples/session.ts) does both ways.
 
+### The team
+
+For admins, and only when Supabase Auth keeps the people. Otherwise the answer is 404.
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/team` | `people`: each with `id`, `email`, `role` (`null` for no access), `isPending` and `isYou` |
+| POST | `/api/team/invite` | A new person. Body: `email`, `role`. Answers with the `token` for `/dashboard#join=<token>` |
+| POST | `/api/team/link` | A new link for someone who lost the invitation or the password. Body: `id`. Answers like the one above |
+| POST | `/api/team/role` | Body: `id`, `role`. Ends the person's sessions |
+| POST | `/api/team/remove` | Deletes the person. Body: `id`. Ends their sessions |
+
 ## Endpoints
 
-All of them need a session. The one exception is a freeze through `/api/owner`: signed by the owner and not used before, it works without.
+All of them need a session. A viewer's opens only the ones with `GET`. The one exception is a freeze through `/api/owner`: signed by the owner and not used before, it works without.
 
 | Method | Path | Purpose | Needs |
 |---|---|---|---|
@@ -48,7 +61,7 @@ All of them need a session. The one exception is a freeze through `/api/owner`: 
 
 `call` is `InvokeContractArgs` and `auth` is `SorobanAuthorizationEntry`, both as XDR in base64. `/api/owner` accepts only the owner functions of the treasury and its purse, and USDC transfers out of the treasury, but not to the treasury itself or to the USDC contract. A new key for the agent has to be one that this server made, or the answer is 409. `/api/request` has the same rules.
 
-`/api/pay` needs no signature, because it uses the agent's key. So every session can make the agent buy from approved payees, inside the purse's limits. `purse` in `/api/state` holds the purse's address, balance, limits, payees and last 20 payments.
+`/api/pay` needs no signature, because it uses the agent's key. So every admin's session can make the agent buy from approved payees, inside the purse's limits. `purse` in `/api/state` holds the purse's address, balance, limits, payees and last 20 payments.
 
 ## Errors
 
@@ -58,7 +71,7 @@ Every error is `{ "error": "..." }`.
 |---|---|
 | 400 | Something in the body is wrong, or the call is not one that the server passes on |
 | 401 | No session, or it has ended |
-| 403 | A wrong password, setup code or key, or a request from another site |
+| 403 | A wrong password, setup code, key or link, something only an admin may do, or a request from another site |
 | 404 | No such route |
 | 409 | No treasury or purse yet, or there already is one. Another payment is running. Also a withdrawal that was sent before: the text says how that ended |
 | 413, 415 | The body is too large, or not JSON |
@@ -66,3 +79,4 @@ Every error is `{ "error": "..." }`.
 | 422 | The contract or the network refused the call. The text is the reason, such as `OverDailyLimit`. From `/api/pay`, also why nothing was bought, in words for the person |
 | 429 | Too many wrong passwords. The text says how long to wait |
 | 500 | A fault in the server or a service it needs. The server's log has the details |
+| 502, 503 | Supabase Auth refused something, or did not answer. Only with a team |

@@ -1,5 +1,5 @@
 // Signing in to this server. That shows the dashboard and never moves money, which takes the owner key.
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
@@ -25,6 +25,10 @@ const FORMS = {
     ["again", "Password again", "new-password"],
   ] },
   in: { path: "sign-in", button: "Sign in", fields: [["name", "Name", "username"], ["password", "Password", "current-password"]] },
+  join: { path: "join", button: "Save and sign in", fields: [
+    ["next", "Password", "new-password", `At least ${SHORTEST} characters. A few random words work well.`],
+    ["again", "Password again", "new-password"],
+  ] },
   change: { path: "password", button: "Change password", done: "Password changed. Every other browser is signed out.", fields: [
     ["password", "Current password", "current-password"],
     ["next", "New password", "new-password", `At least ${SHORTEST} characters. A few random words work well.`],
@@ -32,8 +36,10 @@ const FORMS = {
   ] },
 } satisfies Record<string, Form>;
 
-function useForm(ask: keyof typeof FORMS, refresh: () => Promise<void>, onDone?: () => void) {
-  const { path, button, done, fields }: Form = FORMS[ask];
+/** In a team the name is an email address. `token` comes from the link that opened the page. */
+function useForm(ask: keyof typeof FORMS, refresh: () => Promise<void>, { onDone, isTeam, token }: { onDone?: () => void; isTeam?: boolean; token?: string } = {}) {
+  const { path, button, done, fields: all }: Form = FORMS[ask];
+  const fields = all.map((field): Form["fields"][number] => (isTeam && field[0] === "name" ? ["name", "Email", "username"] : field));
   const { busy, act, trouble } = useAct(refresh);
   const form = useRef<HTMLFormElement>(null);
   const [typed, setTyped] = useState<Partial<Record<Field, string>>>({});
@@ -55,8 +61,8 @@ function useForm(ask: keyof typeof FORMS, refresh: () => Promise<void>, onDone?:
     const { code, name, password, next } = typed;
     let refused = "";
     const isDone = await act(async () => {
-      await api(`account/${path}`, ask === "up" ? { code, name, password: next } : { name, password, next }).catch((error) => {
-        if (error.status === 403) refused = ask === "change" ? "This is not your current password." : error.message;
+      await api(`account/${path}`, ask === "up" ? { code, name, password: next } : ask === "join" ? { token, password: next } : { name, password, next }).catch((error) => {
+        if (error.status === 403 && ask !== "join") refused = ask === "change" ? "This is not your current password." : error.message;
         throw error;
       });
     }, done);
@@ -88,15 +94,16 @@ function useForm(ask: keyof typeof FORMS, refresh: () => Promise<void>, onDone?:
 }
 
 /** What someone without a session sees. The first person signs up, and after that there is only signing in. */
-export function SignedOut({ isNew, isExpired, refresh }: { isNew: boolean; isExpired: boolean; refresh: () => Promise<void> }) {
-  const { form, submit, inputs, send, trouble } = useForm(isNew ? "up" : "in", refresh);
+export function SignedOut({ isNew, isTeam, isExpired, refresh }: { isNew: boolean; isTeam: boolean; isExpired: boolean; refresh: () => Promise<void> }) {
+  const { form, submit, inputs, send, trouble } = useForm(isNew ? "up" : "in", refresh, { isTeam });
   return (
     <Card padding={6} className="door">
       <form className="form" ref={form} onSubmit={submit} noValidate>
         <VStack gap={2}>
           <Heading level={1} id="title" tabIndex={-1}>{isNew ? "Create your account" : "Sign in"}</Heading>
           <About>
-            {isNew ? "This server has one account, and it is yours. It shows you the dashboard. Moving money still takes your owner key."
+            {isNew ? `${isTeam ? "You become the first admin of this server, and can invite others then" : "This server has one account, and it is yours"}. It shows you the dashboard. Moving money still takes your owner key.`
+              : isTeam ? "This opens the dashboard. Moving money still takes the owner key."
               : "This opens the dashboard. Moving money still takes your owner key."}
           </About>
         </VStack>
@@ -104,7 +111,28 @@ export function SignedOut({ isNew, isExpired, refresh }: { isNew: boolean; isExp
         {inputs}
         {send}
         {trouble}
-        {!isNew && <Text type="supporting" color="secondary" display="block">Forgot the password? Whoever runs the server can <Link href="/docs#run/password" type="supporting" hasUnderline>reset it</Link>.</Text>}
+        {!isNew && <Text type="supporting" color="secondary" display="block">
+          Forgot the password? {isTeam ? "An admin can give you a link for a new one." : <>Whoever runs the server can <Link href="/docs#run/password" type="supporting" hasUnderline>reset it</Link>.</>}
+        </Text>}
+      </form>
+    </Card>
+  );
+}
+
+/** What a link from an admin opens, for a first password or a new one. */
+export function Join({ token, onDone }: { token: string; onDone: () => Promise<void> }) {
+  const { form, submit, inputs, send, trouble } = useForm("join", onDone, { token });
+  return (
+    <Card padding={6} className="door">
+      <form className="form" ref={form} onSubmit={submit} noValidate>
+        <VStack gap={2}>
+          <Heading level={1} id="title" tabIndex={-1}>Choose your password</Heading>
+          <About>An admin gave you access to this treasury's dashboard. Moving money still takes the owner key.</About>
+        </VStack>
+        {inputs}
+        {send}
+        {trouble}
+        <Text type="supporting" color="secondary" display="block">Did you choose one already? <Link href="/dashboard" type="supporting" hasUnderline>Sign in</Link>.</Text>
       </form>
     </Card>
   );
@@ -123,7 +151,7 @@ export function SignOut() {
 
 function ChangePassword({ name, onClose }: { name: string; onClose: () => void }) {
   const { refresh } = useTreasury();
-  const { form, submit, inputs, send, trouble } = useForm("change", refresh, onClose);
+  const { form, submit, inputs, send, trouble } = useForm("change", refresh, { onDone: onClose });
   return (
     <Dialog isOpen onOpenChange={onClose} width={480}>
       <form ref={form} onSubmit={submit} noValidate>
@@ -156,20 +184,18 @@ function ChangePassword({ name, onClose }: { name: string; onClose: () => void }
 }
 
 export function AccountSettings() {
-  const { mine, locked } = useTreasury();
-  const [name, setName] = useState("");
+  const { mine, locked, account: { name, team, role } } = useTreasury();
   const [isOpen, setOpen] = useState(false);
-  useEffect(() => void api<{ name: string }>("account").then((account) => setName(account.name), () => {}), []);
   return (
     <Group title="Account" about={<About>Signing in shows this dashboard. It can't move money: that takes your owner key.</About>}>
       <Row
-        label={name ? `Signed in as ${name}` : "Signed in"}
+        label={name ? `Signed in as ${name}${team ? `, ${role}` : ""}` : "Signed in with the owner key"}
         note={(mine || locked) && (hasPassword() ? "Signing out locks your owner key, which stays in this browser."
           : "Your owner key stays in this browser when you sign out. On a shared computer, remove it in Profile.")}
         end={<SignOut />}
       />
-      <Row label="Password" note="The one you sign in with, not the one for your key." end={<Button label="Change password" size="sm" onClick={() => setOpen(true)} />} />
-      {isOpen && <ChangePassword name={name} onClose={() => setOpen(false)} />}
+      {name && <Row label="Password" note="The one you sign in with, not the one for your key." end={<Button label="Change password" size="sm" onClick={() => setOpen(true)} />} />}
+      {isOpen && name && <ChangePassword name={name} onClose={() => setOpen(false)} />}
     </Group>
   );
 }

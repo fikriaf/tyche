@@ -54,6 +54,7 @@ jobs:
         with: { node-version: 24 }
       - run: npm ci
       - run: npm run check
+      - run: npm run check:team # with the real Supabase Auth in Docker
       - run: npm run build -w frontend
 
   signer:

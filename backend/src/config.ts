@@ -56,6 +56,10 @@ const COPIES: Record<string, string> = { Base: "http://localhost:8545", Ethereum
 const domain = env.DOMAIN?.trim().toLowerCase() || undefined;
 if (domain && !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(domain)) throw new Error("DOMAIN must be a name such as treasury.example.com, without https:// or a port");
 
+const auth = env.SUPABASE_AUTH_URL?.trim().replace(/\/+$/, ""), key = env.SUPABASE_SERVICE_KEY?.trim();
+if (!auth !== !key) throw new Error("Set both SUPABASE_AUTH_URL and SUPABASE_SERVICE_KEY, or neither");
+if (auth && !/^https?:\/\/[^\s?#@]+$/.test(auth)) throw new Error("SUPABASE_AUTH_URL must be an address such as http://supabase-auth:9999");
+
 export const config = {
   local,
   network,
@@ -65,6 +69,8 @@ export const config = {
   host: env.HOST || "127.0.0.1",
   /** The name in the https address, when a proxy in front speaks https. Then it also tells who asks. */
   domain,
+  /** Supabase Auth, which keeps the people who share this server. Without it there is one account, in a file. */
+  team: auth && key ? { url: auth, key } : undefined,
   port: Number(env.PORT || 4000),
   wallets,
   /** By chain number, for all chains: money can still be on its way to one that has no wallet any more. */

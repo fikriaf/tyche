@@ -5,7 +5,7 @@ import { extname, join, resolve } from "node:path";
 import { brotliCompressSync, constants } from "node:zlib";
 import { Address, Keypair, nativeToScVal, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { getEstimatedLedgerCloseTimeSeconds } from "@x402/stellar";
-import { OPEN, accountRoutes, hasSession, keepSessionsOf, setupCode } from "./account.ts";
+import { OPEN, accountRoutes, announce, keepSessionsOf, mayAsk, whoIs } from "./account.ts";
 import { PERIODS, books, facts, isQuiet, plainly, report, type Period } from "./accountant.ts";
 import { LAG, advise, fate, plan, whose, type Advice, type Decision, type View } from "./agent.ts";
 import * as chain from "./chain.ts";
@@ -600,7 +600,7 @@ const ENDED = {
     + "Look up the address first. Only if the money is not there, do it again.",
 };
 
-/** Every route needs a session, unless `OPEN` in account.ts lists it. */
+/** Every route needs a session, unless `OPEN` in account.ts lists it. `mayAsk` there says what each role may do. */
 export const routes: Record<string, (body: any, req: IncomingMessage, res: ServerResponse) => Promise<unknown>> = {
   ...accountRoutes(async (key) => Boolean(saved.treasury) && (await ownerNow()) === toHex(keyHash(fromHex(key)))),
   async "GET /api/state"() {
@@ -887,7 +887,11 @@ async function handle(req: IncomingMessage, res: ServerResponse) {
       // Other sites, and other servers on this computer, whose pages the browser counts as the same site.
       if (["cross-site", "same-site"].includes(String(req.headers["sec-fetch-site"]))) throw new BadRequest("not from another site", 403);
       const body = req.method === "POST" ? await readJson(req) : {};
-      if (!OPEN.includes(route) && !hasSession(req) && !(await isFreeze(route, body))) throw new BadRequest("Sign in first.", 401);
+      if (!OPEN.includes(route) && !(await isFreeze(route, body))) {
+        const who = await whoIs(req);
+        if (!who) throw new BadRequest("Sign in first.", 401);
+        if (!mayAsk(who.role, route)) throw new BadRequest("You can look at this treasury, but not change it. Ask an admin.", 403);
+      }
       return reply(200, await routes[route](body, req, res));
     }
     if (req.method !== "GET" || path.startsWith("/api/")) return reply(404, { error: "not found" });
@@ -926,6 +930,7 @@ if (config.local) {
 }
 createServer(handle).listen(config.port, config.host, () => {
   console.log(`Quantum-safe treasury (${config.network}) on http://${config.host}:${config.port}`);
-  if (setupCode) console.log(`No account yet. Open the dashboard and sign up with this one-time code: ${setupCode}`);
+  // The agent works on while the sign-in service is away. The dashboard asks again.
+  announce().catch((error) => console.error(error.message));
   loop();
 });

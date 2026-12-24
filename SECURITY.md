@@ -86,13 +86,26 @@ The model was also attacked on purpose ([`injection.test.ts`](backend/test/injec
 
 Signing in decides who may look and ask. It is no part of what protects the money: the contract does not know about it.
 
-- **Every route needs a session** except the five that open one. One check in front of all of them says so, and [`account.test.ts`](backend/test/account.test.ts) goes through every route.
+- **Every route needs a session** except the six that open one. One check in front of all of them says so, and [`account.test.ts`](backend/test/account.test.ts) goes through every route.
 - **The first sign up takes a one-time code** of 80 random bits that only the server's log shows. After that there is no second sign up.
 - **Passwords** are stored with scrypt (64 MB, a salt of their own), in `.local/<network>-account.json`, which only the server's user can read. They have 12 to 256 characters.
 - **A session** is a random 256-bit token in a cookie that scripts can't read and other sites can't send. The server keeps only its hash, in memory. It ends after a day without use, after a week, at sign out, when the server restarts, and in every other browser when the password changes.
 - **Guessing:** after five wrong passwords an address waits a minute per try. A browser that signed in before has a count of its own, and the owner key none, so a stranger's guesses don't lock you out there. A new browser behind the same address does wait.
 - **The owner key signs in** with a context string of its own (`quantum-safe-treasury-v1/sign-in`), over a challenge that works once, for a minute and only for that server's address. The server takes only its own address, `localhost` or the name in `HOST`, so another server can't pass a sign-in on. The contract refuses such a signature, and an owner's order does not sign in.
 - **A freeze needs no session,** so that a lost password never delays it. The server passes on a freeze that the owner signed and that Stellar still takes. It passes on nothing else without a session: signatures that were used are public, and sending an old one again could make a new freeze look done.
+
+With [a team](README.md#a-team), Supabase Auth keeps the people and their passwords:
+
+- **The browser never talks to Supabase.** This server asks it, and gives out sessions of its own. It takes no token of Supabase's, so Supabase needs no address on the internet.
+- **Someone's role is in `app_metadata`,** which only the service key can write. Whoever is in Supabase without a role has no access here. Nobody can be invited while sign-ups are open there, because a stranger could sign up with the invited address first. Don't open them later either.
+- **Viewers may only read,** and can't see the team. The same check in front of all routes says so, and [`team.test.ts`](backend/test/supabase/team.test.ts) goes through every route that changes something.
+- **A session ends** at once with a new role, a new password or a removal here, also when Supabase's answer is lost, and a sign-in that was under way opens nothing. It ends within a minute when someone is shut out or loses the role in Supabase itself. A password that is changed there ends no session here. While Supabase does not answer, sessions go on for five minutes. The owner's key signs in without Supabase, a freeze needs no session, and the agent and its alarm don't need Supabase at all.
+- **A link for a password is a password.** Whoever opens it first gets in, so send it in a private message. It works once, and a newer one replaces it. It is behind a `#`, which browsers don't send to any server.
+- **Admins trust each other.** One can make a link for another's password and sign in as them. Nobody can change their own role, so one admin is always left.
+- **Guessing** is counted per address, and a browser's own count is good for one person. Someone with an account gets no more guesses at the others than a stranger. A refusal takes half a second, whether the address has an account or not. Made-up links are counted the same way.
+- **`SUPABASE_SERVICE_KEY` opens the dashboard for whoever has it,** and so does Supabase's database. That person sees everything and can ask for changes, but can't move money.
+
+The server writes down who signed in and who changed what, in a [file of its own](document/risks.md#the-activity-file). [Risks and controls](document/risks.md) lists what is open. [Privacy](document/privacy.md) says what is kept about people, and what stays after someone is removed.
 
 What it does not protect against: someone who controls the server or its files, someone who reads your traffic because the server is reached over plain http, and a page that was tampered with.
 
@@ -120,8 +133,8 @@ What it does not protect against: someone who controls the server or its files, 
 - **Approve wallets only with the page or the signer app.** They refuse a chain they don't know and an address in another chain's format. The contract accepts any 32 bytes, because it does not know every chain's format. The EVM chains share one format, so compare the chain's name too.
 - **A Solana address has no checksum.** The owner approves the wallet's USDC token account, which the dashboard shows next to the wallet. The signer app can't work out whose account it is, so compare it with an explorer before you sign.
 - **Changing the owner's key needs a script.** The contract can do it, but neither app has a button.
-- **There is one account, without roles or a second factor.** People who share it can't be told apart. Wrong passwords are counted in memory, so a restart forgets them.
-- **The server does not speak https.** If you must reach it from another computer, put a proxy with https in front that keeps the `Host` header, and set `HOST` to its name, which is also where the server then listens. All visitors then share the proxy's address, and with it one count of wrong passwords.
+- **Signing in has no second factor.** Without a team there is one account, and people who share it can't be told apart. Wrong passwords are counted in memory, so a restart forgets them.
+- **The server does not speak https.** If you must reach it from another computer, put a proxy with https in front that keeps the `Host` header, and set `DOMAIN` to its name ([Deployment](document/deployment.md#on-a-server)). With `DOMAIN` set, the server believes the proxy about who asks, so nobody else may reach its port.
 
 ## In an emergency
 
@@ -135,6 +148,14 @@ What it does not protect against: someone who controls the server or its files, 
 An owner signature that was never used works for about five minutes, even if sending it failed. So if you signed an unfreeze or new limits just before you froze, whoever has that signature can undo the freeze. Changing the agent's key makes that harmless. Look at the page again after five minutes.
 
 If the page can't freeze because the account that pays the fees is empty, send XLM to that account. Its address is `sponsor` in `/api/state`, which opens in a browser that is signed in.
+
+**The server is gone, or you can't trust it:** you don't need it. With the owner key and nothing else, [`examples/alone.ts`](examples/alone.ts) asks Stellar directly:
+
+```bash
+node examples/alone.ts <key file> <treasury> withdraw-all <Stellar address>
+```
+
+`look` and `freeze` work the same way. The key file is the backup from the page, or a text file with the recovery code of the signer app. The treasury's address is in the signer app. Write it down somewhere else too. The receiving account has to be able to take USDC. Money in the purse stays there: this script does not take it back.
 
 **You may have lost control of the owner's key:** freeze, then withdraw everything to an account with a new key, before someone else does. The treasury can't be saved by waiting.
 

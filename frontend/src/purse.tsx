@@ -12,7 +12,7 @@ import { About, Address, AmountInput, Group, Row, Setting, useAct, useTreasury }
 import { buy, createPurse, exact, plain, setPayee, setPurseLimits, takeBack, units, withdrawal, type Live, type Purse } from "./treasury.ts";
 
 export function PursePage() {
-  const { state, refresh } = useTreasury();
+  const { state, account, refresh } = useTreasury();
   const { busy, act, trouble } = useAct(refresh);
   const { purse } = state;
   if (purse) return <Open state={state} purse={purse} />;
@@ -25,7 +25,7 @@ export function PursePage() {
         These payments never come out of the treasury.
       </About>
     }>
-      <Button label="Create the purse" variant="primary" isLoading={busy} onClick={() => act(createPurse, "Purse created.")} />
+      <Button label="Create the purse" variant="primary" isDisabled={account.role === "viewer"} isLoading={busy} onClick={() => act(createPurse, "Purse created.")} />
       <About>It starts empty and without payees, so the agent can't pay anyone yet.</About>
       {trouble}
     </Setting>
@@ -41,7 +41,7 @@ type Limit = (typeof LIMITS)[number][0];
 const wordsOf = (address: string) => new URL(address).pathname.slice(1).replaceAll("-", " ").replace(/^./, (c) => c.toUpperCase());
 
 function Open({ state, purse }: { state: Live; purse: Purse }) {
-  const { canAct, refresh } = useTreasury();
+  const { account, canAct, refresh } = useTreasury();
   const money = useAct(refresh), limits = useAct(refresh), payees = useAct(refresh), shop = useAct(refresh);
   const [amount, setAmount] = useState("");
   const [payee, setPayeeText] = useState("");
@@ -154,14 +154,14 @@ function Open({ state, purse }: { state: Live; purse: Purse }) {
       }>
         <Form onSubmit={() => pay(url.trim())}>
           <TextInput label="Web address" value={url} onChange={setUrl} autoComplete="off" hasSpellCheck={false} width="100%" />
-          <Button label="Get it" type="submit" variant="primary" isDisabled={!url} isLoading={shop.busy} />
+          <Button label="Get it" type="submit" variant="primary" isDisabled={!url || account.role === "viewer"} isLoading={shop.busy} />
         </Form>
         {demo && (
           <VStack gap={2} hAlign="start">
             <About>The test shop on this local network sells data for test money:</About>
             <HStack gap={2} wrap="wrap">
               {demo.urls.map((address) => (
-                <Button key={address} label={wordsOf(address)} size="sm" isDisabled={shop.busy} onClick={() => {
+                <Button key={address} label={wordsOf(address)} size="sm" isDisabled={shop.busy || account.role === "viewer"} onClick={() => {
                   setUrl(address);
                   pay(address);
                 }} />

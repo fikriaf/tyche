@@ -1,6 +1,7 @@
 // The developer portal: running a server, signing calls and ready-made scripts.
 import { Banner } from "@astryxdesign/core/Banner";
 import { ArrowLeftRight, KeyRound, Landmark, Server, Wallet } from "lucide-react";
+import alone from "../../../examples/alone.ts?raw";
 import owner from "../../../examples/owner.ts?raw";
 import session from "../../../examples/session.ts?raw";
 import table from "../../../examples/export.ts?raw";
@@ -112,8 +113,20 @@ export const developers: Record<string, Page> = {
           </P>
         </>
       ) },
+      { id: "team", title: "Share it with a team", body: (
+        <>
+          <P>
+            Set <C>SUPABASE_AUTH_URL</C> and <C>SUPABASE_SERVICE_KEY</C>, and Supabase Auth keeps the people who share this
+            server. The code in the server's log then makes the first admin. Admins invite others on the Access page and
+            hand over a link that works once. Admins can ask the owner for changes, and viewers only look. Moving money
+            still takes the owner key.
+          </P>
+          <P>Only this server needs to reach Supabase. Give it a Supabase of its own, without sign-ups and without an address on the internet.</P>
+        </>
+      ) },
       { id: "password", title: "Reset the sign-in password", body: (
         <>
+          <P>In a team, an admin makes a link for a new password on the Access page. With one account it takes the server's files.</P>
           <P>
             Whoever controls the server's files can do this. Stop the server, delete the account's file and start the
             server again. It prints a new setup code for signing up. The treasury, the agent and your owner key stay as
@@ -165,6 +178,8 @@ export const developers: Record<string, Page> = {
             [<C>AI_MAX_RETRIES</C>, "How often a failed request to the model is repeated.", <C>1</C>],
             [<C>AI_MAX_CALLS</C>, "The most answers the model may give for one amount.", <C>8</C>],
             [<C>AI_MAX_TOKENS</C>, "The longest answer, in tokens.", <C>4000</C>],
+            [<C>SUPABASE_AUTH_URL</C>, <>Where Supabase Auth is, for a <A href="#run/team">team</A>.</>, "empty"],
+            [<C>SUPABASE_SERVICE_KEY</C>, "Secret. Supabase's service key.", "empty"],
             [<C>DOMAIN</C>, <>The server's name on the internet, such as <C>treasury.example.com</C>, when a proxy in front speaks https.</>, "empty"],
             [<><C>HOST</C>, <C>PORT</C></>, "Where the server listens.", <><C>127.0.0.1</C>, <C>4000</C></>],
           ]} />
@@ -310,6 +325,9 @@ console.log(await answer.json());`}</Code>
 node examples/owner.ts treasury-owner-key.json limits 100 250 400
 node examples/owner.ts treasury-owner-key.json withdraw 25.5 G…`}</Code>
           <Code label="examples/owner.ts" lang="ts">{owner.trimEnd()}</Code>
+          <P>When the server is gone, this one freezes the treasury or takes all the money out. It needs the owner key and the treasury's address, and asks Stellar directly.</P>
+          <Code label="Terminal">node examples/alone.ts treasury-owner-key.json C… withdraw-all G…</Code>
+          <Code label="examples/alone.ts" lang="ts">{alone.trimEnd()}</Code>
         </>
       ) },
     ],

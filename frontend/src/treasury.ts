@@ -204,6 +204,10 @@ for (const event of ["pointerdown", "keydown"]) globalThis.addEventListener?.(ev
 /** Without this the page's own questions would keep the session open after the person has left. */
 const isIdle = () => Date.now() - touched > 60_000;
 
+export type Role = "admin" | "viewer";
+/** With a role there is a session. The owner's key has no name. */
+export interface Account { exists: boolean; team: boolean; name?: string; role?: Role }
+
 export async function api<T = unknown>(path: string, body?: unknown): Promise<T> {
   const res = await fetch(`/api/${path}${body !== undefined || !isIdle() ? "" : path.includes("?") ? "&idle" : "?idle"}`, body === undefined ? { signal: AbortSignal.timeout(30_000) } : {
     method: "POST",

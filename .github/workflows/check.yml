@@ -55,6 +55,7 @@ jobs:
       - run: npm ci
       - run: npm run check
         env: { OPENROUTER_API_KEY: "" }
+      - run: npm run check:team # with the real Supabase Auth in Docker
       - run: npm run build -w frontend
         env: { OPENROUTER_API_KEY: "" }
 

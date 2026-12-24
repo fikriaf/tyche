@@ -19,6 +19,9 @@ WORKDIR /app
 COPY --from=app /app .
 COPY smart-contract/circle smart-contract/circle
 COPY --from=contract /build/target/wasm32v1-none/release/*.wasm smart-contract/target/wasm32v1-none/release/
-RUN mkdir .local && chown node .local
+# npm is only for building, and brings packages of its own with known flaws.
+RUN mkdir .local && chown node .local && rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx
 USER node
+HEALTHCHECK --interval=30s --timeout=5s --start-period=180s --start-interval=2s \
+  CMD ["node", "-e", "fetch(`http://127.0.0.1:${process.env.PORT || 4000}/robots.txt`).then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
 CMD ["node", "backend/src/server.ts"]

@@ -31,8 +31,8 @@ What we have not seen elsewhere is the combination, and one rule that follows fr
 | Must work for the demo | Later | Not doing |
 |---|---|---|
 | Treasury contract with ML-DSA keys and limits | Bringing money back from other chains | LayerZero and Axelar |
-| Agent that tops up one wallet per chain over Circle's CCTP | Several accounts per server, email alerts | An upgrade function in the contract |
-| Dashboard, and a signer app for the owner's key | A button that changes the owner's key | Hosting it for others: a server has one account and one treasury |
+| Agent that tops up one wallet per chain over Circle's CCTP | Email alerts and invitations by email, a second factor | An upgrade function in the contract |
+| Dashboard for one person or a team, and a signer app for the owner's key | A button that changes the owner's key | Hosting it for others: a server has one treasury |
 | A purse from which the agent pays for web services over x402 | Paying over x402 on testnet and mainnet | |
 | Freeze by the owner, and by the agent after a theft | A professional audit, then mainnet | Letting the AI model choose an address |
 

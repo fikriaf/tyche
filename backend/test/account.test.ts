@@ -1,147 +1,15 @@
-// Without a session the server says nothing and does nothing. Real requests against the real server, whose clock
-// can be moved. Only Stellar is a stand-in, which knows one treasury.
+// Without a session the server says nothing and does nothing. Real requests against the real server (app.ts).
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { createServer, request, type IncomingHttpHeaders } from "node:http";
-import type { AddressInfo } from "node:net";
-import { join, resolve } from "node:path";
+import { readFileSync, rmSync, statSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { ml_dsa65 } from "@noble/post-quantum/ml-dsa.js";
-import { Address, Keypair, Networks, SorobanDataBuilder, StrKey, TransactionBuilder, nativeToScVal, xdr } from "@stellar/stellar-sdk";
-import { calls, fromHex, invokeArgs, keyFromSeed, keyHash, signCall, signIn, toHex, type Key } from "../src/treasury.ts";
+import { Networks } from "@stellar/stellar-sdk";
+import { calls, fromHex, invokeArgs, signCall, signIn, toHex, type Key } from "../src/treasury.ts";
+import {
+  App, DAY, HOUR, KNOWN, MINUTE, SESSION, contract, cookies, host, isIn, listen, me, owner, rpc, signInTo, signUp, stranger, treasury, withKey, type Headers,
+} from "./app.ts";
 
-const contract = (n: number) => StrKey.encodeContract(new Uint8Array(32).fill(n));
-const treasury = contract(1);
-const owner = keyFromSeed(new Uint8Array(32).fill(7)), stranger = keyFromSeed(new Uint8Array(32).fill(8));
-const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
-
-// ---------- Stellar ----------
-
-const status = nativeToScVal({
-  owner: keyHash(owner.publicKey), agent: new Uint8Array(32).fill(9), usdc: new Address(contract(2)), messenger: new Address(contract(3)),
-  policy: { per_transfer: 0n, per_day: 0n, max_exposure: 0n, max_fee: 0n },
-  usage: { day: 0n, sent_today: 0n, exposure: 0n, returned: 0n, transfers: 0n }, frozen: false,
-});
-const account = "AAAAAAAAAAAyfhQkzVjUmAgGBCyYWgkd3noTeZLWHlXNOHxi+UV4mQAAABdIbolmAAArrwAAAAgAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAIAAAAAAAAAAAAAAAAAAAADAAAAAAAALA4AAAAAaytp2g==";
-const zeros = (length: number) => Buffer.alloc(length).toString("base64");
-const rpc = createServer(async (req, res) => {
-  let body = "";
-  for await (const chunk of req) body += chunk;
-  const { id, method, params } = JSON.parse(body);
-  const isStatus = () => {
-    const { func } = (TransactionBuilder.fromXdr(params.transaction, Networks.STANDALONE) as any).operations[0];
-    return String(func.invokeContract.functionName) === "status";
-  };
-  const result = method === "getLedgerEntries" ? { latestLedger: 1_000, entries: [{ key: params.keys[0], xdr: account }] }
-    : method === "getLatestLedger" ? { id: "", protocolVersion: 30, sequence: 1_000, headerXdr: zeros(324), metadataXdr: zeros(412) } : {
-    latestLedger: 1_000, minResourceFee: "1", transactionData: new SorobanDataBuilder().build().toXdr("base64"),
-    results: [{ auth: [], xdr: (method === "simulateTransaction" && isStatus() ? status : xdr.ScVal.scvVoid()).toXdr("base64") }],
-  };
-  res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id, result }));
-});
-
-// ---------- the app's server, in a process of its own ----------
-
-const folder = resolve(import.meta.dirname, "../../.local");
-const src = new URL("../src/", import.meta.url);
-const listen = (server: ReturnType<typeof createServer>) =>
-  new Promise<number>((done) => server.listen(0, "127.0.0.1", () => done((server.address() as AddressInfo).port)));
-
-type Headers = Record<string, string>;
-interface Reply { code: number; body: any; headers: IncomingHttpHeaders }
-
-class App {
-  port = 0;
-  said = "";
-  routes: string[] = [];
-  process!: ChildProcess;
-  readonly network: string;
-  readonly domain?: string;
-  constructor(name: string, hasTreasury: boolean, domain?: string) {
-    this.domain = domain;
-    this.network = `test-${name}-${process.pid}`;
-    mkdirSync(folder, { recursive: true });
-    writeFileSync(this.file(), JSON.stringify({
-      sponsor: Keypair.random().secret(), agentSeed: "00".repeat(32), wallets: [], transfers: [], ...(hasTreasury && { treasury }),
-    }));
-  }
-  file = (end = "") => join(folder, `${this.network}${end}.json`);
-
-  async start() {
-    if (!this.port) {
-      const free = createServer();
-      this.port = await listen(free);
-      await new Promise((done) => free.close(done));
-    }
-    this.said = "";
-    this.process = spawn(process.execPath, ["--input-type=module", "-e", `
-      const real = Date.now;
-      let later = 0;
-      Date.now = () => real() + later;
-      process.on("message", (ms) => {
-        later += ms;
-        process.send(process.cpuUsage().user / 1_000);
-      });
-      const { config } = await import("${src}config.ts");
-      Object.assign(config, {
-        rpcUrl: "http://127.0.0.1:${(rpc.address() as AddressInfo).port}", port: ${this.port}, network: "${this.network}", everyMs: 1e9,
-      });
-      await import("${src}chain.ts"); // the last to need config.local, for plain http
-      config.local = false;
-      const { routes } = await import("${src}server.ts");
-      process.send(Object.keys(routes ?? {}));
-    `], { env: { ...process.env, STELLAR_NETWORK: "local", DOMAIN: this.domain ?? "" }, stdio: ["ignore", "pipe", "pipe", "ipc"] });
-    const routes = new Promise<string[]>((done) => this.process.once("message", (list) => done(list as string[])));
-    await new Promise<void>((ready, fail) => {
-      for (const out of [this.process.stdout!, this.process.stderr!]) out.on("data", (text) => {
-        this.said += text;
-        if (this.said.includes("on http://")) ready();
-      });
-      this.process.once("exit", (code) => fail(new Error(`the server stopped: ${code} ${this.said}`)));
-    });
-    this.routes = await routes;
-  }
-  async stop() {
-    const ended = new Promise((done) => this.process.once("exit", done));
-    this.process.kill("SIGKILL");
-    await ended;
-  }
-  /** Moves the server's clock, and tells how many ms it has computed so far. */
-  wait = (ms: number) => new Promise<number>((done) => {
-    this.process.once("message", (used) => done(used as number));
-    this.process.send(ms);
-  });
-  code = () => this.said.match(/one-time code: ([0-9a-f-]+)/)?.[1];
-
-  ask(route: string, body: unknown = {}, headers: Headers = {}) {
-    const [method, path] = route.split(" ");
-    return new Promise<Reply>((done, fail) => {
-      const call = request({ port: this.port, method, path, headers: { host: host(this), ...(method === "POST" && { "content-type": "application/json" }), ...headers } }, async (res) => {
-        let text = "";
-        for await (const chunk of res) text += chunk;
-        done({ code: res.statusCode!, body: JSON.parse(text), headers: res.headers });
-      }).on("error", fail);
-      call.end(method === "POST" ? JSON.stringify(body) : undefined);
-    });
-  }
-}
-
-/** What a browser would send back. */
-const cookies = (reply: Reply, only = /./): Headers =>
-  ({ cookie: (reply.headers["set-cookie"] ?? []).map((c) => c.split(";")[0]).filter((c) => only.test(c)).join("; ") });
-const KNOWN = /known/, SESSION = /^(?!.*known)/;
-const me = { name: "Ada", password: "correct horse battery" };
-const signUp = (app: App, over: object = {}) => app.ask("POST /api/account/sign-up", { ...me, code: app.code(), ...over });
-const signInTo = (app: App, over: object = {}, headers?: Headers) => app.ask("POST /api/account/sign-in", { ...me, ...over }, headers);
-const isIn = async (app: App, headers: Headers) => (await app.ask("GET /api/state", {}, headers)).code === 200;
-const host = (app: App) => `127.0.0.1:${app.port}`;
-async function withKey(app: App, key: Key, change: (proof: ReturnType<typeof signIn>) => object = (p) => p, at = host(app)) {
-  const { challenge } = (await app.ask("GET /api/account/challenge")).body;
-  return app.ask("POST /api/account/key", change(signIn(key, at, challenge)));
-}
-
-const empty = new App("new", false), old = new App("old", true), served = new App("served", true, "treasury.example.com");
+const empty = new App("new", false), old = new App("old", true), served = new App("served", true, { DOMAIN: "treasury.example.com" });
 let session: Headers = {};
 before(async () => {
   await listen(rpc);
@@ -149,15 +17,12 @@ before(async () => {
 });
 after(() => {
   rpc.close();
-  for (const app of [empty, old, served]) {
-    app.process.kill("SIGKILL");
-    for (const end of ["", "-account"]) rmSync(app.file(end), { force: true });
-  }
+  for (const app of [empty, old, served]) app.clean();
 });
 
 // ---------- without a session ----------
 
-const OPEN = ["GET /api/account", "POST /api/account/sign-up", "POST /api/account/sign-in", "GET /api/account/challenge", "POST /api/account/key"];
+const OPEN = ["GET /api/account", "POST /api/account/sign-up", "POST /api/account/sign-in", "POST /api/account/join", "GET /api/account/challenge", "POST /api/account/key"];
 
 test("every route asks for a session, except the ones that open it", async () => {
   for (const app of [empty, old]) {
@@ -204,7 +69,7 @@ test("signing up takes the code from the server's log", async () => {
   for (const wrong of [
     { password: "elevenchars" }, { password: "x".repeat(257) }, { password: undefined }, { password: 123456789012 }, { name: " " }, { name: "n".repeat(65) },
   ]) assert.equal((await signUp(old, wrong)).code, 400, JSON.stringify(wrong));
-  assert.deepEqual((await old.ask("GET /api/account")).body, { exists: false });
+  assert.deepEqual((await old.ask("GET /api/account")).body, { exists: false, team: false });
 });
 
 test("the first sign up claims the server, and an old treasury stays as it was", async () => {
@@ -215,7 +80,7 @@ test("the first sign up claims the server, and an old treasury stays as it was",
   session = cookies(won);
   assert.equal((await old.ask("GET /api/state", {}, session)).body.treasury, treasury);
   assert.equal((await signUp(old, { name: "Eve" })).code, 409);
-  assert.deepEqual((await old.ask("GET /api/account")).body, { exists: true });
+  assert.deepEqual((await old.ask("GET /api/account")).body, { exists: true, team: false });
   assert.equal(typeof (await old.ask("GET /api/account", {}, session)).body.name, "string");
   if (won === both[1]) me.name = "Eve";
 });
@@ -397,4 +262,26 @@ test("behind a proxy: its name opens the server, and one guesser does not lock o
     assert.equal((await signInTo(served, { password: `guess number ${i}` }, from(`10.0.0.${i}, 2001:db8:1:2::${i}`))).code, 403);
   assert.equal((await signInTo(served, {}, from("2001:db8:1:2:9:9:9:9"))).code, 429);
   assert.equal((await signInTo(served, {}, from("2001:db8:1:3::1"))).code, 200);
+});
+
+test("the server writes down who did what, without anything secret", async () => {
+  await old.wait(2 * HOUR);
+  const password = "my new long password"; // from the test before
+  const session = cookies(await signInTo(old, { password })), byKey = cookies(await withKey(old, owner)), call = invokeArgs(calls.setFrozen(treasury, false)).toXdr("base64");
+  await old.ask("POST /api/request", { call }, session);
+  await old.ask("POST /api/request", { call: "junk", password: "said by mistake" }, byKey);
+  await old.ask("GET /api/state", {}, session);
+  await old.ask("POST /api/request", { call }); // a stranger
+  const lines = old.activity().slice(-4);
+  assert.deepEqual(lines.map(({ who, did, failed }) => [who, did, failed]), [
+    ["account", "signed in", undefined], ["owner key", "signed in", undefined],
+    ["account", "/api/request", undefined], ["owner key", "/api/request", true],
+  ]);
+  assert.match(lines[2].call, /unfreeze/i);
+  assert.ok(Math.abs(Date.parse(lines[0].at) - Date.now()) < 365 * DAY);
+  for (let i = 0; i < 6; i++) await signInTo(old, { password: `guess number ${i}` });
+  assert.deepEqual([old.activity().at(-1).who, old.activity().at(-1).did], ["127.0.0.1", "used up the free tries at a password or a link"]);
+  const all = JSON.stringify(old.activity());
+  for (const secret of [password, "guess number", "said by mistake", session.cookie.split("=")[1].slice(0, 20)]) assert.ok(!all.includes(secret), secret);
+  assert.equal(statSync(old.file("-activity") + "l").mode & 0o777, 0o600);
 });

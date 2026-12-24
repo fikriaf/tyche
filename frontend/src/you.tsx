@@ -19,8 +19,9 @@ import { Bot, Check, CircleAlert, CircleCheck, Eye, Minus } from "lucide-react";
 import { mayAlert } from "./alerts.ts";
 import { useMoney } from "./money.ts";
 import { both } from "./news.ts";
-import { About, Face, Group, Local, RenewAgent, Row, Setting, useAct, useTreasury } from "./parts.tsx";
+import { About, Face, Group, Local, RenewAgent, Row, Setting, useAct, useRole, useTreasury } from "./parts.tsx";
 import { pack } from "./photo.ts";
+import { Team } from "./team.tsx";
 import { change, SITES, useSettings, username, website, type Settings } from "./settings.ts";
 import {
   downloadBackup, hasApproved, hasPassword, inWallets, onItsWay, removeKey, restoreBackup, setFrozen, units, walletWords, amount,
@@ -29,7 +30,7 @@ import {
 // ---------- profile ----------
 
 export function Profile() {
-  const { state, mine, locked } = useTreasury();
+  const { state, account, mine, locked } = useTreasury();
   const settings = useSettings();
   const { name, bio, site, github, x } = settings;
   const { owner } = state.status;
@@ -45,6 +46,7 @@ export function Profile() {
           <About>
             {mine ? "You can withdraw, change the rules and freeze transfers."
               : locked ? "Unlock your key to move money or change anything."
+              : account.role === "viewer" ? "You can look at this treasury, but not change it."
               : "The owner key is not in this browser. What you choose here waits for a yes in the signer app."}{" "}
             <Link href="#access" hasUnderline>See every role</Link>
           </About>
@@ -156,7 +158,7 @@ function Checkup() {
 
 function Role() {
   const { mine, locked } = useTreasury();
-  return <Badge variant={mine ? "success" : locked ? "info" : "neutral"} label={mine ? "Owner" : locked ? "Owner, locked" : "Viewer"} />;
+  return <Badge variant={mine ? "success" : locked ? "info" : "neutral"} label={useRole()} />;
 }
 
 function Photo() {
@@ -214,7 +216,7 @@ function Details({ settings }: { settings: Settings }) {
     />
   );
   return (
-    <Setting title="About you" about={<About>Only you see this. It is saved in this browser and not sent anywhere.</About>}>
+    <Setting title="About you" about={<About>The app shows this only to you. It is saved in this browser and not sent anywhere.</About>}>
       <form className="form" onSubmit={save} noValidate>
         <TextInput label="Display name" value={draft.name} onChange={(name) => setDraft({ ...draft, name })} autoComplete="nickname" width="100%" />
         <TextArea
@@ -337,17 +339,18 @@ function RemoveKey() {
 
 // ---------- access ----------
 
-const RIGHTS: [what: string, owner: ReactNode, agent: ReactNode, viewer: ReactNode][] = [
-  ["See balances and transfers", true, true, true],
-  ["Send refills to approved wallets", false, "Inside your limits", false],
-  ["Pay for web services from the purse", "Can ask the agent", "Payees you approved, inside limits", "Can ask the agent"],
-  ["Withdraw USDC", true, false, false],
-  ["Change limits", true, false, false],
-  ["Approve a wallet", true, false, false],
-  ["Freeze transfers", true, "When someone else uses its key", false],
-  ["Unfreeze transfers", true, false, false],
-  ["Change the agent's key", true, false, false],
-  ["Record spending", true, false, false],
+const ASKS = "Can ask the owner";
+const RIGHTS: [what: string, owner: ReactNode, agent: ReactNode, admin: ReactNode, viewer: ReactNode][] = [
+  ["See balances and transfers", true, true, true, true],
+  ["Send refills to approved wallets", false, "Inside your limits", false, false],
+  ["Pay for web services from the purse", "Can ask the agent", "Payees you approved, inside limits", "Can ask the agent", false],
+  ["Withdraw USDC", true, false, ASKS, false],
+  ["Change limits", true, false, ASKS, false],
+  ["Approve a wallet", true, false, ASKS, false],
+  ["Freeze transfers", true, "When someone else uses its key", ASKS, false],
+  ["Unfreeze transfers", true, false, ASKS, false],
+  ["Change the agent's key", true, false, ASKS, false],
+  ["Record spending", true, false, ASKS, false],
 ];
 const Right = ({ of }: { of: ReactNode }) => typeof of === "string" ? <Text>{of}</Text> : (
   <span className={of ? "yes" : "no"}><Icon icon={of ? Check : Minus} /><span className="unseen">{of ? "Yes" : "No"}</span></span>
@@ -356,14 +359,16 @@ const Right = ({ of }: { of: ReactNode }) => typeof of === "string" ? <Text>{of}
 const print = (hash: string) => (hash.slice(0, 16).match(/.{4}/g) ?? []).join(" ");
 
 export function Access() {
-  const { state, canAct, mine, locked, refresh } = useTreasury();
+  const { state, account, canAct, mine, locked, refresh } = useTreasury();
   const { busy, act, trouble } = useAct(refresh);
   const { name } = useSettings();
   const { frozen, owner, agent } = state.status;
+  // Without a team everyone who signs in shares one account.
+  const roles = ["Owner", "Agent", "Admin", ...(account.team ? ["Viewer"] : [])];
   const isYou = mine || locked;
   return (
     <VStack gap={5}>
-      <Group title="Who has access" about={<About>The contract on Stellar checks these roles, so nobody can skip them, not even this app.</About>}>
+      <Group title="Who has access" about={<About>The contract on Stellar checks the owner and the agent, so nobody can skip them, not even this app.</About>}>
         <div className="row member">
           <Face size={40} />
           <VStack gap={0.5}>
@@ -389,7 +394,7 @@ export function Access() {
               value={!frozen}
               isLoading={busy}
               isDisabled={!canAct}
-              disabledMessage="Unlock your key first."
+              disabledMessage={account.role === "viewer" ? "Only an admin can change this." : "Unlock your key first."}
               onChange={(on) => void act(() => setFrozen(state, !on), on ? "Agent turned on." : "Agent turned off.")}
             />
           </div>
@@ -400,18 +405,19 @@ export function Access() {
           <span className="bubble"><Icon icon={Eye} /></span>
           <VStack gap={0.5}>
             <Text weight="semibold">{isYou ? "Anyone else who signs in" : "You, and anyone else who signs in"}</Text>
-            <Text type="supporting" color="secondary">Has the account's password but no key. What they choose here only happens if the owner signs it.</Text>
+            <Text type="supporting" color="secondary">Has a password but no key. What {account.team ? "an admin chooses" : "they choose"} here only happens if the owner signs it.</Text>
           </VStack>
-          <div className="end"><Badge variant="neutral" label="Viewer" /></div>
+          <div className="end"><Badge variant="neutral" label={account.team ? "No key" : "Admin"} /></div>
         </div>
       </Group>
+      {account.team && account.role === "admin" && <Team />}
       <Group title="What each role can do">
         <div className="scroll" tabIndex={0} role="region" aria-label="What each role can do">
           <table className="rights">
-            <thead><tr><th scope="col">Action</th><th scope="col">Owner</th><th scope="col">Agent</th><th scope="col">Viewer</th></tr></thead>
+            <thead><tr><th scope="col">Action</th>{roles.map((role) => <th key={role} scope="col">{role}</th>)}</tr></thead>
             <tbody>
-              {RIGHTS.map(([what, ...roles]) => (
-                <tr key={what}><th scope="row">{what}</th>{roles.map((right, i) => <td key={i}><Right of={right} /></td>)}</tr>
+              {RIGHTS.map(([what, ...rights]) => (
+                <tr key={what}><th scope="row">{what}</th>{roles.map((role, i) => <td key={role}><Right of={rights[i]} /></td>)}</tr>
               ))}
             </tbody>
           </table>

@@ -50,7 +50,7 @@ export const guide: Record<string, Page> = {
     parts: [
       { id: "setup", title: "Set up your treasury", body: (
         <ol className="steps">
-          <li><strong>Sign up.</strong> Open the <A href="/dashboard">dashboard</A> and enter the setup code that the server printed in its terminal or log. Pick a name and a password. There is one account per server.</li>
+          <li><strong>Sign up.</strong> Open the <A href="/dashboard">dashboard</A> and enter the setup code that the server printed in its terminal or log. Pick a name and a password. To share a server, set up a <A href="#run/team">team</A>.</li>
           <li><strong>Make your owner key.</strong> Open the <A href="#run/signer">signer app</A> and press Create a key. Write down the recovery code it shows. Nobody can make a new one for you.</li>
           <li><strong>Create the treasury.</strong> Connect the signer app to <C>{HERE}</C>, with the name and password from the first step. That takes about half a minute.</li>
           <li><strong>Approve your wallets.</strong> The <A href="/dashboard">dashboard</A> shows each address and its chain. Compare them with your own, press Approve this wallet, then sign it in the app.</li>
@@ -207,7 +207,7 @@ export const guide: Record<string, Page> = {
         <>
           <P>
             The team keeps 5,000 USDC on Stellar and pays hosting and tools from Base. One person holds the owner key in
-            the signer app. The others share the account's password. They can look at the dashboard and ask for changes, and nothing
+            the signer app. The others sign in as a <A href="#run/team">team</A>. Admins can ask for changes, viewers only look, and nothing
             happens until the owner signs.
           </P>
           <Facts head={["Limit", "Set to", "Why"]} rows={[
@@ -287,17 +287,20 @@ export const guide: Record<string, Page> = {
           and no key of yours changes that. Circle can also pause its bridge. You can still withdraw on Stellar then.
         </P>
       ) },
-      { id: "people", title: "Can several people control one treasury?", body: (
+      { id: "people", title: "Can several people use one treasury?", body: (
         <P>
-          Not yet. A treasury has one owner key and one agent. Everyone who has the account's password can look and
-          ask, but only the owner signs. The Access page shows what each role may do.
+          Yes, with a <A href="#run/team">team</A>: admins can ask for changes and viewers only look. A treasury still has one
+          owner key, and only the owner signs. The Access page shows what each role may do.
         </P>
       ) },
       { id: "data", title: "What does Tyche know about me?", body: (
         <P>
-          The name you sign in with and a scrambled form of your password are on the server. Your profile's name, line about you,
-          photo, links and settings stay in your browser. The treasury's address, payments and limits are on a public
-          network, where everyone can read them.
+          Your name or email address, your role and a scrambled form of your password are on the server, or in Supabase
+          for a team. An admin can delete you there. Supabase's own log may keep the email address. The server writes down who
+          changed what, and the IP address of someone who guesses passwords. Your profile's name, line about you, photo, links and
+          settings stay in your browser. The treasury's address, payments and limits are on a public network, where
+          everyone can read them and nobody can delete them. There are no analytics. If an AI model is set up, it only
+          gets amounts. <A href={`${REPO}/blob/main/document/privacy.md`}>The full list</A> says who else gets what.
         </P>
       ) },
       { id: "email", title: "Can I get an email when something happens?", body: (

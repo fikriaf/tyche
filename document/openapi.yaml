@@ -7,6 +7,7 @@ info:
     One server holds one treasury. The dashboard uses this same API.
 
     A session decides who may look and ask. Open one with a password or with the owner's key, and send its cookie along.
+    With a team, a viewer's session may only read, and gets 403 for everything else.
     No session moves money: changing a treasury needs a signature from its owner's key, which the server checks and then
     the contract.
 
@@ -24,6 +25,8 @@ security:
 tags:
   - name: Session
     description: Who may use this server.
+  - name: Team
+    description: The people who share this server. For admins, and only when Supabase Auth keeps them.
   - name: Read
     description: Changes nothing.
   - name: Change
@@ -40,18 +43,21 @@ paths:
       summary: Ask whether there is an account
       responses:
         "200":
-          description: Whether someone signed up. With a session also the name.
+          description: Whether someone signed up. With a session also who this is.
           content:
             application/json:
               schema:
                 type: object
-                required: [exists]
+                required: [exists, team]
                 properties:
                   exists: { type: boolean }
-                  name: { type: string }
+                  team: { type: boolean, description: Whether Supabase Auth keeps the people. }
+                  name: { type: string, description: In a team an email address. Missing when the owner's key opened the session. }
+                  role: { $ref: "#/components/schemas/Role" }
         "403": { $ref: "#/components/responses/OtherSite" }
         "421": { $ref: "#/components/responses/UnknownHost" }
         "500": { $ref: "#/components/responses/Fault" }
+        "503": { $ref: "#/components/responses/Away" }
 
   /api/account/sign-up:
     post:
@@ -59,7 +65,7 @@ paths:
       tags: [Session]
       security: [{}]
       summary: Create the account
-      description: Creates the one account of this server and signs in. It takes the setup code that only the server's log shows.
+      description: Creates the one account of this server, or the first admin of a team, and signs in. It takes the setup code that only the server's log shows. In a team the name is an email address.
       requestBody:
         required: true
         content:
@@ -98,6 +104,8 @@ paths:
         "415": { $ref: "#/components/responses/NotJson" }
         "421": { $ref: "#/components/responses/UnknownHost" }
         "500": { $ref: "#/components/responses/Fault" }
+        "502": { $ref: "#/components/responses/Broken" }
+        "503": { $ref: "#/components/responses/Away" }
 
   /api/account/sign-in:
     post:
@@ -148,6 +156,56 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
               example: { error: "Too many wrong tries. Wait 60 seconds, then try again." }
         "500": { $ref: "#/components/responses/Fault" }
+        "502": { $ref: "#/components/responses/Broken" }
+        "503": { $ref: "#/components/responses/Away" }
+
+  /api/account/join:
+    post:
+      operationId: join
+      tags: [Session]
+      security: [{}]
+      summary: Set a password with a link from an admin
+      description: Signs in, and ends every other session of this person. The link works once.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, password]
+              properties:
+                token: { type: string, example: invite.0000 }
+                password: { type: string, format: password, minLength: 12, maxLength: 72 }
+      responses:
+        "200":
+          description: Signed in.
+          headers:
+            Set-Cookie:
+              description: The session. Scripts in a page can't read it.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { type: object, maxProperties: 0 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403":
+          description: The link was used or is too old, or the request came from another site.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: "This link was used already, or it is too old. Ask an admin for a new one." }
+        "404": { $ref: "#/components/responses/NoTeam" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/NotJson" }
+        "421": { $ref: "#/components/responses/UnknownHost" }
+        "429":
+          description: Five links from this address did not work.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: "Too many wrong tries. Wait 60 seconds, then try again." }
+        "500": { $ref: "#/components/responses/Fault" }
+        "502": { $ref: "#/components/responses/Broken" }
+        "503": { $ref: "#/components/responses/Away" }
 
   /api/account/challenge:
     get:
@@ -261,6 +319,8 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
               example: { error: "Too many wrong tries. Wait 60 seconds, then try again." }
         "500": { $ref: "#/components/responses/Fault" }
+        "502": { $ref: "#/components/responses/Broken" }
+        "503": { $ref: "#/components/responses/Away" }
 
   /api/account/sign-out:
     post:
@@ -286,6 +346,202 @@ paths:
         "415": { $ref: "#/components/responses/NotJson" }
         "421": { $ref: "#/components/responses/UnknownHost" }
         "500": { $ref: "#/components/responses/Fault" }
+
+  /api/team:
+    get:
+      operationId: getTeam
+      tags: [Team]
+      summary: Who shares this server
+      responses:
+        "200":
+          description: Everyone in Supabase Auth.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [people]
+                properties:
+                  people:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, email, role, isPending, isYou]
+                      properties:
+                        id: { type: string, format: uuid }
+                        email: { type: string }
+                        role:
+                          description: Null for someone who has no access here.
+                          oneOf: [{ $ref: "#/components/schemas/Role" }, { type: "null" }]
+                        isPending: { type: boolean, description: Has not opened the invitation yet. }
+                        isYou: { type: boolean }
+        "401": { $ref: "#/components/responses/SignInFirst" }
+        "403": { $ref: "#/components/responses/AdminsOnly" }
+        "404": { $ref: "#/components/responses/NoTeam" }
+        "421": { $ref: "#/components/responses/UnknownHost" }
+        "500": { $ref: "#/components/responses/Fault" }
+        "502": { $ref: "#/components/responses/Broken" }
+        "503": { $ref: "#/components/responses/Away" }
+
+  /api/team/invite:
+    post:
+      operationId: invite
+      tags: [Team]
+      summary: Invite someone
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, role]
+              properties:
+                email: { type: string, format: email, maxLength: 255 }
+                role: { $ref: "#/components/schemas/Role" }
+      responses:
+        "200":
+          description: What goes behind `/dashboard#join=`. It works once.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token]
+                properties:
+                  token: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/SignInFirst" }
+        "403": { $ref: "#/components/responses/AdminsOnly" }
+        "404": { $ref: "#/components/responses/NoTeam" }
+        "409":
+          description: Someone with this email is there already, or sign-ups are open in Supabase.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: "Someone with this email is in Supabase already." }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/NotJson" }
+        "421": { $ref: "#/components/responses/UnknownHost" }
+        "500": { $ref: "#/components/responses/Fault" }
+        "502": { $ref: "#/components/responses/Broken" }
+        "503": { $ref: "#/components/responses/Away" }
+
+  /api/team/link:
+    post:
+      operationId: newLink
+      tags: [Team]
+      summary: Make a new link for an invitation or a password
+      description: The link before this one stops working.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id: { type: string, format: uuid }
+      responses:
+        "200":
+          description: What goes behind `/dashboard#join=`. It works once.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token]
+                properties:
+                  token: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/SignInFirst" }
+        "403": { $ref: "#/components/responses/AdminsOnly" }
+        "404": { $ref: "#/components/responses/NoTeam" }
+        "409":
+          description: This is you, or someone without a role.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: "Ask another admin to change your own access." }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/NotJson" }
+        "421": { $ref: "#/components/responses/UnknownHost" }
+        "500": { $ref: "#/components/responses/Fault" }
+        "502": { $ref: "#/components/responses/Broken" }
+        "503": { $ref: "#/components/responses/Away" }
+
+  /api/team/role:
+    post:
+      operationId: setRole
+      tags: [Team]
+      summary: Change what someone may do
+      description: Ends their sessions.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, role]
+              properties:
+                id: { type: string, format: uuid }
+                role: { $ref: "#/components/schemas/Role" }
+      responses:
+        "200":
+          description: Changed.
+          content:
+            application/json:
+              schema: { type: object, maxProperties: 0 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/SignInFirst" }
+        "403": { $ref: "#/components/responses/AdminsOnly" }
+        "404": { $ref: "#/components/responses/NoTeam" }
+        "409":
+          description: This is you.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: "Ask another admin to change your own access." }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/NotJson" }
+        "421": { $ref: "#/components/responses/UnknownHost" }
+        "500": { $ref: "#/components/responses/Fault" }
+        "502": { $ref: "#/components/responses/Broken" }
+        "503": { $ref: "#/components/responses/Away" }
+
+  /api/team/remove:
+    post:
+      operationId: removePerson
+      tags: [Team]
+      summary: Remove someone
+      description: Deletes the person in Supabase and ends their sessions.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Removed.
+          content:
+            application/json:
+              schema: { type: object, maxProperties: 0 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/SignInFirst" }
+        "403": { $ref: "#/components/responses/AdminsOnly" }
+        "404": { $ref: "#/components/responses/NoTeam" }
+        "409":
+          description: This is you.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example: { error: "Ask another admin to change your own access." }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415": { $ref: "#/components/responses/NotJson" }
+        "421": { $ref: "#/components/responses/UnknownHost" }
+        "500": { $ref: "#/components/responses/Fault" }
+        "502": { $ref: "#/components/responses/Broken" }
+        "503": { $ref: "#/components/responses/Away" }
 
   /api/state:
     get:
@@ -759,6 +1015,30 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
           example: { error: Sign in first. }
+    AdminsOnly:
+      description: A viewer asked for something that only an admin may do, or the request came from another site.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: "You can look at this treasury, but not change it. Ask an admin." }
+    NoTeam:
+      description: This server has one account and no team.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: "This server has one account and no team." }
+    Broken:
+      description: Supabase Auth refused something. The server's log has the details. Only with a team.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: "The sign-in service refused this. The server's log says why." }
+    Away:
+      description: Supabase Auth does not answer. Only with a team.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: "The sign-in service does not answer. Try again in a moment." }
     OtherSite:
       description: The browser says that another site sent this request.
       content:
@@ -803,6 +1083,10 @@ components:
           example: { error: "internal error, see the server log" }
 
   schemas:
+    Role:
+      description: An admin can ask the owner for changes and invite people. A viewer only looks.
+      type: string
+      enum: [admin, viewer]
     Error:
       type: object
       required: [error]

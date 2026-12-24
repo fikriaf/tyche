@@ -220,7 +220,7 @@ So `exposure + returned` is always the sum of all transfers. The [proofs](../sma
 
 ## Signing in
 
-One server has one treasury and one account. The session opens the API; the owner's signature moves the money, and the contract knows nothing of sessions.
+One server has one treasury, and one account or a team that Supabase Auth keeps. The session opens the API; the owner's signature moves the money, and the contract knows nothing of sessions.
 
 ```mermaid
 flowchart TD
@@ -475,6 +475,8 @@ Mainnet is refused in `config.ts`.
 | Money, limits and payees of the agent's purse | The purse contract | Like the treasury |
 | Agent's key, fee payer, transfers, withdrawals, payments, the purse's address, theft alarm, money history | `.local/<network>.json` on the server | The agent stops. A new server doesn't know the treasury: see [SECURITY.md](../SECURITY.md#in-an-emergency) |
 | Name, password hash | `.local/<network>-account.json` on the server | Sign up again with a new code. Deleting it on purpose [resets the password](../README.md#signing-in) |
+| Who did what | `.local/<network>-activity.jsonl` on the server | Nobody can tell any more who changed what. Nothing else depends on it |
+| People of a team, their roles and passwords | Supabase's database | Without any admin in it, the server prints a new code when it starts. The owner's key still signs in |
 | Sessions, wrong passwords, the setup code | The server's memory, sessions only as hashes | Sign in again |
 | The request that waits for the signer app | The server's memory | Choose the action again |
 | Name, picture, currency, alerts | `localStorage` | Set them again |
@@ -519,7 +521,8 @@ All from December 2026.
 | `max_exposure` limits the money outside Stellar | Money on other chains is not quantum-safe, and the contract can't see it | Daily limits alone, which let the total outside grow without end |
 | The owner records returns as a lifetime total | Signing the same return twice then counts once | Recording each amount, which counted a retry twice |
 | The fixed rule sets a range, and the model only picks a number in it | The model can't choose an address or go over the range, whatever it reads | Letting the model build transactions |
-| One account per server, in a file of its own | One server holds one treasury. Deleting the file resets the password and touches nothing else | Many accounts with roles: nothing in the app differs per person yet |
+| One account per server, in a file of its own | One server holds one treasury. Deleting the file resets the password and touches nothing else | Many accounts in that file: links, resets and a second factor are work that Supabase Auth has done |
+| A team is kept by Supabase Auth, and only the server talks to it | One place decides who may ask what, and Supabase needs no address on the internet. The demo still runs without it | Supabase's client in the browser: its tokens would be in reach of scripts, and a session could not be ended at once |
 | A setup code from the server's log | Only whoever runs the server may claim it, also when it already has a treasury | The first visitor claims it. A code in a file or in the settings: one more secret to clean up |
 | Sessions in memory | A restart ends them all, and no file holds them | Sessions on disk, or signed tokens that can't be ended |
 | Without a session only an unused freeze is passed on | A lost password must not delay it. Any other call can wait for the key to sign in | Every call that the owner signed: used signatures are public, and one sent again could mark a new freeze as done or let a withdrawal be paid twice |

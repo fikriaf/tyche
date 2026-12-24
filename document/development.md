@@ -62,6 +62,7 @@ One process serves all of them. There is no hot reload: stop it and run `npm run
 |---|---|
 | Smart contract | `npm run check:contract` |
 | Backend and frontend: types and tests | `npm run check` |
+| Offline AI golden scenarios (inside `npm run check`) | `node --test backend/test/eval.test.ts` |
 | Signer app | `cd signer && cargo test` |
 | Whole product on the local network | `SETUP_CODE=<code> node scripts/e2e-local.ts`, next to a fresh demo without an account |
 | A top-up on Solana, with Circle's programs on a local validator | `node scripts/e2e-solana.ts`, with a local Stellar network and `solana-test-validator` |

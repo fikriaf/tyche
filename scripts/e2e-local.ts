@@ -58,6 +58,7 @@ pass("signing out ends the session, and the password opens a new one");
 
 const owner = keyFromSeed(crypto.getRandomValues(new Uint8Array(32)));
 let s = await api("state");
+assert.equal(s.ai, null, "AI is configured on this server; e2e-local expects rule-driven behavior and must not spend provider money");
 assert.equal(s.network, "local", "this script is for the local network only");
 assert.ok(!s.treasury, "a treasury already exists; stop the server, delete .local/local.json and start again");
 

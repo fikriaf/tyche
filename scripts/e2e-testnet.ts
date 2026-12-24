@@ -95,6 +95,7 @@ else {
 pass("signed in");
 let s = await api("state");
 assert.ok(s.ok, s.error);
+assert.equal(s.ai, null, "AI must be disabled in e2e runs");
 assert.equal(s.network, "testnet");
 assert.equal(s.wallets[0].address, config.wallets[0].address, `something else answers on ${url}`);
 const start: number = s.ledger;

@@ -54,7 +54,9 @@ jobs:
         with: { node-version: 24 }
       - run: npm ci
       - run: npm run check
+        env: { OPENROUTER_API_KEY: "" }
       - run: npm run build -w frontend
+        env: { OPENROUTER_API_KEY: "" }
 
   signer:
     name: Signer app

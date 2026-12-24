@@ -81,7 +81,8 @@ const signIn = async () => { session = await until("a session", () => withKey(ur
 const code = await until("server", async () => readFileSync(join(work, "server.log"), "utf8").match(/one-time code: (\S+)/)?.[1]);
 await api("account/sign-up", { name: "e2e", password: agentSeed, code });
 await api("setup", { owner: toHex(owner.publicKey) });
-const { treasury, status } = await api("state");
+const { treasury, status, ai } = await api("state");
+assert.equal(ai, null, "AI must be disabled in e2e runs");
 await until("no Solana yet", async () => /^Could not act.*Can't check Solana/.test((await api("state")).thought));
 pass("treasury created, and the agent says that it can't reach Solana");
 
